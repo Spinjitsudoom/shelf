@@ -38,4 +38,13 @@ class MediaItemsTest {
         assertEquals(downloaded, track.toMediaItem(api, "low", ctx, downloaded).localConfiguration!!.uri.toString())
         assertEquals("http://192.168.1.20:4533/api/tracks/12/stream?q=low", track.toMediaItem(api, "low", ctx, null).localConfiguration!!.uri.toString().substringBefore("#pick="))
     }
+
+    /** Autoplay's songs are marked; anything else (a restored queue too) counts as chosen. */
+    @Test fun autoplayMark() {
+        val item = Track(7, "Song", "Band", albumId = 1).toControllerItem(null as String?, null)
+        org.junit.Assert.assertFalse(item.isAutoplay())
+        val marked = item.markedAutoplay()
+        org.junit.Assert.assertTrue(marked.isAutoplay())
+        assertEquals(7, marked.track()?.id)
+    }
 }

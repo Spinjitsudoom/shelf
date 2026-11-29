@@ -45,7 +45,15 @@ class ShelfApi(private val base: HttpUrl, private val tokenProvider: () -> Strin
     override suspend fun albums(sort: String): List<Album> = call("api/albums?sort=$sort", ListSerializer(Album.serializer()))
     override suspend fun album(id: Int): AlbumDetail = call("api/albums/$id", AlbumDetail.serializer())
     suspend fun lyrics(id: Int): Lyrics = call("api/tracks/$id/lyrics", Lyrics.serializer())
-    suspend fun similar(id: Int): List<Track> = call("api/tracks/$id/similar?limit=40", ListSerializer(Track.serializer()))
+    /** Autoplay: songs to follow song [id], matched to what [ctx] says you chose and just played, leaving out what's queued. */
+    suspend fun similar(id: Int, ctx: app.shelf.playback.AutoplayContext? = null, limit: Int = 10): List<Track> =
+        call(url("api/tracks/$id/similar").newBuilder().addQueryParameter("limit", "$limit").apply {
+            if (ctx != null) {
+                addQueryParameter("anchor", ctx.anchor.joinToString(","))
+                addQueryParameter("trail", ctx.trail.joinToString(","))
+                addQueryParameter("queued", ctx.queued.joinToString(","))
+            }
+        }.build(), ListSerializer(Track.serializer()))
     // Podcasts: follow shows, see their episodes, mark them played.
     suspend fun podcasts(): PodcastsHome = call("api/podcasts", PodcastsHome.serializer())
     suspend fun podcast(id: Int): PodcastShow = call("api/podcasts/$id", PodcastShow.serializer())

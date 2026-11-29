@@ -12,6 +12,7 @@ import kotlinx.serialization.json.Json
 private val json = Json { ignoreUnknownKeys = true }
 private const val TRACK = "shelf.track"
 private const val CONTEXT = "shelf.context"
+private const val AUTOPLAY = "shelf.autoplay"
 
 /** A song as the player plays it: streamed from the server (or from its download, when there is one), with what the notification and
  * lock screen show, and the song itself and where it was played from carried along. A stream's quality is picked again as it
@@ -45,3 +46,12 @@ fun MediaItem.track(): Track? = mediaMetadata.extras?.getString(TRACK)?.let { ru
 
 fun MediaItem.playContext(): PlayContext? =
     mediaMetadata.extras?.getString(CONTEXT)?.let { runCatching { json.decodeFromString(PlayContext.serializer(), it) }.getOrNull() }
+
+/** Whether Autoplay added this song (rather than you choosing it). */
+fun MediaItem.isAutoplay(): Boolean = mediaMetadata.extras?.getBoolean(AUTOPLAY, false) == true
+
+/** The same item, marked as added by Autoplay. */
+fun MediaItem.markedAutoplay(): MediaItem {
+    val extras = Bundle(mediaMetadata.extras ?: Bundle()).apply { putBoolean(AUTOPLAY, true) }
+    return buildUpon().setMediaMetadata(mediaMetadata.buildUpon().setExtras(extras).build()).build()
+}

@@ -297,12 +297,18 @@ class PlaybackService : MediaLibraryService() {
         val a = api ?: return
         autoplaying = true
         val context = player.currentMediaItem?.playContext()
+        // The songs you chose, the last ones played and the queue: Autoplay drifts with the music without running away.
+        val queue = (0 until player.mediaItemCount).mapNotNull { i ->
+            val item = player.getMediaItemAt(i)
+            item.track()?.let { QueueSong(it.id, item.isAutoplay(), it.isEpisode) }
+        }
+        val ctx = autoplayContext(queue, player.currentMediaItemIndex)
         scope.launch {
-            val similar = try { kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { a.similar(seed.id) } } catch (e: Exception) { emptyList() } // offline: just stop at the end
-            val ids = (0 until player.mediaItemCount).mapNotNull { player.getMediaItemAt(it).track()?.id }
+            val similar = try { kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { a.similar(seed.id, ctx) } } catch (e: Exception) { emptyList() } // offline: just stop at the end
+            val ids = queue.map { it.id }
             val fresh = autoplayPick(ids, similar, player.repeatMode == Player.REPEAT_MODE_OFF)
             if (fresh.isNotEmpty() && player.currentMediaItem?.track()?.id == seed.id && player.currentMediaItemIndex == player.mediaItemCount - 1)
-                player.addMediaItems(fresh.map { playableItem(it, context) })
+                player.addMediaItems(fresh.map { playableItem(it, context).markedAutoplay() })
             autoplaying = false
         }
     }
