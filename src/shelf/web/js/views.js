@@ -8,6 +8,7 @@ import { detectDevice } from "./connect.js";
 import { likeButton, likes } from "./likes.js";
 import { gripHtml } from "./queuedrag.js";
 import { episodeRow, wireEpisodes } from "./podcasts.js";
+import { group, shell, wire } from "./settingsnav.js";
 import { STYLE_LABEL, describe as describeTransition, isCustom, normalize as normalizeTransition } from "./transitions.js";
 import { EQ_BANDS, EQ_PRESETS, IS_IOS, QUALITY_LABELS, qualityDetail, settings } from "./settings.js";
 import {
@@ -1173,6 +1174,21 @@ export function eqSummary() {
 const IOS_NOTE = `<p class="note">On iPhone and iPad, volume normalization, crossfade, mono, balance and the mixer send
   music through the browser’s sound processing. If music stops when your screen locks, turn these off.</p>`;
 
+const SETTINGS_GROUPS = [
+  ["account", "Account"],
+  ["privacy", "Privacy and sharing"],
+  ["apps", "Connected apps"],
+  ["quality", "Audio quality"],
+  ["playback", "Playback"],
+  ["sound", "Sound"],
+  ["downloads", "Downloads"],
+  ["display", "Display"],
+  ["device", "This device"],
+  ["desktop", "Startup and window", true], // the Windows and Linux app only
+  ["shortcuts", "Keyboard shortcuts"],
+  ["about", "About"],
+];
+
 export async function settingsView(el, player, { user, version }) {
   const lib = await api.library();
   setTracks([], null);
@@ -1182,22 +1198,29 @@ export async function settingsView(el, player, { user, version }) {
   const server = currentServer().replace(/^https?:\/\//, "");
   const qualityOptions = Object.entries(QUALITY_LABELS);
   const cf = settings.get("crossfade");
+  const DEVICE = "This device only";
 
-  el.innerHTML = `
-    <div class="page settings">
-      <header class="page-head"><h1 class="page-title">Settings</h1></header>
-      <div class="stats">
-        <div class="stat"><b>${lib.albums}</b><span>albums</span></div>
-        <div class="stat"><b>${lib.artists}</b><span>artists</span></div>
-        <div class="stat"><b>${lib.tracks}</b><span>songs</span></div>
-        <div class="stat"><b>${Math.round(lib.duration / 3600)}</b><span>hours of music</span></div>
-      </div>
-      <h2 class="settings-section">Account</h2>
+  el.innerHTML = shell("Settings", SETTINGS_GROUPS, { cls: "user-settings" });
+  const page = wire(el, el);
+  page.body.innerHTML = `
+    ${group("account", "Account", `
       ${row(`Signed in as ${esc(user?.username ?? "")}${user?.admin ? ` <span class="tag">Admin</span>` : ""}`,
         "Your Favourites, playlists and listening history are your own. Other people on this server have theirs.",
-        `<button class="btn" type="button" data-action="change-password"><svg><use href="#i-key"/></svg>Change password</button>`)}
-      ${row("Share what I listen to", "People on this server see what you’re playing in Friend activity, and can make a Blend with you. Private sessions are never shown.",
+        `<a class="btn" href="#/user/${user?.id}">Profile</a><button class="btn" type="button" data-action="change-password"><svg><use href="#i-key"/></svg>Change password</button>`)}
+      ${row("Server", `Connected to <b>${esc(server)}</b>.`, `<button class="btn" type="button" data-action="change-server">Change server</button>`)}
+      ${user?.admin ? row("Admin dashboard", "Add people, manage music folders, rescan the library and see how the server is doing.",
+        `<a class="btn" href="#/admin"><svg><use href="#i-admin"/></svg>Open dashboard</a>`) : ""}
+      ${row("Sign out", "Signs you out on this device only.", `<button class="btn" type="button" data-action="logout">Sign out</button>`)}`)}
+
+    ${group("privacy", "Privacy and sharing", `
+      ${row("Share what I listen to", "People on this server see what you’re playing in Friend activity and on your profile, and can make a Blend with you. Private sessions are never shown.",
         `<button class="switch" type="button" role="switch" data-action="share-activity" aria-checked="${user?.shareActivity !== false}" aria-label="Share what I listen to"></button>`)}
+      ${row("Private session", "Songs you play on this device aren’t added to your listening history or Home.", sw("privateSession", "Private session"))}
+      ${row("Listening history", "Clears your Recently played and Most played, on all your devices.", `<button class="btn" type="button" data-action="clear-history">Clear history</button>`)}
+      ${user?.shareLinks ? row("Share links", "Links you’ve made to songs, albums and playlists, which anyone with the link can listen to. See them, copy them or stop them.",
+        `<button class="btn" type="button" data-action="share-links">Manage links</button>`) : ""}`)}
+
+    ${group("apps", "Connected apps", `
       ${row("ListenBrainz", user?.listenbrainz
         ? `Your listens go to ListenBrainz as <b>${esc(user.listenbrainz)}</b>.`
         : "Keep a record of everything you play on listenbrainz.org, the open alternative to Last.fm. Sends the artist, title and album of each song you play.",
@@ -1220,76 +1243,74 @@ export async function settingsView(el, player, { user, version }) {
              <button class="btn" type="button" data-action="subsonic-show">Show details</button>`
           : `<button class="btn" type="button" data-action="subsonic-on">Set up</button>`)}
       ${row("API keys", "Some newer apps sign in with a key instead of a username and password. Make one for each app, and remove it to sign that app out.",
-        `<button class="btn" type="button" data-action="api-keys">Manage keys</button>`)}
-      ${user?.shareLinks ? row("Share links", "Links you’ve made to songs, albums and playlists, which anyone with the link can listen to. See them, copy them or stop them.",
-        `<button class="btn" type="button" data-action="share-links">Manage links</button>`) : ""}
-      ${row("Server", `Connected to <b>${esc(server)}</b>.`, `<button class="btn" type="button" data-action="change-server">Change server</button>`)}
-      ${user?.admin ? row("Admin dashboard", "Add people, manage music folders, rescan the library and see how the server is doing.",
-        `<a class="btn" href="#/admin"><svg><use href="#i-admin"/></svg>Open dashboard</a>`) : ""}
-      ${row("Sign out", "Signs you out on this device only.", `<button class="btn" type="button" data-action="logout">Sign out</button>`)}
+        `<button class="btn" type="button" data-action="api-keys">Manage keys</button>`)}`)}
 
-      <p class="settings-scope">Everything below applies to this device only.</p>
-
-      <h2 class="settings-section">Audio quality</h2>
+    ${group("quality", "Audio quality", `
       ${row("Wi-Fi streaming", `<span data-detail="wifiQuality">${qualityDetail("wifiQuality", settings.get("wifiQuality"))}</span>`, select("wifiQuality", qualityOptions, "Wi-Fi streaming quality"))}
       ${row("Mobile data streaming", `<span data-detail="cellularQuality">${qualityDetail("cellularQuality", settings.get("cellularQuality"))}</span>. Used when your device reports it’s on mobile data; iPhones don’t, so they use the Wi-Fi setting.`, select("cellularQuality", qualityOptions, "Mobile data streaming quality"))}
-      ${row("Auto-adjust quality", "Steps the quality down if the connection can’t keep up, so music doesn’t stop to buffer.", sw("autoAdjust", "Auto-adjust quality"))}
+      ${row("Auto-adjust quality", "Steps the quality down if the connection can’t keep up, so music doesn’t stop to buffer.", sw("autoAdjust", "Auto-adjust quality"))}`, { scope: DEVICE })}
 
-      <h2 class="settings-section">Playback</h2>
+    ${group("playback", "Playback", `
       ${row("Gapless playback", "Starts the next song with no break, so live albums and songs that run together sound as they should.", sw("gapless", "Gapless playback"))}
       ${row("Crossfade", "Fades each song into the next.", `
         <div class="range-row"><input type="range" class="range" min="0" max="12" step="1" value="${cf}" data-setting="crossfade" aria-label="Crossfade length"><output data-out="crossfade">${crossfadeLabel(cf)}</output></div>`)}
       ${row("Crossfade within albums", "Off keeps albums played in order seamless, the way they were mastered.", sw("crossfadeAlbums", "Crossfade within albums"), 'data-requires="crossfade"')}
       ${row("Autoplay", "When your queue ends, keep playing similar songs from your library.", sw("autoplay", "Autoplay"))}
-      ${row("Mono audio", "Plays the left and right channels through both speakers.", sw("mono", "Mono audio"))}
+      ${row("Mono audio", "Plays the left and right channels through both speakers.", sw("mono", "Mono audio"))}`, { scope: DEVICE })}
 
-      <h2 class="settings-section">Sound</h2>
+    ${group("sound", "Sound", `
       ${row("Volume normalization", `Plays every song at the same loudness. Albums played in order keep their own dynamics.${measuring}`, sw("normalize", "Volume normalization"))}
       ${row("Volume level", "Loud can slightly reduce dynamics in quiet songs.", seg("loudness", [["loud", "Loud"], ["normal", "Normal"], ["quiet", "Quiet"]], "Volume level"), 'data-requires="normalize"')}
       ${row("Mixer", `Equalizer and balance. <span data-detail="eq">Equalizer: ${esc(eqSummary())}</span>`, `<a class="btn" href="#/mixer"><svg><use href="#i-eq"/></svg>Open mixer</a>`)}
-      ${IS_IOS ? IOS_NOTE : ""}
+      ${IS_IOS ? IOS_NOTE : ""}`, { scope: DEVICE })}
 
-      <h2 class="settings-section">This device</h2>
-      ${row("Device name", "How this device appears when you pick where to play from another one.",
-        `<input type="text" class="text-input" data-setting="deviceName" maxlength="60" value="${esc(settings.get("deviceName") || "")}" placeholder="${esc(detectDevice().name)}" aria-label="Device name">`)}
-
-      <div id="desktop-settings"></div>
-
-      <h2 class="settings-section">Display</h2>
-      ${row("Appearance", "Follow your device, or always use light or dark.", seg("theme", [["system", "Device"], ["light", "Light"], ["dark", "Dark"]], "Appearance", theme))}
-      ${row("Format", "Your shelf as CDs in jewel cases, or as records in their sleeves.",
-        seg("shelfFormat", [["cd", "CD"], ["vinyl", "Vinyl"]], "Format"))}
-      ${row("Spinning disc", "The CD (or record) turns on Now Playing while music plays.", sw("spinDisc", "Spinning disc"))}
-
-      <h2 class="settings-section">Privacy</h2>
-      ${row("Private session", "Songs you play on this device aren’t added to your listening history or Home.", sw("privateSession", "Private session"))}
-      ${row("Listening history", "Clears your Recently played and Most played, on all your devices.", `<button class="btn" type="button" data-action="clear-history">Clear history</button>`)}
-
-      <h2 class="settings-section">Downloads</h2>
+    ${group("downloads", "Downloads", `
       ${row("Download quality", "For new downloads. Very high sounds like the original to most ears at a fraction of the size.",
         select("downloadQuality", qualityOptions.filter(([k]) => k !== "auto"), "Download quality"))}
       ${row("On this device", `<span data-detail="downloads">${plural(offline.count(), "song")} downloaded.</span>`,
         `<a class="btn" href="#/downloads"><svg><use href="#i-download"/></svg>See downloads</a>
-         <button class="btn" type="button" data-action="downloads-clear" ${offline.list().length ? "" : "disabled"}>Remove all</button>`)}
+         <button class="btn" type="button" data-action="downloads-clear" ${offline.list().length ? "" : "disabled"}>Remove all</button>`)}`, { scope: DEVICE })}
 
-      <h2 class="settings-section">Keyboard shortcuts</h2>
+    ${group("display", "Display", `
+      ${row("Appearance", "Follow your device, or always use light or dark.", seg("theme", [["system", "Device"], ["light", "Light"], ["dark", "Dark"]], "Appearance", theme))}
+      ${row("Format", "Your shelf as CDs in jewel cases, or as records in their sleeves.",
+        seg("shelfFormat", [["cd", "CD"], ["vinyl", "Vinyl"]], "Format"))}
+      ${row("Spinning disc", "The CD (or record) turns on Now Playing while music plays.", sw("spinDisc", "Spinning disc"))}`, { scope: DEVICE })}
+
+    ${group("device", "This device", `
+      ${row("Device name", "How this device appears when you pick where to play from another one.",
+        `<input type="text" class="text-input" data-setting="deviceName" maxlength="60" value="${esc(settings.get("deviceName") || "")}" placeholder="${esc(detectDevice().name)}" aria-label="Device name">`)}`)}
+
+    ${group("desktop", "Startup and window", `<div id="desktop-settings"></div>`, { scope: "This computer", hidden: true })}
+
+    ${group("shortcuts", "Keyboard shortcuts", `
       <dl class="shortcuts">
         <div><dt><kbd>Space</kbd></dt><dd>Play or pause</dd></div>
         <div><dt><kbd>←</kbd> <kbd>→</kbd></dt><dd>Back or forward 10 seconds</dd></div>
         <div><dt><kbd>Shift</kbd> + <kbd>←</kbd> <kbd>→</kbd></dt><dd>Previous or next song</dd></div>
         <div><dt><kbd>/</kbd></dt><dd>Search</dd></div>
         <div><dt><kbd>Esc</kbd></dt><dd>Close Now Playing or a menu</dd></div>
-      </dl>
+      </dl>`)}
 
-      <p class="about">Shelf ${esc(version ?? "")} <button class="link-btn" type="button" data-action="whats-new">What’s new</button></p>
-    </div>`;
+    ${group("about", "About", `
+      <div class="stats">
+        <div class="stat"><b>${lib.albums}</b><span>albums</span></div>
+        <div class="stat"><b>${lib.artists}</b><span>artists</span></div>
+        <div class="stat"><b>${lib.tracks}</b><span>songs</span></div>
+        <div class="stat"><b>${Math.round(lib.duration / 3600)}</b><span>hours of music</span></div>
+      </div>
+      ${row(`Shelf ${esc(version ?? "")}`, "What changed in this version and the ones before it.",
+        `<button class="btn" type="button" data-action="whats-new">What’s new</button>`)}`)}`;
   refreshSettings(el);
-  desktopSettings(el.querySelector("#desktop-settings"));
+  page.apply();
+  desktopSettings(el.querySelector("#desktop-settings"), page);
+  return () => page.stop();
 }
 
-/** The Windows and Linux app's own settings: how it starts and what closing the window does.
- * Only there when the page is open in the desktop app (window.ShelfDesktop, desktop/app/preload.js). */
-async function desktopSettings(box) {
+/** The Windows and Linux app's own settings: whether it opens when you sign in to the computer,
+ * and what its close and minimise buttons do. Only there when the page is open in the desktop
+ * app (window.ShelfDesktop, desktop/app/preload.js). */
+async function desktopSettings(box, page) {
   const app = window.ShelfDesktop;
   if (!box || !app?.getAppSettings) return;
   let s = await app.getAppSettings().catch(() => null);
@@ -1297,24 +1318,30 @@ async function desktopSettings(box) {
   const toggle = (key, label) => `<button class="switch" type="button" role="switch" data-desktop="${key}" aria-checked="${!!s[key]}" aria-label="${esc(label)}"></button>`;
   const noTray = s.trayAvailable ? "" : " Your desktop has no system tray, so Shelf can’t hide there.";
   const draw = () => {
+    const now = !s.openAtLogin ? "no" : s.startHidden ? "minimized" : "yes";
     box.innerHTML = `
-      <h2 class="settings-section">Desktop app</h2>
-      ${row("Start Shelf with the computer", "Shelf opens when you sign in to the computer.", toggle("openAtLogin", "Start Shelf with the computer"))}
-      ${row("Start hidden in the tray", "When it starts with the computer, Shelf waits in the system tray instead of opening its window.", toggle("startHidden", "Start hidden in the tray"))}
-      ${row("Closing the window keeps Shelf playing", `The close button hides Shelf in the system tray and the music carries on. Quit from the tray icon’s menu.${noTray}`, toggle("closeToTray", "Closing the window keeps Shelf playing"))}
-      ${row("Minimise to the tray", "Minimising hides the window in the system tray instead of the taskbar.", toggle("minimizeToTray", "Minimise to the tray"))}`;
-    const hidden = box.querySelector('[data-desktop="startHidden"]');
-    hidden.disabled = !s.openAtLogin;
-    hidden.closest(".setting").classList.toggle("disabled", !s.openAtLogin);
+      ${row("Open Shelf automatically after you sign in to the computer", "Minimised starts it in the system tray, ready to play, without opening the window.",
+        `<select class="select" data-desktop-startup aria-label="Open Shelf automatically after you sign in">
+          ${[["minimized", "Minimised"], ["yes", "Yes"], ["no", "No"]].map(([v, t]) => `<option value="${v}"${now === v ? " selected" : ""}>${t}</option>`).join("")}
+        </select>`)}
+      ${row("Close button should minimise Shelf to the tray", `The music carries on, and Shelf waits in the system tray. Quit from the tray icon’s menu.${noTray}`, toggle("closeToTray", "Close button should minimise Shelf to the tray"))}
+      ${row("Minimise button hides Shelf in the tray", "Minimising leaves the taskbar free: Shelf is in the system tray instead.", toggle("minimizeToTray", "Minimise button hides Shelf in the tray"))}`;
   };
   draw();
-  box.addEventListener("click", async (e) => {
-    const b = e.target.closest("[data-desktop]");
-    if (!b || b.disabled) return;
-    const next = await app.setAppSetting(b.dataset.desktop, b.getAttribute("aria-checked") !== "true").catch((err) => ({ error: err.message }));
-    if (next?.error) { toast(next.error); return; }
+  page?.toggleGroup("desktop", true);
+  const save = async (key, value) => {
+    const next = await app.setAppSetting(key, value).catch((err) => ({ error: err.message }));
+    if (next?.error) { toast(next.error); draw(); return; }
     s = next;
     draw();
+    page?.apply();
+  };
+  box.addEventListener("click", (e) => {
+    const b = e.target.closest("[data-desktop]");
+    if (b && !b.disabled) save(b.dataset.desktop, b.getAttribute("aria-checked") !== "true");
+  });
+  box.addEventListener("change", (e) => {
+    if (e.target.matches("[data-desktop-startup]")) save("startup", e.target.value);
   });
 }
 

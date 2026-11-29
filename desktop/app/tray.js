@@ -68,18 +68,29 @@ function create({ getWindow, show, quit, readSettings, writeSettings, command })
   let tray = null;
 
   const set = (key, value) => {
-    if (!(key in DEFAULTS)) throw new Error(`No such setting: ${key}`);
-    if (key === "openAtLogin") setOpenAtLogin(!!value);
-    else writeSettings({ app: { ...readSettings().app, [key]: !!value } });
+    if (key === "startup") { // "no", "yes" or "minimized", as Spotify puts it
+      if (!["no", "yes", "minimized"].includes(value)) throw new Error(`Start up how? ${value}`);
+      setOpenAtLogin(value !== "no");
+      if (value !== "no") writeSettings({ app: { ...readSettings().app, startHidden: value === "minimized" } });
+    } else if (!(key in DEFAULTS)) {
+      throw new Error(`No such setting: ${key}`);
+    } else if (key === "openAtLogin") {
+      setOpenAtLogin(!!value);
+    } else {
+      writeSettings({ app: { ...readSettings().app, [key]: !!value } });
+    }
     refresh();
     return settings();
   };
 
   function menu() {
     const s = settings();
-    const toggle = (label, key) => ({ label, type: "checkbox", checked: !!s[key], click: (item) => {
-      try { set(key, item.checked); } catch (e) { tell("Couldn’t change that", e.message); refresh(); }
-    } });
+    const change = (key, value) => {
+      try { set(key, value); } catch (e) { tell("Couldn’t change that", e.message); refresh(); }
+    };
+    const toggle = (label, key) => ({ label, type: "checkbox", checked: !!s[key], click: (item) => change(key, item.checked) });
+    const startup = !s.openAtLogin ? "no" : s.startHidden ? "minimized" : "yes";
+    const start = (label, value) => ({ label, type: "radio", checked: startup === value, click: () => change("startup", value) });
     return Menu.buildFromTemplate([
       ...(now?.title ? [{ label: `${now.title}${now.artist ? ` – ${now.artist}` : ""}`.slice(0, 80), enabled: false }, { type: "separator" }] : []),
       { label: now?.playing ? "Pause" : "Play", enabled: !!now, click: () => command("toggle") },
@@ -88,10 +99,9 @@ function create({ getWindow, show, quit, readSettings, writeSettings, command })
       { type: "separator" },
       { label: "Show Shelf", click: show },
       { type: "separator" },
-      toggle("Start Shelf with the computer", "openAtLogin"),
-      { ...toggle("Start hidden in the tray", "startHidden"), enabled: s.openAtLogin },
-      toggle("Closing the window keeps Shelf playing", "closeToTray"),
-      toggle("Minimise to the tray", "minimizeToTray"),
+      { label: "Open after signing in to the computer", submenu: [start("Minimised", "minimized"), start("Yes", "yes"), start("No", "no")] },
+      toggle("Close button minimises to the tray", "closeToTray"),
+      toggle("Minimise button hides in the tray", "minimizeToTray"),
       { type: "separator" },
       { label: "Quit Shelf", click: quit },
     ]);

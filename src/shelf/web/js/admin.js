@@ -6,6 +6,18 @@ import { openMenu } from "./menu.js";
 import { esc, fallbackColor, fmtListening, plural, toast } from "./util.js";
 import { fmtBytes, row } from "./views.js";
 import { mountWebhooks } from "./webhooks.js";
+import { group, shell, wire } from "./settingsnav.js";
+
+const ADMIN_GROUPS = [
+  ["overview", "Overview"],
+  ["people", "People"],
+  ["library", "Library"],
+  ["health", "Library health"],
+  ["access", "Secure address"],
+  ["services", "Services"],
+  ["storage", "Storage and backups"],
+  ["updates", "Updates"],
+];
 
 const REFRESH_MS = 15_000;
 
@@ -80,7 +92,6 @@ function libraryPart(o, dirs) {
   ].filter(Boolean).join("<br>");
   const folders = dirs?.folders ?? [];
   return `
-    <h2 class="settings-section">Library</h2>
     ${row("Scanning", `${scanText}${measuring ? `<br>${measuring}` : ""}`,
       `<button class="btn" type="button" data-action="rescan" ${scan.running ? "disabled" : ""}>Rescan library</button>`)}
     ${row("Measuring songs", o.backgroundWork === "never"
@@ -118,11 +129,11 @@ function libraryPart(o, dirs) {
       `${o.watch?.path ? `<button class="btn btn-small" type="button" data-action="watch-off">Turn off</button>` : ""}
        <button class="btn" type="button" data-action="watch-set">${o.watch?.path ? "Change" : "Choose folder"}</button>`)}
 
-    <div id="health-slot"></div>
-    <div id="dj-slot"></div>
-    <div id="cd-slot"></div>
+    <div id="cd-slot"></div>`;
+}
 
-    <h2 class="settings-section">Storage</h2>
+function storagePart(o) {
+  return `
     ${row("Converted copies", `Smaller copies made for streaming below Lossless: ${fmtBytes(o.storage.transcodeBytes)} of ${fmtBytes(o.storage.transcodeLimitBytes)}. They’re made again when needed.`,
       `<button class="btn" type="button" data-action="clear-storage" ${o.storage.transcodeBytes ? "" : "disabled"}>Clear</button>`)}
     ${row("Cover images", `${fmtBytes(o.storage.coverBytes)} of resized artwork.`, "")}
@@ -321,8 +332,7 @@ function page(o, dirs, me) {
   const lib = o.library;
   const week = o.week;
   return `
-    <div class="page settings admin">
-      <header class="page-head"><h1 class="page-title">Admin</h1></header>
+    ${group("overview", "Overview", `
       ${updatePart(o.update)}
       <div class="stats">
         <div class="stat"><b>${lib.tracks.toLocaleString()}</b><span>songs</span></div>
@@ -331,45 +341,46 @@ function page(o, dirs, me) {
         <div class="stat"><b>${Math.round(lib.duration / 3600)}</b><span>hours</span></div>
         <div class="stat"><b>${fmtBytes(lib.bytes)}</b><span>on disk</span></div>
       </div>
-
-      <h2 class="settings-section">Listening</h2>
       <div class="listening">
         <p class="listening-lead">${week.plays
           ? `<b>${plural(week.plays, "song")}</b> played this week, ${fmtListening(week.seconds)} of music, by ${plural(week.people, "person").replace("persons", "people")}.`
           : "Nothing played this week yet."}
           ${o.devices ? ` ${plural(o.devices, "device")} online right now.` : ""}</p>
         ${chart(o.playsPerDay)}
-      </div>
+      </div>`)}
 
-      <div class="people-head">
-        <h2 class="settings-section">People</h2>
+    ${group("people", "People", `
+      <div class="people-head people-intro">
+        <p class="people-note">Everyone shares the music. Each person has their own Favourites, playlists, history and devices.</p>
         <button class="btn btn-primary" type="button" data-admin="person-add"><svg><use href="#i-person-add"/></svg>Add person</button>
       </div>
-      <p class="people-note">Everyone shares the music. Each person has their own Favourites, playlists, history and devices.</p>
       <ul class="people">${o.users.map((u) => personRow(u, me)).join("")}</ul>
+      ${signinPart(o.signins ?? [])}`)}
 
-      ${signinPart(o.signins ?? [])}
+    ${group("library", "Library", libraryPart(o, dirs))}
 
-      <div id="secure-slot"></div>
+    ${group("health", "Library health", `<div id="health-slot"></div>`)}
 
-      ${libraryPart(o, dirs)}
+    ${group("access", "Secure address", `<div id="secure-slot"></div>`)}
 
-      <h2 class="settings-section">Services</h2>
+    ${group("services", "Services", `
       ${row("Last.fm", o.lastfm ? "People here can scrobble to Last.fm from Settings." : "Add the server’s Last.fm API account so people here can scrobble to Last.fm.",
         `<button class="btn" type="button" data-admin="lastfm">${o.lastfm ? "Change" : "Set up"}</button>`)}
       ${row("Share links", o.shares
         ? "On: people here can make links to a song, album or playlist that anyone can listen to without an account. Turning it off stops every link."
         : "Let people here make links to a song, album or playlist that anyone can listen to without an account. Each link opens only what was shared, and can run out or be stopped.",
         `<button class="switch" type="button" role="switch" data-admin="shares" aria-checked="${!!o.shares}" aria-label="Share links"></button>`)}
+      <div id="dj-slot"></div>
+      <div id="hooks-slot"></div>`)}
+
+    ${group("storage", "Storage and backups", storagePart(o))}
+
+    ${group("updates", "Updates", `
+      ${row(`Shelf server ${esc(o.version)}`, o.update?.available ? `Shelf ${esc(o.update.latest)} is out: see Overview to update.`
+        : o.update?.checkedAt ? `Up to date, checked ${esc(ago(o.update.checkedAt))}.` : "Shelf checks GitHub for a new version every few hours.",
+        `<button class="btn" type="button" data-admin="update-check">Check for updates</button>`)}
       ${o.update && o.update.kind !== "manual" ? row("Install updates by themselves", "At night, once nothing has played on any device for half an hour, so music is never cut off.",
-        `<button class="switch" type="button" role="switch" data-admin="update-auto" aria-checked="${!!o.update.auto}" aria-label="Install updates by themselves"></button>`) : ""}
-
-      <div id="hooks-slot"></div>
-
-      <p class="about">Shelf server ${esc(o.version)}${o.update?.checkedAt && !o.update.available
-        ? `, up to date (checked ${esc(ago(o.update.checkedAt))})` : ""}
-        <button class="link-btn" type="button" data-admin="update-check">Check for updates</button></p>
-    </div>`;
+        `<button class="switch" type="button" role="switch" data-admin="update-auto" aria-checked="${!!o.update.auto}" aria-label="Install updates by themselves"></button>`) : ""}`)}`;
 }
 
 export async function adminView(el, session, { dialog }) {
@@ -400,16 +411,20 @@ export async function adminView(el, session, { dialog }) {
   const hooksBox = document.createElement("section");
   hooksBox.className = "hooks-box";
   mountWebhooks(hooksBox);
+  // The menu and search are drawn once; the groups are redrawn as the numbers change.
+  el.innerHTML = shell("Admin", ADMIN_GROUPS, { cls: "admin" });
+  const nav = wire(el, el);
   const draw = () => {
     const html = page(o, dirs, me);
     if (html === shown) return;
     const top = el.scrollTop;
-    el.innerHTML = html;
+    nav.body.innerHTML = html;
     el.querySelector("#cd-slot")?.replaceWith(cdBox);
     el.querySelector("#dj-slot")?.replaceWith(djBox);
     el.querySelector("#health-slot")?.replaceWith(healthBox);
     el.querySelector("#secure-slot")?.replaceWith(secureBox);
     el.querySelector("#hooks-slot")?.replaceWith(hooksBox);
+    nav.apply();
     el.scrollTop = top;
     shown = html;
   };
@@ -988,7 +1003,7 @@ export async function adminView(el, session, { dialog }) {
   };
   el.addEventListener("click", onClick);
   el.addEventListener("change", onChange);
-  return () => { clearTimeout(healthPoll); clearInterval(timer); clearTimeout(cdTimer); clearTimeout(llmPoll); el.removeEventListener("click", onClick); el.removeEventListener("change", onChange); };
+  return () => { nav.stop(); clearTimeout(healthPoll); clearInterval(timer); clearTimeout(cdTimer); clearTimeout(llmPoll); el.removeEventListener("click", onClick); el.removeEventListener("change", onChange); };
 }
 
 

@@ -14,6 +14,7 @@ contextBridge.exposeInMainWorld("ShelfDesktop", {
   mediaState: (json) => ipcRenderer.send("shelf:media-state", String(json)),
   /** The desktop app's own settings: start with the computer, start hidden, close and minimise to the tray. */
   getAppSettings: () => ipcRenderer.invoke("shelf:app-settings"),
-  /** Change one of them. Resolves to all of them again, or { error }. */
-  setAppSetting: (key, value) => ipcRenderer.invoke("shelf:set-app-setting", String(key), !!value),
+  /** Change one of them: a switch (true/false), or "startup" ("no", "yes" or "minimized").
+   * Resolves to all of them again, or { error }. */
+  setAppSetting: (key, value) => ipcRenderer.invoke("shelf:set-app-setting", String(key), typeof value === "string" ? value : !!value),
 });

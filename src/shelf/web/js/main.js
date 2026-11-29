@@ -173,7 +173,7 @@ async function drawRoute(route, key) {
       case "search": await searchView(view, route.q, player); break;
       case "user": await profileView(view, route.id); break;
       case "queue": queueView(view, player); break;
-      case "settings": await settingsView(view, player, session); break;
+      case "settings": unmountPage = await settingsView(view, player, session); break;
       case "admin": unmountPage = await adminView(view, session, { dialog }); break;
       case "mixer": mixerView(view); unmountPage = mountMixer(view, local); break;
       case "lyrics": unmountPage = lyricsPage(); break;
