@@ -423,6 +423,12 @@ class DevMode(BaseModel):
     on: bool
 
 
+class PluginActionBody(BaseModel):
+    on: str = Field(pattern=r"^(song|album|playlist|artist)$")
+    id: int | None = None
+    name: str | None = Field(None, max_length=300)
+
+
 class PlaylistAdd(BaseModel):
     trackIds: list[int] = Field(max_length=5000)
     suggested: bool = False  # from the playlist's suggestions (taking them back out teaches them)
@@ -4306,6 +4312,11 @@ def create_app(cfg: Config, start_scanner: bool = True) -> FastAPI:
             with _AsPerson(user_id):
                 like(int(song_id))
 
+        def message(self, user_id: int, text: str) -> None:
+            hub, loop = hubs.get(user_id), getattr(app.state, "loop", None)
+            if hub is not None and loop is not None:  # nobody has Shelf open: nothing to show it on
+                asyncio.run_coroutine_threadsafe(hub.notice_all(text), loop)
+
     def _plugins_dev() -> bool:
         with db() as conn:
             return get_meta(conn, "plugins_dev") == "1"
@@ -4375,6 +4386,31 @@ def create_app(cfg: Config, start_scanner: bool = True) -> FastAPI:
         if personal and not plugin_host.active(pid, user_id):
             raise HTTPException(403, "Turn this plugin on in Settings first")
         return item
+
+    @app.get("/api/plugin-actions")
+    def plugin_actions(on: str = Query(..., pattern=r"^(song|album|playlist|artist)$")):
+        """The plugin entries for this person's menus of songs, albums, playlists or artists."""
+        return plugin_seams.menu_actions(plugin_host, uid(), on)
+
+    @app.post("/api/plugin-actions/{pid}/{action}")
+    def run_plugin_action(pid: str, action: str, body: PluginActionBody):
+        user_id = uid()
+        item = plugin_host.get(pid)
+        hook = next((h for h in (item.plugin.hooks if item and item.plugin else [])
+                     if h.kind == "menu_action" and h.name == action and h.options.get("on") == body.on), None)
+        if hook is None:
+            raise HTTPException(404, "No such plugin action")
+        _plugin_for(pid, user_id, personal=True)
+        thing = {"song": lambda: plugin_lib.song(body.id), "album": lambda: plugin_lib.album(body.id, tracks=False),
+                 "playlist": lambda: plugin_lib.playlist_for(user_id, body.id),
+                 "artist": lambda: plugin_lib.artist(body.name)}[body.on]()
+        if thing is None:  # not there, or not theirs to see
+            raise HTTPException(404, f"No such {body.on}")
+        try:
+            answer = plugin_host.call(pid, hook, plugin_host.context(pid, user_id), thing, limit=15, raise_errors=True)
+        except PluginFailed as e:
+            raise HTTPException(502, f"The plugin didn't answer: {e}")
+        return plugin_seams.action_answer(plugin_lib, answer)
 
     def _match(pattern: str, path: str) -> dict | None:
         names = re.findall(r"\{(\w+)\}", pattern)

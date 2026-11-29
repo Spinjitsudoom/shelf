@@ -36,6 +36,7 @@ class Actions(Protocol):
     def make_playlist(self, user_id: int, name: str, song_ids: list[int]) -> dict: ...
     def add_to_playlist(self, user_id: int, playlist_id: int, song_ids: list[int]) -> dict: ...
     def like(self, user_id: int, song_id: int) -> None: ...
+    def message(self, user_id: int, text: str) -> None: ...
 
 
 class Store:
@@ -152,6 +153,11 @@ class _PersonActions:
     def like(self, song_id: int) -> None:
         self._need()
         self._actions.like(self._user, song_id)
+
+    def message(self, text: str) -> None:
+        """A short message on this person's open Shelf apps (no phone notification)."""
+        self._need()
+        self._actions.message(self._user, str(text)[:500])
 
 
 class Context:

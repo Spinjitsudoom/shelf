@@ -104,6 +104,10 @@ class Hub:
         except Exception:
             pass  # its own loop will notice the closed socket
 
+    async def notice_all(self, text: str) -> None:
+        """A message on every one of this person's open apps (plugins' ctx.actions.message)."""
+        await self._broadcast({"type": "notice", "text": text})
+
     async def _broadcast(self, msg: dict, skip: str | None = None) -> None:
         await asyncio.gather(*(self._send(d, msg) for d in list(self.devices.values()) if d.id != skip))
 

@@ -34,6 +34,7 @@ PERSONAL_EVENTS = ("song.played", "song.started", "song.paused", "song.skipped",
 SERVER_EVENTS = ("library.scanned",)
 METHODS = ("GET", "POST", "PUT", "PATCH", "DELETE")
 LINKS = ("album", "artist", "playlist", "song", "page", "route")
+MENU_KINDS = ("song", "album", "playlist", "artist")
 
 
 @dataclass
@@ -106,6 +107,16 @@ class Plugin:
     def cover(self, fn):
         """A cover for albums without one (server part): gets (ctx, album), returns Cover or None."""
         return self._add("cover", fn.__name__, fn)
+
+    # ---- menu actions ----
+
+    def menu_action(self, label: str, on: str = "song"):
+        """An entry in the menu of a song, album, playlist or artist, in every app. The function
+        gets (ctx, item) — the item as the apps get it — and may answer {"message": …} (said to
+        the person), {"page": "…"} (one of its pages, opened) and/or {"songs": [ids or songs]} (played)."""
+        if on not in MENU_KINDS:
+            raise ValueError(f"A menu action goes on one of {', '.join(MENU_KINDS)}")
+        return lambda fn: self._add("menu_action", fn.__name__, fn, label=str(label), on=on)
 
     # ---- its own addresses ----
 

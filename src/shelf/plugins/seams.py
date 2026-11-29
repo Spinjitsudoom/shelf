@@ -178,7 +178,7 @@ def home_rows(host: Host, library, user_id: int) -> list[dict]:
     for n, ((item, hook), answer) in enumerate(zip(hooks, answers)):
         got = _checked(host, item.id, hook, library, user_id, answer)
         if got:
-            rows.append({"key": f"plugin:{item.id}:{n}", "kind": "plugin", "plugin": item.id, "title": hook.name, **got})
+            rows.append({"key": f"plugin:{item.id}:{hook.name}", "kind": "plugin", "plugin": item.id, "title": hook.name, **got})
     return rows
 
 
@@ -252,3 +252,25 @@ def cover_extra(host: Host, album: dict, download) -> bytes | None:
             return bytes(data)
         host.state.log(item.id, "warn", f"The cover it gave for {album.get('title')!r} isn't a picture")
     return None
+
+
+# ---------- menu actions ----------
+
+def menu_actions(host: Host, user_id: int, on: str) -> list[dict]:
+    """The plugin entries for this person's menus of one kind of thing."""
+    return [{"plugin": item.id, "action": hook.name, "label": hook.options["label"]}
+            for item, hook in host.hooks("menu_action", user_id) if hook.options.get("on") == on]
+
+
+def action_answer(library, answer) -> dict:
+    """A menu action's answer, made safe for the apps: a message, a page, songs to play."""
+    if not isinstance(answer, dict):
+        return {}
+    out = {}
+    if answer.get("message"):
+        out["message"] = _text(answer["message"], 500)
+    if isinstance(answer.get("page"), str) and ".." not in answer["page"]:
+        out["page"] = answer["page"].lstrip("/")
+    if isinstance(answer.get("songs"), (list, tuple)):
+        out["songs"] = [s for s in (library.song(i) for i in _ids(answer["songs"])[:500]) if s]
+    return out
