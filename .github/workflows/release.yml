@@ -115,7 +115,7 @@ jobs:
       - run: npm test
       - run: npm version --no-git-tag-version --allow-same-version ${{ needs.version.outputs.version }}
       # Not signed with an Apple Developer account: signed "ad hoc", which Apple Silicon needs to run it at all.
-      - run: npx electron-builder --mac dmg --universal --publish never
+      - run: npx electron-builder --mac dmg zip --universal --publish never
       - name: It starts
         run: |
           app=$(find dist -maxdepth 2 -name Shelf.app -type d | head -1)
@@ -129,7 +129,10 @@ jobs:
       - uses: actions/upload-artifact@v7
         with:
           name: desktop-mac
-          path: desktop/dist/*-mac.dmg
+          # the dmg, and the zip holding Shelf.app (GitHub can't hold a bare .app folder)
+          path: |
+            desktop/dist/*-mac.dmg
+            desktop/dist/*-mac.zip
 
   desktop-linux:
     name: Desktop player (Linux .deb and Flatpak)

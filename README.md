@@ -119,8 +119,8 @@ straight away with **Admin → Rescan library**.
 - **Windows:** `Shelf-Setup-….exe`.
 - **Linux:** `shelf_…_amd64.deb` (Debian, Ubuntu, Mint) or `Shelf-….flatpak` for any
   distribution (`flatpak install --user Shelf-….flatpak`).
-- **Mac:** `Shelf-…-mac.dmg` (Apple Silicon and Intel). Open it and drag Shelf into
-  Applications. Shelf isn't signed with an Apple Developer account, so the first time macOS
+- **Mac:** `Shelf-…-mac.dmg` (Apple Silicon and Intel): open it and drag Shelf into
+  Applications. Or `Shelf-…-mac.zip`, which unzips to `Shelf.app` to drag in. Shelf isn't signed with an Apple Developer account, so the first time macOS
   stops it: open **System Settings → Privacy & Security**, scroll down and press **Open
   Anyway** (on macOS 14 and older, right-click Shelf and choose **Open**). The Mac app is a
   player: the server runs on Windows, Linux or Docker.
