@@ -80,3 +80,23 @@ toward the trail's songs rather than only the anchor's.
 
 The request shape (query parameters on the existing GET, so old clients keep working),
 the exact penalty sizes, and the "sounds very like" threshold.
+
+## Follows the feel, not the genre (owner, 2026-11-29)
+
+The owner's example: Elvis "Unchained Melody" → Johnny Cash "Hurt" → Slipknot "Snuff" → Green
+Day "Good Riddance" is fine (all slow, stripped-back, emotional); soft rock into a heavy metal
+track is not. So the fence is about energy, not genre:
+
+- **Energy fence (replaces the genre fence for measured songs):** `sound.energy` ranks each
+  measured song 0 (calmest on the shelf) to 1 (most intense). A song fits when its energy is
+  within **0.20** (owner's choice) of the average energy of the trail's measured songs. The
+  fence moves with the trail, so energy can drift a step at a time but never jump.
+- **Genre is a nudge, not a gate:** shared genres still score higher; a measured song in the
+  energy range fits whatever its genre.
+- **Closer energy and "sounds like" score higher** than before.
+- **Unmeasured songs** (no fingerprint yet), or a trail with none measured: the genre fence as
+  before.
+- Everything else (cap before fence, spacing, session memory, 48 h, queued) is unchanged.
+
+Tests: a low-energy song from another genre fits; a high-energy song in the same genre doesn't;
+with no measurements the genre fence still applies.
