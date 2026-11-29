@@ -1,9 +1,8 @@
 // The top bar's search box drops a list down as you type: searches it could mean, then the
 // songs, artists, albums, playlists and people that match, to open (or play) straight away.
 // Up and down move through it, Enter opens the highlighted one or the full results. With
-// nothing typed it shows what you picked from search lately.
-//
-// On the Search page the page itself shows the results, so the list stays out of the way there.
+// nothing typed it shows what you picked from search lately. It works the same on every page,
+// the Search page too: there, Enter (or a suggested search) brings the page up to date.
 
 import { api } from "./api.js";
 import { caseHtml, esc, playlistCover, store, toast } from "./util.js";
@@ -70,9 +69,8 @@ function picks(r, q) {
   return out.slice(0, 8);
 }
 
-/** `input` is the top bar's box; `onSearchPage()` says whether the Search page is showing;
- * `go(q)` opens the full results. Returns { close }. */
-export function mountSearchDrop(input, player, { onSearchPage, go }) {
+/** `input` is the top bar's box; `go(q)` opens the full results. Returns { close, sync }. */
+export function mountSearchDrop(input, player, { go }) {
   const wrap = input.closest(".top-search");
   const panel = document.createElement("div");
   panel.className = "search-drop";
@@ -180,7 +178,7 @@ export function mountSearchDrop(input, player, { onSearchPage, go }) {
   async function lookUp(q) {
     const n = ++asked;
     const r = await api.search(q).catch(() => null);
-    if (n !== asked || input.value.trim() !== q || onSearchPage() || document.activeElement !== input) return;
+    if (n !== asked || input.value.trim() !== q || document.activeElement !== input) return;
     last = { q, r };
     draw(q, r);
   }
@@ -189,7 +187,6 @@ export function mountSearchDrop(input, player, { onSearchPage, go }) {
     const q = input.value.trim();
     clear.hidden = !input.value;
     clearTimeout(timer);
-    if (onSearchPage()) { close(); return; }
     if (!q) { asked++; drawEmpty(); return; }
     // the typed words show at once; what they find follows a moment later
     draw(q, last && fold(last.q) === fold(q) ? last.r : null);
@@ -197,7 +194,7 @@ export function mountSearchDrop(input, player, { onSearchPage, go }) {
   }
 
   input.addEventListener("input", update);
-  input.addEventListener("focus", () => { if (!onSearchPage()) update(); });
+  input.addEventListener("focus", update);
   input.addEventListener("blur", () => setTimeout(() => { if (document.activeElement !== input) close(); }, 120));
   input.addEventListener("keydown", (e) => {
     if (panel.hidden) {

@@ -2034,25 +2034,16 @@ $("nav-back").addEventListener("click", () => history.back());
 $("nav-fwd").addEventListener("click", () => history.forward());
 $("btn-fullscreen").addEventListener("click", () => openNowPlaying());
 
-// The search box in the top bar: on the Search page it drives the page as you type; anywhere
-// else it drops down suggestions and matches (searchdrop.js), and Enter opens the full results.
-let topSearchTimer;
+// The search box in the top bar drops down suggestions and matches as you type (searchdrop.js);
+// Enter, or a suggested search, opens the full results on the Search page.
 const searchTarget = (q) => {
   // Keep the chosen filter (Songs, Artists…) while the words change.
   const f = parseRoute().name === "search" ? new URLSearchParams(location.hash.split("?")[1] || "").get("f") : null;
   return q ? `#/search?q=${encodeURIComponent(q)}${f ? `&f=${f}` : ""}` : "#/search";
 };
-$("top-search").addEventListener("input", (e) => {
-  clearTimeout(topSearchTimer);
-  if (parseRoute().name !== "search") return;
-  topSearchTimer = setTimeout(() => {
-    // Typing more replaces the search in history instead of adding a step per letter.
-    if (parseRoute().name === "search") location.replace(searchTarget(e.target.value.trim()));
-  }, 160);
-});
 const searchDrop = mountSearchDrop($("top-search"), player, {
-  onSearchPage: () => parseRoute().name === "search",
-  go: (q) => { location.hash = searchTarget(q); },
+  // Already on the Search page: show the new words there without adding a step to history.
+  go: (q) => { if (parseRoute().name === "search") location.replace(searchTarget(q)); else location.hash = searchTarget(q); },
 });
 window.addEventListener("hashchange", () => {
   const r = parseRoute();
