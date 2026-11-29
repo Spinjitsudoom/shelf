@@ -317,7 +317,8 @@ fun AppNav(container: AppContainer, signedOut: SignedOutHandler, player: PlayerC
             composable(Routes.SETTINGS) {
                 app.shelf.ui.settings.SettingsScreen(container, app.shelf.BuildConfig.VERSION_NAME, onChangeServer, onSignOut, back,
                     onAdmin = { nav.navigate(Routes.ADMIN) }, onEqualizer = { nav.navigate(Routes.EQUALIZER) },
-                    onProfile = { nav.navigate(Routes.profile(it)) }, onConnectedApps = { nav.navigate(Routes.CONNECTED_APPS) })
+                    onProfile = { nav.navigate(Routes.profile(it)) }, onConnectedApps = { nav.navigate(Routes.CONNECTED_APPS) },
+                    onPluginPage = { id, page -> nav.navigate(Routes.pluginPage(id, page)) }, say = say)
             }
             composable("web/plugin/{id}/{page}") {
                 // A plugin's page, in the app's web view (signed in as you).

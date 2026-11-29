@@ -1,0 +1,63 @@
+package app.shelf.ui.settings
+
+import androidx.compose.ui.test.hasSetTextAction
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.junit4.v2.createComposeRule
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.test.performTextReplacement
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import app.shelf.data.PluginField
+import app.shelf.data.PluginInfo
+import app.shelf.ui.theme.ShelfTheme
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonPrimitive
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+
+@RunWith(AndroidJUnit4::class)
+class PluginSettingsTest {
+    @get:Rule val rule = createComposeRule()
+
+    private val discord = PluginInfo("discord", "Post to my Discord channel", summary = "Posts what you play.", whatItUses = "Songs you play.",
+        on = false, settings = listOf(
+            PluginField("url", "Your webhook", "secret"),
+            PluginField("days", "Days", "number", default = JsonPrimitive(30), unit = "days"),
+            PluginField("loud", "Say the album", "switch"),
+        ), values = mapOf("url" to JsonPrimitive(""), "days" to JsonPrimitive(30), "loud" to JsonPrimitive(false)), set = mapOf("url" to true))
+
+    @Test fun nothingInstalledSaysComingSoon() {
+        rule.setContent { ShelfTheme { PluginSettings(load = { emptyList() }, save = { _, _, _ -> error("no") }, onPage = { _, _ -> }) } }
+        rule.waitUntil(3000) { rule.onAllNodes(hasText("Coming soon")).fetchSemanticsNodes().isNotEmpty() }
+    }
+
+    @Test fun turnOnAndSave() {
+        val sent = mutableListOf<Triple<String, Boolean?, Map<String, JsonElement>?>>()
+        var current = discord
+        rule.setContent {
+            ShelfTheme {
+                PluginSettings(load = { listOf(current) }, save = { id, on, values ->
+                    sent += Triple(id, on, values)
+                    current = current.copy(on = on ?: current.on); current
+                }, onPage = { _, _ -> })
+            }
+        }
+        rule.waitUntil(3000) { rule.onAllNodes(hasText("Post to my Discord channel")).fetchSemanticsNodes().isNotEmpty() }
+        rule.onNodeWithTag("plugin-on-discord").performClick()
+        rule.waitUntil(3000) { sent.isNotEmpty() }
+        assertEquals(Triple("discord", true, null), sent.first())
+        // the form: the saved secret isn't shown, only that there is one
+        rule.waitUntil(3000) { rule.onAllNodes(hasText("Saved: type to change it")).fetchSemanticsNodes().isNotEmpty() }
+        rule.onNodeWithTag("plugin-field-days").performTextReplacement("12")
+        rule.onNodeWithText("Save").performClick()
+        rule.waitUntil(3000) { sent.size == 2 }
+        val values = sent[1].third!!
+        assertEquals("12", (values["days"] as JsonPrimitive).content.removeSuffix(".0"))
+        assertTrue("an untouched secret isn't sent back", (values["url"] as JsonPrimitive).content.isEmpty())
+    }
+}

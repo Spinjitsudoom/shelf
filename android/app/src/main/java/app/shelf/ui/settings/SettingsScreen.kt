@@ -45,7 +45,8 @@ private val QUALITIES = listOf("original" to "Original", "veryhigh" to "320 kbps
 
 @Composable
 fun SettingsScreen(container: AppContainer, appVersion: String, onChangeServer: () -> Unit, onSignOut: () -> Unit, onBack: () -> Unit,
-                   onAdmin: () -> Unit = {}, onEqualizer: () -> Unit = {}, onProfile: (Int) -> Unit = {}, onConnectedApps: () -> Unit = {}) {
+                   onAdmin: () -> Unit = {}, onEqualizer: () -> Unit = {}, onProfile: (Int) -> Unit = {}, onConnectedApps: () -> Unit = {},
+                   onPluginPage: (String, String) -> Unit = { _, _ -> }, say: (String) -> Unit = {}) {
     val me by produceState<app.shelf.data.User?>(null, container.store.server) { value = runCatching { container.api?.session()?.user }.getOrNull() }
     val admin = me?.admin == true
     val s by container.settings.settings.collectAsStateWithLifecycle()
@@ -125,16 +126,9 @@ fun SettingsScreen(container: AppContainer, appVersion: String, onChangeServer: 
         item { DeviceName(s.deviceName) { v -> set { it.copy(deviceName = v) } } }
         item { Section("Plugins") }
         item {
-            Column(Modifier.padding(horizontal = 20.dp, vertical = 10.dp)) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text("Plugins", style = MaterialTheme.typography.titleMedium, color = Shelf.colors.ink, modifier = Modifier.weight(1f))
-                    Text("Coming soon", style = MaterialTheme.typography.labelMedium, color = Shelf.colors.cobaltInk,
-                        modifier = Modifier.clip(androidx.compose.foundation.shape.RoundedCornerShape(50)).background(Shelf.colors.cobalt)
-                            .padding(horizontal = 10.dp, vertical = 3.dp))
-                }
-                Text("Add new features to Shelf: plugins run on your server, your admin installs them from the Shelf plugin store, and you turn on and set up the ones you want, here too.",
-                    style = MaterialTheme.typography.bodySmall, color = Shelf.colors.ink2)
-            }
+            val a = container.api
+            PluginSettings(load = { a?.plugins() ?: emptyList() }, save = { id, on, values -> a!!.setMyPlugin(id, on, values) },
+                onPage = onPluginPage, say = say)
         }
         item { Section("About") }
         item {

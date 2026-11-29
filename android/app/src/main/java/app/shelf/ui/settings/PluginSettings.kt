@@ -1,0 +1,179 @@
+package app.shelf.ui.settings
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateMapOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.unit.dp
+import app.shelf.data.PluginField
+import app.shelf.data.PluginInfo
+import app.shelf.data.ShelfError
+import app.shelf.ui.theme.Shelf
+import kotlinx.coroutines.launch
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonNull
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.booleanOrNull
+import kotlinx.serialization.json.jsonPrimitive
+
+/**
+ * Settings → Plugins: the plugins on for this server, each with this person's own switch and a
+ * native settings form drawn from the plugin's fields (text, secret, number, switch, choice,
+ * multiline). Secrets never come back from the server: a saved one shows as "Saved: type to
+ * change it", and leaving it empty keeps it. No plugins (or an older server): "Coming soon".
+ */
+@Composable
+fun PluginSettings(load: suspend () -> List<PluginInfo>, save: suspend (id: String, on: Boolean?, values: Map<String, JsonElement>?) -> PluginInfo,
+                   onPage: (id: String, page: String) -> Unit, say: (String) -> Unit = {}) {
+    var list by remember { mutableStateOf<List<PluginInfo>?>(null) }
+    val scope = rememberCoroutineScope()
+    LaunchedEffect(Unit) { list = runCatching { load() }.getOrDefault(emptyList()) }
+    val items = list ?: return
+    if (items.isEmpty()) {
+        Column(Modifier.padding(horizontal = 20.dp, vertical = 10.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text("Plugins", style = MaterialTheme.typography.titleMedium, color = Shelf.colors.ink, modifier = Modifier.weight(1f))
+                Tag("Coming soon")
+            }
+            Text("Add new features to Shelf: plugins run on your server, your admin installs them from the Shelf plugin store, and you turn on and set up the ones you want, here too.",
+                style = MaterialTheme.typography.bodySmall, color = Shelf.colors.ink2)
+        }
+        return
+    }
+    Column {
+        items.forEach { p ->
+            fun replace(got: PluginInfo) { list = list?.map { if (it.id == got.id) got else it } }
+            PluginEntry(p, onSwitch = { on ->
+                scope.launch {
+                    try { replace(save(p.id, on, null)); say(if (on) "${p.name} is on for you" else "${p.name} is off") }
+                    catch (e: ShelfError) { say(e.message ?: "Couldn’t change that") }
+                }
+            }, onSave = { values ->
+                scope.launch {
+                    try { replace(save(p.id, null, values)); say("Saved") } catch (e: ShelfError) { say(e.message ?: "Couldn’t save that") }
+                }
+            }, onPage = { onPage(p.id, it) })
+        }
+    }
+}
+
+@Composable
+private fun Tag(text: String) = Text(text, style = MaterialTheme.typography.labelMedium, color = Shelf.colors.cobaltInk,
+    modifier = Modifier.clip(RoundedCornerShape(50)).background(Shelf.colors.cobalt).padding(horizontal = 10.dp, vertical = 3.dp))
+
+@Composable
+private fun PluginEntry(p: PluginInfo, onSwitch: (Boolean) -> Unit, onSave: (Map<String, JsonElement>) -> Unit, onPage: (String) -> Unit) {
+    Column(Modifier.padding(horizontal = 20.dp, vertical = 10.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text(p.name, style = MaterialTheme.typography.titleMedium, color = Shelf.colors.ink)
+                if (p.summary.isNotBlank()) Text(p.summary, style = MaterialTheme.typography.bodySmall, color = Shelf.colors.ink2)
+                if (p.whatItUses.isNotBlank()) Text("It uses: ${p.whatItUses}", style = MaterialTheme.typography.bodySmall, color = Shelf.colors.ink2)
+                p.error?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = androidx.compose.ui.graphics.Color(0xffc92a2a)) }
+            }
+            Spacer(Modifier.width(12.dp))
+            if (p.personal) Switch(p.on, onSwitch, modifier = Modifier.testTag("plugin-on-${p.id}"),
+                colors = SwitchDefaults.colors(checkedTrackColor = Shelf.colors.cobalt, checkedThumbColor = Shelf.colors.cobaltInk))
+            else Tag("On for everyone")
+        }
+        if (p.on && p.settings.isNotEmpty()) PluginForm(p, onSave)
+        if (p.on && p.pages.isNotEmpty()) Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(top = 8.dp)) {
+            p.pages.forEach { page ->
+                OutlinedButton(onClick = { onPage(page) }) {
+                    Text(page.removeSuffix(".html").let { if (it == "index") "Open" else it }, color = Shelf.colors.ink)
+                }
+            }
+        }
+    }
+}
+
+@OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
+@Composable
+private fun PluginForm(p: PluginInfo, onSave: (Map<String, JsonElement>) -> Unit) {
+    // What's in each field now, as text (switches as "true"/"false").
+    val text = remember(p) {
+        mutableStateMapOf<String, String>().apply {
+            p.settings.forEach { f ->
+                val v = p.values[f.key] ?: f.default
+                put(f.key, if (f.type == "secret" || v == null || v is JsonNull) "" else v.jsonPrimitive.content)
+            }
+        }
+    }
+    Column(Modifier.padding(top = 10.dp).fillMaxWidth().clip(RoundedCornerShape(10.dp)).background(Shelf.colors.sleeve).padding(12.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        p.settings.forEach { f -> Field(f, text[f.key] ?: "", p.set[f.key] == true) { text[f.key] = it } }
+        Button(onClick = { onSave(p.settings.associate { f -> f.key to value(f, text[f.key] ?: "") }) },
+            colors = ButtonDefaults.buttonColors(containerColor = Shelf.colors.cobalt, contentColor = Shelf.colors.cobaltInk)) { Text("Save") }
+    }
+}
+
+/** A field's value as the server takes it: numbers as numbers (blank: back to its default), switches as true/false. */
+private fun value(f: PluginField, text: String): JsonElement = when (f.type) {
+    "number" -> text.trim().toDoubleOrNull()?.let { JsonPrimitive(it) } ?: JsonNull
+    "switch" -> JsonPrimitive(text == "true")
+    else -> JsonPrimitive(text)
+}
+
+@OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
+@Composable
+private fun Field(f: PluginField, value: String, hasSecret: Boolean, onChange: (String) -> Unit) {
+    val tag = Modifier.testTag("plugin-field-${f.key}")
+    Column {
+        if (f.type != "switch") Text(f.label, style = MaterialTheme.typography.titleSmall, color = Shelf.colors.ink)
+        when (f.type) {
+            "switch" -> Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(f.label, style = MaterialTheme.typography.titleSmall, color = Shelf.colors.ink, modifier = Modifier.weight(1f))
+                Switch(value == "true", { onChange(it.toString()) }, modifier = tag,
+                    colors = SwitchDefaults.colors(checkedTrackColor = Shelf.colors.cobalt, checkedThumbColor = Shelf.colors.cobaltInk))
+            }
+            "choice" -> FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = tag) {
+                f.choices.forEach { c ->
+                    FilterChip(selected = value == c, onClick = { onChange(c) }, label = { Text(c) },
+                        colors = FilterChipDefaults.filterChipColors(selectedContainerColor = Shelf.colors.cobalt, selectedLabelColor = Shelf.colors.cobaltInk))
+                }
+            }
+            "number" -> Row(verticalAlignment = Alignment.CenterVertically) {
+                OutlinedTextField(value.removeSuffix(".0"), onChange, singleLine = true, modifier = tag.width(120.dp),
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number))
+                if (f.unit.isNotBlank()) Text("  ${f.unit}", color = Shelf.colors.ink2)
+            }
+            "secret" -> OutlinedTextField(value, onChange, singleLine = true, modifier = tag.fillMaxWidth(),
+                visualTransformation = PasswordVisualTransformation(),
+                placeholder = { if (hasSecret) Text("Saved: type to change it") })
+            "multiline" -> OutlinedTextField(value, onChange, minLines = 3, modifier = tag.fillMaxWidth())
+            else -> OutlinedTextField(value, onChange, singleLine = true, modifier = tag.fillMaxWidth())
+        }
+        if (f.help.isNotBlank()) Text(f.help, style = MaterialTheme.typography.bodySmall, color = Shelf.colors.ink2)
+    }
+}
