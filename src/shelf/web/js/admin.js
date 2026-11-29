@@ -7,6 +7,7 @@ import { esc, fallbackColor, fmtListening, plural, toast } from "./util.js";
 import { fmtBytes, row } from "./views.js";
 import { mountWebhooks } from "./webhooks.js";
 import { group, shell, wire } from "./settingsnav.js";
+import { mountAdminPlugins } from "./plugins.js";
 
 const ADMIN_GROUPS = [
   ["overview", "Overview"],
@@ -376,8 +377,7 @@ function page(o, dirs, me) {
 
     ${group("storage", "Storage and backups", storagePart(o))}
 
-    ${group("plugins", "Plugins", `
-      ${row(`Plugin store <span class="tag">Coming soon</span>`, "Install plugins from the Shelf plugin store, where every plugin is reviewed before it’s listed. Each person on this server then turns on and sets up the ones they want.", "")}`)}
+    ${group("plugins", "Plugins", `<div id="plugins-slot"></div>`)}
 
     ${group("updates", "Updates", `
       ${row(`Shelf server ${esc(o.version)}`, o.update?.available ? `Shelf ${esc(o.update.latest)} is out: see Overview to update.`
@@ -412,6 +412,10 @@ export async function adminView(el, session, { dialog }) {
   drawSecure(null);
   api.adminSecure().then((s) => drawSecure(s)).catch(() => { secureBox.innerHTML = ""; });
   // Webhooks: their own section, loaded once and kept across redraws.
+  // Plugins: their own box, loaded once and kept across redraws.
+  const pluginsBox = document.createElement("section");
+  pluginsBox.className = "plugins-box";
+  mountAdminPlugins(pluginsBox, row);
   const hooksBox = document.createElement("section");
   hooksBox.className = "hooks-box";
   mountWebhooks(hooksBox);
@@ -428,6 +432,7 @@ export async function adminView(el, session, { dialog }) {
     el.querySelector("#health-slot")?.replaceWith(healthBox);
     el.querySelector("#secure-slot")?.replaceWith(secureBox);
     el.querySelector("#hooks-slot")?.replaceWith(hooksBox);
+    el.querySelector("#plugins-slot")?.replaceWith(pluginsBox);
     nav.apply();
     el.scrollTop = top;
     shown = html;

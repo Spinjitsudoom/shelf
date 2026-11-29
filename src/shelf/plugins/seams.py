@@ -123,7 +123,12 @@ def collection(library, user_id: int, answer: dict | None) -> dict | None:
     elif "playlists" in answer:
         out["playlists"] = [p for p in (library.playlist_for(user_id, i) for i in _ids(answer["playlists"])) if p]
     elif "cards" in answer:
-        out["cards"] = [c for c in answer["cards"] or [] if isinstance(c, dict) and c.get("title")][:50]
+        cards = [dict(c) for c in answer["cards"] or [] if isinstance(c, dict) and c.get("title")][:50]
+        for c in cards:  # a card that plays a song carries the song, ready to play
+            link = c.get("link") if isinstance(c.get("link"), dict) else {}
+            if "song" in link:
+                c["song"] = library.song(link["song"])
+        out["cards"] = cards
     else:
         return None
     kind = next(k for k in ("songs", "albums", "artists", "playlists", "cards") if k in out)

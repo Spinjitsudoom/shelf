@@ -9,6 +9,7 @@ import { likeButton, likes } from "./likes.js";
 import { gripHtml } from "./queuedrag.js";
 import { episodeRow, wireEpisodes } from "./podcasts.js";
 import { group, shell, wire } from "./settingsnav.js";
+import { mountMyPlugins, pluginClick, pluginSection } from "./plugins.js";
 import { STYLE_LABEL, describe as describeTransition, isCustom, normalize as normalizeTransition } from "./transitions.js";
 import { EQ_BANDS, EQ_PRESETS, IS_IOS, QUALITY_LABELS, qualityDetail, settings } from "./settings.js";
 import {
@@ -161,6 +162,7 @@ export async function homeView(el, player) {
             <div class="card-sub"><a href="#/podcast/${e.podcastId}">${esc(e.album)}</a>${e.position > 0 && e.duration ? ` · ${esc(fmtLength(Math.max(60, e.duration - e.position)))} left` : ""}</div>
           </div>`).join("")}</div>
       </section>`;
+    if (r.kind === "plugin") return pluginSection(r, r.key);
     const albums = r.key === "recent" && !cur ? r.albums.slice(1) : r.albums;
     const href = r.key === "added" ? "#/albums?sort=added" : undefined;
     return rowShelf(r.title, albums, { href, row: r.key });
@@ -176,6 +178,7 @@ export async function homeView(el, player) {
     </div>`;
   // Opening something from a row teaches Home to put that row higher (not in a private session).
   el.querySelector(".page").addEventListener("click", (e) => {
+    if (e.target.closest("[data-plugin-at]")) { pluginClick(e, (at) => home.rows.find((r) => r.key === at), player); return; }
     const row = e.target.closest("[data-row]");
     if (row && e.target.closest("a, button") && !settings.get("privateSession")) api.homeUsed(row.dataset.row).catch(() => {});
     const ep = e.target.closest("[data-home-ep]");
@@ -928,6 +931,7 @@ export async function searchView(el, query, player) {
 
   // Picking something remembers it; a song's card plays it.
   results.addEventListener("click", (e) => {
+    if (e.target.closest("[data-plugin-at]")) { pluginClick(e, (at) => last?.pluginSections?.[Number(at.slice(1))], player); return; }
     const forget = e.target.closest("[data-forget]");
     if (forget) {
       store.set(RECENT_KEY, store.get(RECENT_KEY, []).filter((r) => recentKey(r) !== forget.dataset.forget));
@@ -1032,7 +1036,7 @@ export async function searchView(el, query, player) {
     const has = { songs: r.tracks.length, artists: r.artists.length, albums: r.albums.length, playlists: playlists.length, people: people.length, podcasts: shows.length + episodes.length };
     chips.innerHTML = SEARCH_FILTERS.filter(([k]) => k === "all" || has[k] || k === filter).map(([k, label]) =>
       `<button class="chip" type="button" data-filter="${k}" aria-pressed="${k === filter}">${label}</button>`).join("");
-    if (!Object.values(has).some(Boolean)) {
+    if (!Object.values(has).some(Boolean) && !(r.pluginSections ?? []).length) {
       setTracks([], null);
       results.innerHTML = `<div class="empty"><strong>Nothing on your shelf matches “${esc(q)}”</strong>Check the spelling, or try fewer words. Not on the shelf at all? <a href="#/requests?artist=${encodeURIComponent(q)}" style="text-decoration:underline">Request it</a>.</div>`;
       return;
@@ -1066,7 +1070,8 @@ export async function searchView(el, query, player) {
         ${cardRow("Albums", r.albums.map((x) => searchItem("album", x)), r.albums.length > 6 && "albums")}
         ${cardRow("Playlists", playlists.map((x) => searchItem("playlist", x)), playlists.length > 6 && "playlists")}
         ${cardRow("Profiles", people.map((x) => searchItem("person", x)), people.length > 6 && "people")}
-        ${showsHtml}${episodesHtml}`;
+        ${showsHtml}${episodesHtml}
+        ${(r.pluginSections ?? []).map((sec, i) => pluginSection(sec, `s${i}`)).join("")}`;
       return;
     }
     const none = (what) => `<div class="empty"><strong>No ${what} match “${esc(q)}”</strong>Try All to see everything that does.</div>`;
@@ -1293,8 +1298,7 @@ export async function settingsView(el, player, { user, version }) {
         <div><dt><kbd>Esc</kbd></dt><dd>Close Now Playing or a menu</dd></div>
       </dl>`)}
 
-    ${group("plugins", "Plugins", `
-      ${row(`Plugins <span class="tag">Coming soon</span>`, "Add new features to Shelf: plugins run on your server, your admin installs them from the Shelf plugin store, and you turn on and set up the ones you want, on every device.", "")}`)}
+    ${group("plugins", "Plugins", `<div id="plugins-settings"></div>`)}
 
     ${group("about", "About", `
       <div class="stats">
@@ -1308,6 +1312,7 @@ export async function settingsView(el, player, { user, version }) {
   refreshSettings(el);
   page.apply();
   desktopSettings(el.querySelector("#desktop-settings"), page);
+  mountMyPlugins(el.querySelector("#plugins-settings"), row).then(() => page.apply());
   // #/settings?g=apps opens at that group (the Android app links to its connected apps)
   const g = new URLSearchParams(location.hash.split("?")[1] || "").get("g");
   if (g) requestAnimationFrame(() => el.querySelector(`.set-link[data-goto="${CSS.escape(g)}"]`)?.click());

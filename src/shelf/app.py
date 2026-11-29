@@ -4423,7 +4423,7 @@ def create_app(cfg: Config, start_scanner: bool = True) -> FastAPI:
     def _admin_item(item) -> dict:
         on, values, reason = plugin_host.state.server(item.id)
         fields = item.manifest.server_settings if item.manifest else []
-        shown, have = _masked(fields, values)
+        shown, have = _masked(fields, plugin_host._clean(fields, values) | {k: v for k, v in values.items() if v})
         return _about(item) | {"source": item.source, "serverOn": on, "offReason": reason,
                                "serverParts": bool(item.plugin and item.plugin.server_parts),
                                "serverSettings": [f.json() for f in fields], "values": shown, "set": have,

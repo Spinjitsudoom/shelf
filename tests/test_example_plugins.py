@@ -20,6 +20,7 @@ def test_the_examples_load_and_song_of_the_day_shows_on_home(client):
     assert set(plugins) == {"song-of-the-day", "discord-channel", "lyrics-ovh"}
     assert all(p["error"] is None for p in plugins.values()), plugins
     assert plugins["lyrics-ovh"]["personal"] is False and plugins["lyrics-ovh"]["serverParts"] is True
+    assert plugins["lyrics-ovh"]["values"] == {"online": True}  # its defaults show until changed
 
     client.put("/api/admin/plugins/song-of-the-day", json={"on": True})
     client.put("/api/plugins/song-of-the-day/me", json={"on": True})

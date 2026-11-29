@@ -1,0 +1,227 @@
+// Plugins in the web app: what they add to Home and search (songs, albums, artists, playlists
+// or cards), their settings forms (each person's in Settings, the server's in Admin), and their
+// pages, shown inside the app at #/plugin/<id>/<page>.
+
+import { api } from "./api.js";
+import { caseHtml, esc, fallbackColor, playlistCover, plural, toast } from "./util.js";
+import { albumCard, artistHref, personDisc } from "./views.js";
+
+// ---------- what plugins add to Home and search ----------
+
+/** A plugin's row or search section: `r` has one of songs, albums, artists, playlists or cards.
+ * `at` names it for clicks (data-plugin-at). */
+export function pluginItems(r, at) {
+  const card = (art, title, sub, attrs, round = false) => `
+    <div class="search-card${round ? " round" : ""}" ${attrs}>
+      <div class="card-art"><a class="search-card-art" ${attrs.includes("href=") ? "" : 'href="#" '}${attrs}>${art}</a></div>
+      <a class="card-title" ${attrs.includes("href=") ? "" : 'href="#" '}${attrs}>${esc(title)}</a>
+      <div class="card-sub">${esc(sub)}</div>
+    </div>`;
+  if (r.songs) return r.songs.map((t, i) => card(caseHtml(t), t.title, t.artist, `data-plugin-at="${at}" data-plugin-song="${i}"`)).join("");
+  if (r.albums) return r.albums.map((a) => albumCard(a)).join("");
+  if (r.artists) return r.artists.map((a) => card(caseHtml({ id: a.coverAlbumId, cover: a.cover, title: a.name }, { cls: "case-round" }),
+    a.name, "Artist", `href="${artistHref(a.name)}"`, true)).join("");
+  if (r.playlists) return r.playlists.map((p) => card(playlistCover(p, { size: 320 }), p.name,
+    p.owner && !p.mine ? `By ${p.owner.username}` : plural(p.trackCount, "song"), `href="#/playlist/${p.id}"`)).join("");
+  if (r.cards) return r.cards.map((c, i) => `
+    <div class="search-card plugin-card" data-plugin-at="${at}" data-plugin-card="${i}">
+      <div class="card-art"><a class="search-card-art" href="#" data-plugin-at="${at}" data-plugin-card="${i}">
+        <span class="plugin-card-art" style="--tile:${fallbackColor(c.title)}">${c.image ? `<img src="${esc(c.image)}" alt="" loading="lazy" referrerpolicy="no-referrer" onerror="this.remove()">` : `<span>${esc(c.title.slice(0, 1))}</span>`}</span>
+      </a></div>
+      <a class="card-title" href="#" data-plugin-at="${at}" data-plugin-card="${i}">${esc(c.title)}</a>
+      <div class="card-sub">${esc(c.subtitle || "")}</div>
+    </div>`).join("");
+  return "";
+}
+
+/** A plugin's row (or section) on Home and in search. */
+export function pluginSection(r, at) {
+  return `<section class="row-section" data-row="${esc(r.key || "")}">
+    <div class="row-head"><h2 class="section-title">${esc(r.title)}</h2>${r.subtitle ? `<span class="page-sub">${esc(r.subtitle)}</span>` : ""}</div>
+    <div class="row-shelf">${pluginItems(r, at)}</div>
+  </section>`;
+}
+
+/** Clicks on what plugins added: `find(at)` gives back the row or section. Returns true when handled. */
+export async function pluginClick(e, find, player) {
+  const el = e.target.closest("[data-plugin-at]");
+  if (!el) return false;
+  const r = find(el.dataset.pluginAt);
+  if (!r) return false;
+  e.preventDefault();
+  if (el.dataset.pluginSong != null) {
+    const t = r.songs[Number(el.dataset.pluginSong)];
+    player.playList([t], 0, { context: { label: r.title, href: location.hash }, autoplay: true });
+    return true;
+  }
+  const c = r.cards?.[Number(el.dataset.pluginCard)];
+  const link = c?.link;
+  if (!link) return true;
+  if (link.album != null) location.hash = `#/album/${link.album}`;
+  else if (link.artist != null) location.hash = artistHref(link.artist);
+  else if (link.playlist != null) location.hash = `#/playlist/${link.playlist}`;
+  else if (link.song != null) {
+    if (c.song) player.playList([c.song], 0, { context: { label: r.title, href: location.hash }, autoplay: true });
+  } else if (link.page != null) location.hash = `#/plugin/${encodeURIComponent(r.plugin)}/${String(link.page).replace(/^\/+/, "")}`;
+  else if (link.route != null) {
+    try {
+      const got = await api.pluginRoute(r.plugin, link.route);
+      const songs = Array.isArray(got) ? got : got?.songs;
+      if (songs?.length) player.playList(songs, 0, { context: { label: c.title, href: location.hash } });
+      else if (got?.message) toast(got.message);
+    } catch (err) { toast(err.message); }
+  }
+  return true;
+}
+
+// ---------- settings forms ----------
+
+/** A plugin's settings form, in Settings' style. `have`: secrets that already have a value. */
+export function pluginForm(fields, values = {}, have = {}) {
+  return fields.map((f) => {
+    const id = `pf-${f.key}`;
+    const v = values[f.key];
+    let control;
+    switch (f.type) {
+      case "switch":
+        control = `<button class="switch" type="button" role="switch" data-plugin-field="${esc(f.key)}" aria-checked="${!!v}" aria-label="${esc(f.label)}"></button>`;
+        break;
+      case "choice":
+        control = `<select class="select" data-plugin-field="${esc(f.key)}" aria-label="${esc(f.label)}">${f.choices.map((c) =>
+          `<option${c === v ? " selected" : ""}>${esc(c)}</option>`).join("")}</select>`;
+        break;
+      case "number":
+        control = `<span class="plugin-number"><input class="text-input" type="number" id="${id}" data-plugin-field="${esc(f.key)}" value="${v ?? ""}"
+          ${f.min != null ? `min="${f.min}"` : ""} ${f.max != null ? `max="${f.max}"` : ""} aria-label="${esc(f.label)}">${f.unit ? `<span>${esc(f.unit)}</span>` : ""}</span>`;
+        break;
+      case "multiline":
+        control = `<textarea class="text-input" rows="4" id="${id}" data-plugin-field="${esc(f.key)}" aria-label="${esc(f.label)}">${esc(v ?? "")}</textarea>`;
+        break;
+      case "secret":
+        control = `<input class="text-input" type="password" id="${id}" data-plugin-field="${esc(f.key)}" autocomplete="off"
+          placeholder="${have[f.key] ? "Saved: type to change it" : ""}" aria-label="${esc(f.label)}">`;
+        break;
+      default:
+        control = `<input class="text-input" type="text" id="${id}" data-plugin-field="${esc(f.key)}" value="${esc(v ?? "")}" aria-label="${esc(f.label)}">`;
+    }
+    return `<div class="setting plugin-field"><div><h3>${esc(f.label)}</h3>${f.help ? `<p>${esc(f.help)}</p>` : ""}</div><div class="setting-control">${control}</div></div>`;
+  }).join("");
+}
+
+/** What a form holds now, for saving (an empty secret keeps the saved one). */
+export function readPluginForm(el, fields) {
+  const out = {};
+  for (const f of fields) {
+    const c = el.querySelector(`[data-plugin-field="${CSS.escape(f.key)}"]`);
+    if (!c) continue;
+    out[f.key] = f.type === "switch" ? c.getAttribute("aria-checked") === "true" : f.type === "number" ? (c.value === "" ? null : Number(c.value)) : c.value;
+  }
+  return out;
+}
+
+function wireSwitches(el) {
+  el.addEventListener("click", (e) => {
+    const s = e.target.closest(".switch[data-plugin-field]");
+    if (s) s.setAttribute("aria-checked", String(s.getAttribute("aria-checked") !== "true"));
+  });
+}
+
+// ---------- Settings → Plugins (each person's) ----------
+
+export async function mountMyPlugins(box, row) {
+  if (!box) return;
+  let list = await api.plugins().catch(() => []);
+  const comingSoon = row(`Plugins <span class="tag">Coming soon</span>`, "Add new features to Shelf: plugins run on your server, your admin installs them from the Shelf plugin store, and you turn on and set up the ones you want, on every device.", "");
+  const draw = () => {
+    box.innerHTML = !list.length ? comingSoon : list.map((p) => `
+      <div class="plugin-item" data-plugin="${esc(p.id)}">
+        ${row(`${esc(p.name)}`, `${esc(p.summary)}${p.whatItUses ? `<br><span class="plugin-uses">It uses: ${esc(p.whatItUses)}</span>` : ""}`,
+          p.personal ? `<button class="switch" type="button" role="switch" data-plugin-on aria-checked="${p.on}" aria-label="Use ${esc(p.name)}"></button>`
+            : `<span class="tag">On for everyone</span>`)}
+        ${p.on && p.settings.length ? `<div class="plugin-form">${pluginForm(p.settings, p.values, p.set)}
+          <div class="plugin-actions"><button class="btn btn-primary" type="button" data-plugin-save>Save</button></div></div>` : ""}
+        ${p.on && p.pages.length ? `<p class="plugin-pages">${p.pages.map((pg) => `<a class="btn btn-small" href="#/plugin/${encodeURIComponent(p.id)}/${encodeURIComponent(pg)}">${esc(pg.replace(/\.html$/, "").replace(/^index$/, "Open"))}</a>`).join("")}</p>` : ""}
+      </div>`).join("");
+  };
+  draw();
+  wireSwitches(box);
+  box.addEventListener("click", async (e) => {
+    const item = e.target.closest("[data-plugin]");
+    if (!item) return;
+    const p = list.find((x) => x.id === item.dataset.plugin);
+    try {
+      if (e.target.closest("[data-plugin-on]")) {
+        const got = await api.setMyPlugin(p.id, { on: !p.on });
+        list = list.map((x) => (x.id === p.id ? got : x));
+        draw();
+        toast(got.on ? `${got.name} is on for you` : `${got.name} is off`);
+      } else if (e.target.closest("[data-plugin-save]")) {
+        const got = await api.setMyPlugin(p.id, { values: readPluginForm(item, p.settings) });
+        list = list.map((x) => (x.id === p.id ? got : x));
+        draw();
+        toast("Saved");
+      }
+    } catch (err) { toast(err.message); }
+  });
+}
+
+// ---------- Admin → Plugins ----------
+
+const when = (ts) => new Date(ts * 1000).toLocaleString(undefined, { day: "numeric", month: "short", hour: "numeric", minute: "2-digit" });
+
+export function mountAdminPlugins(box, row) {
+  let data = null;
+  const draw = () => {
+    if (!data) { box.innerHTML = `<p class="people-note">Loading…</p>`; return; }
+    box.innerHTML = `
+      ${row(`Plugin store <span class="tag">Coming soon</span>`, "Install plugins from the Shelf plugin store, where every plugin is reviewed before it’s listed. Each person on this server then turns on and sets up the ones they want.", "")}
+      ${row("Developer mode", `Loads plugins from the <b>plugins-dev</b> folder in Shelf’s data folder, and reloads them when their files change. For building and trying your own plugins; they aren’t reviewed. Toolkit ${esc(data.toolkit)}.`,
+        `<button class="switch" type="button" role="switch" data-plugins-dev aria-checked="${data.devMode}" aria-label="Developer mode"></button>`)}
+      ${data.plugins.length ? `<div class="plugin-admin-head"><button class="btn btn-small" type="button" data-plugins-reload>Reload plugins</button></div>` : ""}
+      ${data.plugins.map((p) => `
+        <div class="plugin-item" data-plugin="${esc(p.id)}">
+          ${row(`${esc(p.name)} <span class="tag tag-quiet">${esc(p.version)}${p.source === "dev" ? " · developer" : ""}</span>`,
+            `${esc(p.summary)}${p.error ? `<br><b class="plugin-error">Couldn’t load: ${esc(p.error)}</b>` : ""}${p.offReason ? `<br><b class="plugin-error">${esc(p.offReason)}</b>` : ""}
+             <br><span class="plugin-uses">${p.personal ? `${plural(p.people, "person").replace("persons", "people")} turned it on` : "On for everyone once it’s on"}${p.whatItUses ? ` · It uses: ${esc(p.whatItUses)}` : ""}</span>`,
+            p.error ? "" : `<button class="switch" type="button" role="switch" data-plugin-server aria-checked="${p.serverOn}" aria-label="${esc(p.name)} on this server"></button>`)}
+          ${p.serverOn && p.serverSettings.length ? `<div class="plugin-form">${pluginForm(p.serverSettings, p.values, p.set)}
+            <div class="plugin-actions"><button class="btn btn-primary" type="button" data-plugin-save>Save</button></div></div>` : ""}
+          ${p.log.length ? `<details class="plugin-log"><summary>Log (${p.log.length})</summary><ul>${p.log.map((l) =>
+            `<li class="log-${esc(l.level)}"><span>${esc(when(l.at))}</span> ${esc(l.message)}</li>`).join("")}</ul></details>` : ""}
+        </div>`).join("")}`;
+  };
+  const load = async () => { data = await api.adminPlugins().catch(() => null) ?? data; draw(); };
+  draw();
+  load();
+  wireSwitches(box);
+  box.addEventListener("click", async (e) => {
+    try {
+      if (e.target.closest("[data-plugins-dev]")) { data = await api.pluginsDevMode(!data.devMode); draw(); return; }
+      if (e.target.closest("[data-plugins-reload]")) { data = await api.pluginsReload(); draw(); toast("Plugins reloaded"); return; }
+      const item = e.target.closest("[data-plugin]");
+      if (!item) return;
+      const p = data.plugins.find((x) => x.id === item.dataset.plugin);
+      if (e.target.closest("[data-plugin-server]")) {
+        const got = await api.setAdminPlugin(p.id, { on: !p.serverOn });
+        data.plugins = data.plugins.map((x) => (x.id === p.id ? got : x));
+        draw();
+      } else if (e.target.closest("[data-plugin-save]")) {
+        const got = await api.setAdminPlugin(p.id, { values: readPluginForm(item, p.serverSettings) });
+        data.plugins = data.plugins.map((x) => (x.id === p.id ? got : x));
+        draw();
+        toast("Saved");
+      }
+    } catch (err) { toast(err.message); }
+  });
+  return { refresh: load };
+}
+
+// ---------- a plugin's page, inside the app ----------
+
+export function pluginPageView(el, id, page) {
+  el.innerHTML = `
+    <div class="page plugin-page">
+      <iframe class="plugin-frame" src="/plugins/${encodeURIComponent(id)}/${page.split("/").map(encodeURIComponent).join("/")}"
+        title="${esc(id)}" referrerpolicy="same-origin"></iframe>
+    </div>`;
+}
