@@ -165,25 +165,28 @@ def _online(db_path: Path, artist: str, title: str, album: str, duration: float)
 
 def lyrics_for(db_path: Path, row, online: bool, extra=None) -> dict:
     """{kind: synced|plain|instrumental|none, lines?, text?, source} for a track row. `extra`:
-    a function asked after the song's own files and before LRCLIB (the plugins), answering the
-    same shape or None."""
+    the plugins (a function answering the same shape, or None), asked once the song's own synced
+    lyrics and LRCLIB's have been tried: a plugin's synced lyrics beat plain ones, its plain ones
+    come last."""
     synced, plain = _local(Path(row["path"]))
     if synced:
         return {"kind": "synced", "lines": synced, "source": "file"}
-    if extra is not None and not plain:
-        got = extra()
-        if got:
-            return got
 
     hit = _online(db_path, row["artist"], row["title"], row["album"], row["duration"] or 0) if online else None
     if hit and hit.get("synced"):
         lines = parse_lrc(hit["synced"])
         if lines:
             return {"kind": "synced", "lines": lines, "source": "lrclib"}
+    # Plugins: their synced lyrics beat anyone's plain ones; their plain ones come last.
+    got = extra() if extra is not None else None
+    if got and got.get("kind") == "synced":
+        return got
     if plain:
         return {"kind": "plain", "text": plain, "source": "file"}
     if hit and hit.get("plain"):
         return {"kind": "plain", "text": _plain(hit["plain"]), "source": "lrclib"}
+    if got:
+        return got
     if hit and hit.get("instrumental"):
         return {"kind": "instrumental", "source": "lrclib"}
     return {"kind": "none", "source": None, "searchedOnline": online}

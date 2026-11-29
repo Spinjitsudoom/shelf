@@ -104,35 +104,68 @@ class Events:
 
 # ---------- what plugins hand back, checked ----------
 
+LINK_KINDS = {"album": int, "playlist": int, "song": int, "artist": str, "page": str, "route": str}
+
+
+def _text(v, limit: int = 300) -> str:
+    return "" if v is None else str(v)[:limit]
+
+
 def _ids(items) -> list:
-    return [i.get("id") if isinstance(i, dict) else i for i in items or []]
+    if not isinstance(items, (list, tuple)):
+        raise ValueError(f"expected a list, got {type(items).__name__}")
+    return [i.get("id") if isinstance(i, dict) else i for i in items]
+
+
+def _card(library, c) -> dict | None:
+    """A card made safe for the apps: text where text goes, a picture address or nothing, a link Shelf knows."""
+    if not isinstance(c, dict) or c.get("title") in (None, ""):
+        return None
+    link = c.get("link")
+    if not (isinstance(link, dict) and len(link) == 1 and next(iter(link)) in LINK_KINDS
+            and isinstance(next(iter(link.values())), LINK_KINDS[next(iter(link))])):
+        link = None
+    image = c.get("image") if isinstance(c.get("image"), str) and c["image"].startswith(("https://", "http://", "/")) else None
+    out = {"title": _text(c["title"]), "subtitle": _text(c.get("subtitle")), "image": image, "link": link}
+    if link and "song" in link:  # a card that plays a song carries the song, ready to play
+        out["song"] = library.song(link["song"])
+    return out
 
 
 def collection(library, user_id: int, answer: dict | None) -> dict | None:
-    """A HomeRow (or search section) rebuilt from the library: songs, albums, artists, playlists or cards."""
-    if not isinstance(answer, dict):
+    """A HomeRow (or search section) rebuilt from the library: songs, albums, artists, playlists or
+    cards. Raises ValueError when the answer isn't one (the caller counts that as a failure)."""
+    if answer is None:
         return None
-    out = {"subtitle": answer.get("subtitle")}
+    if not isinstance(answer, dict):
+        raise ValueError(f"expected a HomeRow, got {type(answer).__name__}")
+    sub = answer.get("subtitle")
+    out = {"subtitle": None if sub is None else _text(sub)}
     if "songs" in answer:
         out["songs"] = [s for s in (library.song(i) for i in _ids(answer["songs"])) if s]
     elif "albums" in answer:
         out["albums"] = [a for a in (library.album(i, tracks=False) for i in _ids(answer["albums"])) if a]
     elif "artists" in answer:
-        names = [a.get("name") if isinstance(a, dict) else a for a in answer["artists"] or []]
+        names = [a.get("name") if isinstance(a, dict) else a for a in _ids(answer["artists"]) or answer["artists"]]
         out["artists"] = [a for a in (library.artist(n) for n in names if isinstance(n, str)) if a]
     elif "playlists" in answer:
         out["playlists"] = [p for p in (library.playlist_for(user_id, i) for i in _ids(answer["playlists"])) if p]
     elif "cards" in answer:
-        cards = [dict(c) for c in answer["cards"] or [] if isinstance(c, dict) and c.get("title")][:50]
-        for c in cards:  # a card that plays a song carries the song, ready to play
-            link = c.get("link") if isinstance(c.get("link"), dict) else {}
-            if "song" in link:
-                c["song"] = library.song(link["song"])
-        out["cards"] = cards
+        if not isinstance(answer["cards"], (list, tuple)):
+            raise ValueError("cards must be a list")
+        out["cards"] = [c for c in (_card(library, c) for c in answer["cards"][:50]) if c]
     else:
-        return None
+        raise ValueError("a HomeRow needs songs, albums, artists, playlists or cards")
     kind = next(k for k in ("songs", "albums", "artists", "playlists", "cards") if k in out)
     return out if out[kind] else None
+
+
+def _checked(host: Host, key: str, hook, library, user_id: int, answer) -> dict | None:
+    try:
+        return collection(library, user_id, answer)
+    except Exception as e:  # a malformed answer: drop it, and count it against the plugin
+        host._failed(key, f"{hook.kind} {hook.name} answered something Shelf can't use: {e}", user_id)
+        return None
 
 
 # ---------- providers ----------
@@ -143,7 +176,7 @@ def home_rows(host: Host, library, user_id: int) -> list[dict]:
     answers = _all(host, [(item.id, hook, host.context(item.id, user_id)) for item, hook in hooks])
     rows = []
     for n, ((item, hook), answer) in enumerate(zip(hooks, answers)):
-        got = collection(library, user_id, answer)
+        got = _checked(host, item.id, hook, library, user_id, answer)
         if got:
             rows.append({"key": f"plugin:{item.id}:{n}", "kind": "plugin", "plugin": item.id, "title": hook.name, **got})
     return rows
@@ -155,9 +188,9 @@ def search_sections(host: Host, library, user_id: int, words: str) -> list[dict]
     answers = _all(host, [(item.id, hook, host.context(item.id, user_id), words) for item, hook in hooks])
     out = []
     for (item, hook), answer in zip(hooks, answers):
-        got = collection(library, user_id, answer)
+        got = _checked(host, item.id, hook, library, user_id, answer)
         if got:
-            out.append({"plugin": item.id, "title": str((answer or {}).get("title") or item.name), **got})
+            out.append({"plugin": item.id, "title": _text(answer.get("title") or item.name), **got})
     return out
 
 
@@ -167,36 +200,55 @@ def autoplay_extra(host: Host, user_id: int, song_ids: list[int]) -> set[int]:
     answers = _all(host, [(item.id, hook, host.context(item.id, user_id), list(song_ids)) for item, hook in hooks])
     out: set[int] = set()
     for a in answers:
-        out |= {i for i in _ids(a if isinstance(a, list) else []) if isinstance(i, int)}
-    return out
+        if isinstance(a, list):
+            out |= {i.get("id") if isinstance(i, dict) else i for i in a} - {None}
+    return {i for i in out if isinstance(i, int)}
 
 
 def lyrics_extra(host: Host, song: dict) -> dict | None:
     """Lyrics from a plugin (server part), in the shape the lyrics endpoint answers with."""
     for item, hook in host.hooks("lyrics", None):
         got = host.call(item.id, hook, host.context(item.id, None), song, limit=PROVIDER_LIMIT * 4)
-        if not isinstance(got, dict):
+        if got is None:
             continue
-        synced = [{"t": float(line["t"]), "text": str(line.get("text", ""))} for line in got.get("synced") or []
-                  if isinstance(line, dict) and "t" in line]
-        if synced:
-            return {"kind": "synced", "lines": synced, "source": f"plugin:{item.id}"}
-        if got.get("plain"):
-            return {"kind": "plain", "text": str(got["plain"]), "source": f"plugin:{item.id}"}
+        try:
+            if not isinstance(got, dict):
+                raise ValueError(f"expected Lyrics, got {type(got).__name__}")
+            synced = [{"t": float(line["t"]), "text": _text(line.get("text", ""), 1000)} for line in got.get("synced") or []]
+            if synced:
+                return {"kind": "synced", "lines": sorted(synced, key=lambda line: line["t"]), "source": f"plugin:{item.id}"}
+            if got.get("plain"):
+                return {"kind": "plain", "text": _text(got["plain"], 100_000), "source": f"plugin:{item.id}"}
+        except Exception as e:
+            host._failed(item.id, f"lyrics answered something Shelf can't use: {e}")
     return None
 
 
+def _picture(data) -> bool:
+    try:
+        from PIL import Image
+        import io
+        with Image.open(io.BytesIO(data)) as im:
+            im.verify()
+        return True
+    except Exception:
+        return False
+
+
 def cover_extra(host: Host, album: dict, download) -> bytes | None:
-    """A cover from a plugin (server part) for an album MusicBrainz had none for."""
+    """A cover from a plugin (server part) for an album MusicBrainz had none for: only a real picture."""
     for item, hook in host.hooks("cover", None):
         got = host.call(item.id, hook, host.context(item.id, None), dict(album), limit=30)
         if not isinstance(got, dict):
             continue
-        if got.get("data"):
-            return bytes(got["data"])
-        if got.get("url"):
+        data = got.get("data")
+        if data is None and isinstance(got.get("url"), str):
             try:
-                return download(str(got["url"]))
+                data = download(got["url"])
             except Exception as e:
                 host.state.log(item.id, "warn", f"Couldn't download the cover it gave: {e}")
+                continue
+        if isinstance(data, (bytes, bytearray)) and _picture(bytes(data)):
+            return bytes(data)
+        host.state.log(item.id, "warn", f"The cover it gave for {album.get('title')!r} isn't a picture")
     return None

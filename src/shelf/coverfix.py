@@ -125,7 +125,11 @@ class Finder:
                                  if good_match(album["artist"], album["title"], c)), None)
                     data = download(best["mbid"], get=_get) if best else None
                     if not data and self.extra is not None:
-                        data = self.extra(album)
+                        try:
+                            data = self.extra(album)
+                        except Exception as e:  # the plugins' trouble never ends the whole run
+                            log.info("A plugin couldn't find a cover for %s: %s", album["title"], e)
+                            data = None
                     if data:
                         self.apply(album, data)
                         self.state["found"] += 1

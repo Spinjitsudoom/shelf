@@ -32,6 +32,11 @@ from .state import State
 
 log = logging.getLogger("shelf.plugins")
 
+def started_late(began: float, limit: float, started: threading.Event) -> bool:
+    """Whether a call only got a thread in the second half of its time (so a time-out isn't all its own doing)."""
+    return getattr(started, "at", began) - began > limit / 2
+
+
 class PluginFailed(Exception):
     """A plugin call that raised or took too long (host.call with raise_errors)."""
 
@@ -61,7 +66,8 @@ def _version_key(v: str):
 
 
 def _newest_mtime(folder: Path) -> float:
-    return max((p.stat().st_mtime for p in folder.rglob("*") if p.is_file()), default=0.0)
+    """When the plugin's own files last changed (Python's __pycache__ doesn't count: importing writes it)."""
+    return max((p.stat().st_mtime for p in folder.rglob("*") if p.is_file() and "__pycache__" not in p.parts), default=0.0)
 
 
 class Host:
@@ -73,12 +79,17 @@ class Host:
         self.actions = actions
         self.dev_mode = dev_mode          # a function: is developer mode on?
         self._loaded: dict[str, Loaded] = {}
-        self._lock = threading.RLock()
-        self._pool = ThreadPoolExecutor(8, thread_name_prefix="plugin")
-        self._failures: dict[str, deque] = defaultdict(deque)
+        self._lock = threading.RLock()          # the list of plugins (held only briefly)
+        self._loading = threading.RLock()       # one scan or reload at a time (imports happen under this, not _lock)
+        # Calls someone waits for (rows, search, lyrics) and longer ones (events, routes) on
+        # separate threads, so slow background work never holds up a page.
+        self._fast = ThreadPoolExecutor(8, thread_name_prefix="plugin")
+        self._slow = ThreadPoolExecutor(8, thread_name_prefix="plugin-bg")
+        self._failures: dict[tuple, deque] = defaultdict(deque)
 
     def close(self) -> None:
-        self._pool.shutdown(wait=False, cancel_futures=True)
+        self._fast.shutdown(wait=False, cancel_futures=True)
+        self._slow.shutdown(wait=False, cancel_futures=True)
 
     # ---- finding and loading ----
 
@@ -99,30 +110,38 @@ class Host:
 
     def scan(self) -> list[Loaded]:
         """Load what's in the folders now; drop what's gone."""
-        folders = self._folders()
-        with self._lock:
+        with self._loading:
+            folders = self._folders()
             for gone in set(self._loaded) - set(folders):
                 self.unload(gone, forget=True)
             for key, (folder, source) in folders.items():
                 cur = self._loaded.get(key)
-                if cur and cur.folder == folder and cur.plugin is not None:
+                # Loaded, or failed and not edited since: leave it (a switched-off one loads again
+                # when the admin turns it back on: reload()).
+                if cur and cur.folder == folder and (cur.plugin is not None or _newest_mtime(folder) <= cur.stamp):
                     continue
                 self._load(key, folder, source)
             return self.plugins()
 
     def _load(self, key: str, folder: Path, source: str) -> Loaded:
-        self.unload(key, forget=True)
+        with self._loading:
+            item = self._import(key, folder, source)
+            with self._lock:
+                self._loaded[key] = item
+            return item
+
+    def _import(self, key: str, folder: Path, source: str) -> Loaded:
+        """Read and import a plugin (without holding the list's lock, so pages aren't held up)."""
+        self.unload(key)
         stamp = _newest_mtime(folder)
         try:
             m = manifests.read(folder)
         except manifests.ManifestError as e:
-            item = Loaded(key, folder, source, None, None, f"plugin.toml: {e}", stamp=stamp)
-            self._loaded[key] = item
-            return item
+            return Loaded(key, folder, source, None, None, f"plugin.toml: {e}", stamp=stamp)
+        if m.id != key:
+            return Loaded(key, folder, source, m, None, f"The folder must be named {m.id}, after the plugin's id (it's named {key})", stamp=stamp)
         if not manifests.toolkit_fits(m.toolkit, TOOLKIT):
-            item = Loaded(m.id, folder, source, m, None, f"It needs toolkit {m.toolkit}; this Shelf has {TOOLKIT}", stamp=stamp)
-            self._loaded[key] = item
-            return item
+            return Loaded(m.id, folder, source, m, None, f"It needs toolkit {m.toolkit}; this Shelf has {TOOLKIT}", stamp=stamp)
         name = "shelf_plugin_" + m.id.replace("-", "_")
         try:
             vendor = folder / "vendor"
@@ -143,7 +162,6 @@ class Host:
             detail = "".join(traceback.format_exception_only(type(e), e)).strip()
             item = Loaded(m.id, folder, source, m, None, detail, stamp=stamp)
             self.state.log(m.id, "error", f"Couldn't load: {detail}")
-        self._loaded[key] = item
         return item
 
     @staticmethod
@@ -165,15 +183,14 @@ class Host:
                 item.plugin, item.module = None, ""
 
     def reload(self, key: str) -> Loaded | None:
-        with self._lock:
-            item = self._loaded.get(key)
-            return self._load(key, item.folder, item.source) if item else None
+        item = self._loaded.get(key)
+        return self._load(key, item.folder, item.source) if item else None
 
     def check_dev(self) -> list[str]:
         """Developer mode: reload plugins whose files changed (and pick up new or removed ones).
         Returns the ids reloaded."""
         changed = []
-        with self._lock:
+        with self._loading:
             before = set(self._loaded)
             for item in list(self._loaded.values()):
                 if item.source == "dev" and item.folder.is_dir() and _newest_mtime(item.folder) > item.stamp:
@@ -240,25 +257,48 @@ class Host:
     def call(self, key: str, hook: Hook, ctx: Context, *args, limit: float = 1.5, raise_errors: bool = False, **kwargs):
         """Run a hook with a time limit. Its answer, or None when it failed or took too long
         (with raise_errors, PluginFailed instead)."""
-        future = self._pool.submit(hook.fn, ctx, *args, **kwargs)
+        started = threading.Event()
+
+        def run():
+            started.at = time.monotonic()
+            started.set()
+            return hook.fn(ctx, *args, **kwargs)
+
+        future = (self._fast if limit <= 5 else self._slow).submit(run)
+        began = time.monotonic()
         try:
             return future.result(timeout=limit)
         except FutureTimeout:
+            if not started.is_set() or started_late(began, limit, started):
+                # It was still waiting for a free thread (other plugins were busy): not its fault.
+                future.cancel()
+                self.state.log(key, "info", f"{hook.kind} {hook.name} skipped: Shelf was busy with other plugins")
+                if raise_errors:
+                    raise PluginFailed("Shelf was busy with other plugins; try again")
+                return None
             message = f"{hook.kind} {hook.name} took longer than {limit:g} s"
         except BaseException as e:
             message = f"{hook.kind} {hook.name}: {''.join(traceback.format_exception_only(type(e), e)).strip()}"
-        self._failed(key, message)
+        # A personal part failing for one person counts against them, not everyone.
+        person = ctx.user["id"] if ctx.user and not hook.server else None
+        self._failed(key, message, person)
         if raise_errors:
             raise PluginFailed(message)
         return None
 
-    def _failed(self, key: str, message: str) -> None:
+    def _failed(self, key: str, message: str, person: int | None = None) -> None:
         self.state.log(key, "error", message)
         now = time.monotonic()
-        q = self._failures[key]
+        q = self._failures[(key, person)]
         q.append(now)
         while q and now - q[0] > FAILURE_WINDOW:
             q.popleft()
+        if len(q) >= FAILURES and person is not None:
+            q.clear()
+            reason = f"Switched off for person {person} after {FAILURES} failures in {FAILURE_WINDOW // 60} minutes. The last: {message}"
+            self.state.set_person(key, person, on=False)
+            self.state.log(key, "error", reason)
+            return
         if len(q) >= FAILURES:
             q.clear()
             reason = f"Switched off after {FAILURES} failures in {FAILURE_WINDOW // 60} minutes. The last: {message}"

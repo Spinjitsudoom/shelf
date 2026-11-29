@@ -2565,8 +2565,7 @@ def create_app(cfg: Config, start_scanner: bool = True) -> FastAPI:
             ).fetchone()
         if not row:
             raise HTTPException(404, "Track not found")
-        result = lyrics.lyrics_for(cfg.db_path, row, cfg.online_lyrics,
-                                   extra=lambda: plugin_seams.lyrics_extra(plugin_host, plugin_lib.song(track_id) or {}))
+        result = lyrics.lyrics_for(cfg.db_path, row, cfg.online_lyrics, extra=lambda: _plugin_lyrics(track_id))
         response.headers["Cache-Control"] = "private, max-age=600"
         return result
 
@@ -4320,6 +4319,31 @@ def create_app(cfg: Config, start_scanner: bool = True) -> FastAPI:
         plugin_host.scan()
     except Exception:
         log.exception("Loading plugins")
+
+    def _plugin_lyrics(track_id: int) -> dict | None:
+        """Lyrics from the lyrics plugins, kept in Shelf's lyrics cache (as LRCLIB's are), so a song
+        is only asked about again a week after a miss. None when no lyrics plugin is on."""
+        if not plugin_host.hooks("lyrics", None):
+            return None
+        key = f"plugin:{track_id}"
+        with db() as conn:
+            r = conn.execute("SELECT * FROM lyrics_cache WHERE key = ?", (key,)).fetchone()
+        if r and (r["found"] or time.time() - r["fetched_at"] < 7 * 86400):
+            if not r["found"]:
+                return None
+            if r["synced"]:
+                return {"kind": "synced", "lines": json.loads(r["synced"]), "source": r["plain"] or "plugin"}
+            return {"kind": "plain", "text": r["plain"].split("\n", 1)[1], "source": r["plain"].split("\n", 1)[0]}
+        song = plugin_lib.song(track_id)
+        got = plugin_seams.lyrics_extra(plugin_host, song) if song else None
+        with db() as conn:
+            conn.execute("INSERT OR REPLACE INTO lyrics_cache(key, fetched_at, found, synced, plain, instrumental) VALUES (?, ?, ?, ?, ?, 0)",
+                         (key, time.time(), int(bool(got)),
+                          json.dumps(got["lines"]) if got and got["kind"] == "synced" else None,
+                          (got["source"] if got["kind"] == "synced" else f"{got['source']}\n{got['text']}") if got else None))
+        return got
+
+    sub_api.plugin_lyrics = _plugin_lyrics
 
     def _plugin_song_event(event: str, track_id: int) -> None:
         song = plugin_lib.song(track_id)

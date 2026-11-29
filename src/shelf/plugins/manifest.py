@@ -152,6 +152,8 @@ def clean(fields: list[Field], values: dict) -> dict:
     for f in fields:
         v = values.get(f.key, f.default)
         if f.type == "number":
+            if v in (None, ""):  # left blank: back to the default
+                v = f.default
             try:
                 v = float(v) if v not in (None, "") else None
             except (TypeError, ValueError):

@@ -1033,6 +1033,12 @@ class Subsonic(More):
                 "position": p.int("position", 0), "at": time.time(), "by": p.get("c") or "app"}))
         return {}
 
+    plugin_lyrics = None  # set by the app: track id → lyrics from plugins, or None
+
+    def _plugin_lyrics(self, row):
+        f = self.plugin_lyrics
+        return (lambda: f(row["id"])) if f is not None else None
+
     def m_getLyrics(self, p, user):
         artist, title = p.get("artist") or "", p.get("title") or ""
         with self.db() as conn:
@@ -1040,14 +1046,14 @@ class Subsonic(More):
         row = next((r for r in rows if not artist or credits.credited(r["artist"], artist)), None)
         if not row:
             return {"lyrics": {"value": ""}}
-        got = lyrics.lyrics_for(self.cfg.db_path, row, self.cfg.online_lyrics)
+        got = lyrics.lyrics_for(self.cfg.db_path, row, self.cfg.online_lyrics, extra=self._plugin_lyrics(row))
         text = got.get("text") or "\n".join(line["text"] for line in got.get("lines") or [])
         return {"lyrics": {"artist": row["artist"], "title": row["title"], "value": text or ""}}
 
     def m_getLyricsBySongId(self, p, user):
         with self.db() as conn:
             row = self._track_row(conn, p.need("id"))
-        got = lyrics.lyrics_for(self.cfg.db_path, row, self.cfg.online_lyrics)
+        got = lyrics.lyrics_for(self.cfg.db_path, row, self.cfg.online_lyrics, extra=self._plugin_lyrics(row))
         base = {"displayArtist": row["artist"], "displayTitle": row["title"], "lang": "und", "offset": 0}
         if got.get("lines"):
             return {"lyricsList": {"structuredLyrics": [{**base, "synced": True, "line": [

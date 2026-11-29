@@ -200,6 +200,10 @@ jobs:
           if ($p.ExitCode -ne 0) { throw "Shelf Server.exe --self-test failed ($($p.ExitCode))" }
       - name: Smoke test the packaged server
         run: python packaging/smoke_test.py "dist\Shelf Server\shelf-server.exe"
+      - name: Plugins can use the standard library
+        run: |
+          & "dist\Shelf Server\shelf-server.exe" --module shelf.plugins.stdlib_check
+          if ($LASTEXITCODE -ne 0) { throw "The packaged server is missing standard library modules plugins may need" }
       - name: Make the installer
         run: |
           if (-not (Get-Command iscc -ErrorAction SilentlyContinue)) {
