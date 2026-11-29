@@ -67,6 +67,7 @@ object Routes {
     const val SEARCH = "search"
     const val ADMIN = "web/admin"
     const val REQUESTS = "web/requests"
+    const val CONNECTED_APPS = "web/settings/apps"
     const val EQUALIZER = "settings/eq"
     const val PEOPLE = "people"
     const val STATS = "stats"
@@ -304,7 +305,11 @@ fun AppNav(container: AppContainer, signedOut: SignedOutHandler, player: PlayerC
             composable(Routes.SETTINGS) {
                 app.shelf.ui.settings.SettingsScreen(container, app.shelf.BuildConfig.VERSION_NAME, onChangeServer, onSignOut, back,
                     onAdmin = { nav.navigate(Routes.ADMIN) }, onEqualizer = { nav.navigate(Routes.EQUALIZER) },
-                    onProfile = { nav.navigate(Routes.profile(it)) })
+                    onProfile = { nav.navigate(Routes.profile(it)) }, onConnectedApps = { nav.navigate(Routes.CONNECTED_APPS) })
+            }
+            composable(Routes.CONNECTED_APPS) {
+                // ListenBrainz, Last.fm, Subsonic apps and API keys live in the web app's Settings
+                app.shelf.ui.web.WebPageScreen(container.store.server ?: "", container.store.token, "?embed#/settings?g=apps", back)
             }
             composable(Routes.EQUALIZER) {
                 app.shelf.ui.settings.EqualizerScreen(container, back)

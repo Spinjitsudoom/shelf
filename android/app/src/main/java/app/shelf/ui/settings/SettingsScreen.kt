@@ -29,6 +29,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.produceState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.testTag
+import androidx.compose.foundation.background
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.unit.dp
@@ -42,55 +45,20 @@ private val QUALITIES = listOf("original" to "Original", "veryhigh" to "320 kbps
 
 @Composable
 fun SettingsScreen(container: AppContainer, appVersion: String, onChangeServer: () -> Unit, onSignOut: () -> Unit, onBack: () -> Unit,
-                   onAdmin: () -> Unit = {}, onEqualizer: () -> Unit = {}, onProfile: (Int) -> Unit = {}) {
+                   onAdmin: () -> Unit = {}, onEqualizer: () -> Unit = {}, onProfile: (Int) -> Unit = {}, onConnectedApps: () -> Unit = {}) {
     val me by produceState<app.shelf.data.User?>(null, container.store.server) { value = runCatching { container.api?.session()?.user }.getOrNull() }
     val admin = me?.admin == true
     val s by container.settings.settings.collectAsStateWithLifecycle()
     val serverVersion by produceState("", container.store.server) { value = runCatching { container.api?.ping() ?: "" }.getOrDefault("") }
     fun set(t: (Settings) -> Settings) = container.settings.update(t)
-    LazyColumn(Modifier.fillMaxSize()) {
+    LazyColumn(Modifier.fillMaxSize().testTag("settings")) {
         item {
             Row(Modifier.statusBarsPadding().padding(start = 4.dp, top = 6.dp, end = 16.dp), verticalAlignment = Alignment.CenterVertically) {
                 IconButton(onClick = onBack) { Icon(painterResource(R.drawable.ic_back), "Back", tint = Shelf.colors.ink) }
                 Text("Settings", style = MaterialTheme.typography.displaySmall, color = Shelf.colors.ink)
             }
         }
-        item { Section("Listening") }
-        item { Choice("Quality on Wi-Fi", "Original sends your files as they are.", s.wifiQuality, QUALITIES) { v -> set { it.copy(wifiQuality = v) } } }
-        item {
-            Choice("Quality on mobile data", "Original sends your files as they are. Automatic makes lossless files smaller to save data.", s.dataQuality,
-                QUALITIES.take(1) + ("auto" to "Automatic") + QUALITIES.drop(1)) { v -> set { it.copy(dataQuality = v) } }
-        }
-        item { Toggle("Autoplay", "When the music runs out, carry on with similar songs.", s.autoplay) { v -> set { it.copy(autoplay = v) } } }
-        item {
-            Choice("Crossfade", "Songs fade into each other. Playlists with Mix on blend in their own way.", s.crossfade.toString(),
-                listOf("0" to "Off") + listOf(2, 4, 6, 8, 10, 12).map { "$it" to "$it s" }) { v -> set { it.copy(crossfade = v.toInt()) } }
-        }
-        if (s.crossfade > 0) item {
-            Toggle("Crossfade albums too", "Off keeps albums played in order seamless, as they were made.", s.crossfadeAlbums) { v -> set { it.copy(crossfadeAlbums = v) } }
-        }
-        item { Toggle("Even out volume", "Songs play at the same loudness, as on the web.", s.normalize) { v -> set { it.copy(normalize = v) } } }
-        if (s.normalize) item {
-            Segmented("Loudness", s.loudness, listOf("quiet" to "Quiet", "normal" to "Normal", "loud" to "Loud")) { v -> set { it.copy(loudness = v) } }
-        }
-        item {
-            Row(Modifier.fillMaxWidth().clickable(onClick = onEqualizer).padding(horizontal = 20.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-                Column(Modifier.weight(1f)) {
-                    Text("Equalizer", style = MaterialTheme.typography.titleMedium, color = Shelf.colors.ink)
-                    Text(if (s.eqEnabled) s.eqPreset else "Off", style = MaterialTheme.typography.bodySmall, color = Shelf.colors.ink2)
-                }
-            }
-        }
-        item { Section("Appearance") }
-        item { Segmented("Theme", s.theme, listOf("dark" to "Dark", "light" to "Light", "system" to "Phone")) { v -> set { it.copy(theme = v) } } }
-        item { Segmented("Shelf", s.format, listOf("cd" to "CDs", "vinyl" to "Vinyl")) { v -> set { it.copy(format = v) } } }
-        item { Toggle("Spin the disc", "The CD or record turns on Now Playing while the music plays.", s.spinDisc) { v -> set { it.copy(spinDisc = v) } } }
-        item { Section("Downloads") }
-        item { Choice("Download quality", "For albums and playlists you download. Original keeps your files as they are.", s.downloadQuality, QUALITIES) { v -> set { it.copy(downloadQuality = v) } } }
-        item { Section("Devices and privacy") }
-        item { DeviceName(s.deviceName) { v -> set { it.copy(deviceName = v) } } }
-        item { Toggle("Private session", "While it's on, what you play on this phone doesn't show in friend activity.", s.privateSession) { v -> set { it.copy(privateSession = v) } } }
-        item { ShareActivity(container) }
+        // The same groups, in the same order, as Settings on the web.
         item { Section("Account") }
         item {
             Column(Modifier.padding(horizontal = 20.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -106,6 +74,55 @@ fun SettingsScreen(container: AppContainer, appVersion: String, onChangeServer: 
                 if (admin) OutlinedButton(onClick = onAdmin) { Text("Admin dashboard", color = Shelf.colors.ink) }
             }
         }
+        item { Section("Privacy and sharing") }
+        item { ShareActivity(container) }
+        item { Toggle("Private session", "While it's on, what you play on this phone doesn't show in friend activity.", s.privateSession) { v -> set { it.copy(privateSession = v) } } }
+        item { Section("Connected apps") }
+        item {
+            Row(Modifier.fillMaxWidth().clickable(onClick = onConnectedApps).padding(horizontal = 20.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text("ListenBrainz, Last.fm and other apps", style = MaterialTheme.typography.titleMedium, color = Shelf.colors.ink)
+                    Text("Keep a record of what you play, play from Subsonic apps like Symfonium, and API keys.",
+                        style = MaterialTheme.typography.bodySmall, color = Shelf.colors.ink2)
+                }
+            }
+        }
+        item { Section("Audio quality", PHONE) }
+        item { Choice("Quality on Wi-Fi", "Original sends your files as they are.", s.wifiQuality, QUALITIES) { v -> set { it.copy(wifiQuality = v) } } }
+        item {
+            Choice("Quality on mobile data", "Original sends your files as they are. Automatic makes lossless files smaller to save data.", s.dataQuality,
+                QUALITIES.take(1) + ("auto" to "Automatic") + QUALITIES.drop(1)) { v -> set { it.copy(dataQuality = v) } }
+        }
+        item { Section("Playback", PHONE) }
+        item { Toggle("Autoplay", "When the music runs out, carry on with similar songs.", s.autoplay) { v -> set { it.copy(autoplay = v) } } }
+        item {
+            Choice("Crossfade", "Songs fade into each other. Playlists with Mix on blend in their own way.", s.crossfade.toString(),
+                listOf("0" to "Off") + listOf(2, 4, 6, 8, 10, 12).map { "$it" to "$it s" }) { v -> set { it.copy(crossfade = v.toInt()) } }
+        }
+        if (s.crossfade > 0) item {
+            Toggle("Crossfade albums too", "Off keeps albums played in order seamless, as they were made.", s.crossfadeAlbums) { v -> set { it.copy(crossfadeAlbums = v) } }
+        }
+        item { Section("Sound", PHONE) }
+        item { Toggle("Even out volume", "Songs play at the same loudness, as on the web.", s.normalize) { v -> set { it.copy(normalize = v) } } }
+        if (s.normalize) item {
+            Segmented("Loudness", s.loudness, listOf("quiet" to "Quiet", "normal" to "Normal", "loud" to "Loud")) { v -> set { it.copy(loudness = v) } }
+        }
+        item {
+            Row(Modifier.fillMaxWidth().clickable(onClick = onEqualizer).padding(horizontal = 20.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text("Equalizer", style = MaterialTheme.typography.titleMedium, color = Shelf.colors.ink)
+                    Text(if (s.eqEnabled) s.eqPreset else "Off", style = MaterialTheme.typography.bodySmall, color = Shelf.colors.ink2)
+                }
+            }
+        }
+        item { Section("Downloads", PHONE) }
+        item { Choice("Download quality", "For albums and playlists you download. Original keeps your files as they are.", s.downloadQuality, QUALITIES) { v -> set { it.copy(downloadQuality = v) } } }
+        item { Section("Display", PHONE) }
+        item { Segmented("Theme", s.theme, listOf("dark" to "Dark", "light" to "Light", "system" to "Phone")) { v -> set { it.copy(theme = v) } } }
+        item { Segmented("Shelf", s.format, listOf("cd" to "CDs", "vinyl" to "Vinyl")) { v -> set { it.copy(format = v) } } }
+        item { Toggle("Spin the disc", "The CD or record turns on Now Playing while the music plays.", s.spinDisc) { v -> set { it.copy(spinDisc = v) } } }
+        item { Section("This device") }
+        item { DeviceName(s.deviceName) { v -> set { it.copy(deviceName = v) } } }
         item { Section("About") }
         item {
             Text("Shelf for Android $appVersion" + if (serverVersion.isNotEmpty()) ", server $serverVersion" else "",
@@ -121,11 +138,19 @@ fun SettingsScreen(container: AppContainer, appVersion: String, onChangeServer: 
     }
 }
 
+/** Said beside a group whose settings only change this phone. */
+private const val PHONE = "This device only"
+
 @Composable
-private fun Section(title: String) {
-    Column(Modifier.padding(top = 18.dp)) {
+private fun Section(title: String, scope: String? = null) {
+    Column(Modifier.padding(top = 18.dp).testTag("group-$title")) {
         HorizontalDivider(color = Shelf.colors.rule)
-        Text(title, style = MaterialTheme.typography.titleLarge, color = Shelf.colors.ink, modifier = Modifier.padding(start = 20.dp, top = 16.dp, bottom = 4.dp))
+        Row(Modifier.fillMaxWidth().padding(start = 20.dp, end = 16.dp, top = 16.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text(title, style = MaterialTheme.typography.titleLarge, color = Shelf.colors.ink, modifier = Modifier.weight(1f))
+            if (scope != null) Text(scope, style = MaterialTheme.typography.labelMedium, color = Shelf.colors.ink2,
+                modifier = Modifier.testTag("scope-$title").clip(androidx.compose.foundation.shape.RoundedCornerShape(50))
+                    .background(Shelf.colors.sleeve).padding(horizontal = 10.dp, vertical = 3.dp))
+        }
     }
 }
 

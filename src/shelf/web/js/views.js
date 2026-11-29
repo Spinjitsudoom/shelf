@@ -1304,6 +1304,9 @@ export async function settingsView(el, player, { user, version }) {
   refreshSettings(el);
   page.apply();
   desktopSettings(el.querySelector("#desktop-settings"), page);
+  // #/settings?g=apps opens at that group (the Android app links to its connected apps)
+  const g = new URLSearchParams(location.hash.split("?")[1] || "").get("g");
+  if (g) requestAnimationFrame(() => el.querySelector(`.set-link[data-goto="${CSS.escape(g)}"]`)?.click());
   return () => page.stop();
 }
 
