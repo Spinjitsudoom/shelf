@@ -179,6 +179,38 @@ CREATE TABLE IF NOT EXISTS dj_feedback (
 CREATE INDEX IF NOT EXISTS dj_feedback_user ON dj_feedback(user_id, at);
 
 -- Someone else's shared playlist, saved to your library.
+-- Plugins (plugins/): whether each is on for the server and its server settings; each
+-- person's own on/off and settings; plugins' own storage (user_id 0: shared); their logs.
+CREATE TABLE IF NOT EXISTS plugin_server (
+    plugin      TEXT PRIMARY KEY,
+    enabled     INTEGER NOT NULL DEFAULT 0,
+    settings    TEXT NOT NULL DEFAULT '{}',
+    off_reason  TEXT
+);
+CREATE TABLE IF NOT EXISTS plugin_users (
+    plugin      TEXT NOT NULL,
+    user_id     INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    enabled     INTEGER NOT NULL DEFAULT 0,
+    settings    TEXT NOT NULL DEFAULT '{}',
+    PRIMARY KEY (plugin, user_id)
+);
+CREATE TABLE IF NOT EXISTS plugin_store (
+    plugin      TEXT NOT NULL,
+    user_id     INTEGER NOT NULL DEFAULT 0,
+    key         TEXT NOT NULL,
+    value       TEXT NOT NULL,
+    updated     REAL NOT NULL,
+    PRIMARY KEY (plugin, user_id, key)
+);
+CREATE TABLE IF NOT EXISTS plugin_log (
+    id          INTEGER PRIMARY KEY,
+    plugin      TEXT NOT NULL,
+    at          REAL NOT NULL,
+    level       TEXT NOT NULL,
+    message     TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS plugin_log_plugin ON plugin_log(plugin, id);
+
 -- Webhooks: where to tell another program what happens (webhooks.py). Admins add them.
 CREATE TABLE IF NOT EXISTS webhooks (
     id          INTEGER PRIMARY KEY,
