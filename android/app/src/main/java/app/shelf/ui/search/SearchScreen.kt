@@ -91,7 +91,8 @@ private val FILTERS = listOf("all" to "All", "songs" to "Songs", "artists" to "A
 
 @Composable
 fun SearchScreen(api: ShelfApi, onPlay: (List<Track>, Int, PlayContext) -> Unit, onAlbum: (Int) -> Unit, onArtist: (String) -> Unit,
-                 onShow: (Int) -> Unit = {}, say: (String) -> Unit = {}, onPlaylist: (Int) -> Unit = {}, onProfile: (Int) -> Unit = {}) {
+                 onShow: (Int) -> Unit = {}, say: (String) -> Unit = {}, onPlaylist: (Int) -> Unit = {}, onProfile: (Int) -> Unit = {},
+                 pluginLinks: app.shelf.ui.common.PluginLinks? = null) {
     val vm: SearchViewModel = viewModel(factory = viewModelFactory { initializer { SearchViewModel(api::search) } })
     val query by vm.query.collectAsStateWithLifecycle()
     val results by vm.results.collectAsStateWithLifecycle()
@@ -226,6 +227,11 @@ fun SearchScreen(api: ShelfApi, onPlay: (List<Track>, Int, PlayContext) -> Unit,
                         app.shelf.ui.browse.EpisodeRow(e, api, { tracks, i, ctx -> remember(query); onPlay(tracks, i, ctx) }, { done ->
                             scope.launch { try { api.markEpisode(e.episodeId, done); vm.refresh() } catch (x: app.shelf.data.ShelfError) { say(x.message ?: "Couldn’t reach the server") } }
                         }, withShow = true, onShow = onShow, api = api, say = say)
+                    }
+                    // What plugins found (their own sections), after Shelf's own.
+                    if (all) items(res.pluginSections, key = { "ps:${it.plugin}:${it.title}" }) { sec ->
+                        val links = pluginLinks ?: app.shelf.ui.common.PluginLinks(onPlay, onAlbum, onArtist, onPlaylist, { _, _ -> }, { _, _ -> })
+                        app.shelf.ui.common.PluginRow(sec.asRow(), { id, v, size -> api.coverUrl(id, v, size) }, links, onUsed = { remember(query) })
                     }
                     if (shows("podcasts") && toFollow.isNotEmpty()) item { SectionTitle("Podcasts to follow") }
                     if (shows("podcasts")) items(toFollow, key = { "f" + it.feedUrl }) { p ->

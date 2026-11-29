@@ -81,4 +81,17 @@ class SearchScreenTest {
         rule.waitUntil(3000) { rule.onAllNodes(hasText("Monkey business")).fetchSemanticsNodes().isEmpty() }
         rule.onNodeWithText("Arabella").assertExists()
     }
+
+    @Test fun showsPluginSections() {
+        val withSections = ShelfApi("http://shelf.test/".toHttpUrl(), { "token" }, OkHttpClient.Builder().addInterceptor { chain ->
+            val body = """{"tracks":[{"id":1,"title":"Arabella","artist":"Arctic Monkeys","album":"AM","albumId":2,"duration":207}],
+                "pluginSections":[{"plugin":"bandcamp","title":"On Bandcamp","subtitle":null,"cards":[{"title":"Buy AM","subtitle":"","image":null,"link":null}]}]}"""
+            Response.Builder().request(chain.request()).protocol(Protocol.HTTP_1_1).code(200).message("OK")
+                .body(body.toResponseBody("application/json".toMediaType())).build()
+        }.build())
+        rule.setContent { ShelfTheme { SearchScreen(withSections, { _, _, _ -> }, {}, {}) } }
+        rule.onNode(hasSetTextAction()).performTextInput("am")
+        rule.waitUntil(5000) { rule.onAllNodes(hasText("On Bandcamp")).fetchSemanticsNodes().isNotEmpty() }
+        rule.onNodeWithText("Buy AM").assertExists()
+    }
 }

@@ -51,7 +51,8 @@ private fun greeting(name: String?): String {
 fun HomeScreen(source: LibrarySource, username: String?, onAlbum: (Int) -> Unit, onMix: (String) -> Unit, onPlayAlbum: (Int) -> Unit, signedOut: SignedOutHandler,
                onSettings: () -> Unit = {}, onPeople: (() -> Unit)? = null, onStats: (() -> Unit)? = null,
                onRowUsed: ((String) -> Unit)? = null, onPlayEpisode: ((app.shelf.data.Episode) -> Unit)? = null,
-               onPodcast: ((Int) -> Unit)? = null, onRequest: (() -> Unit)? = null) {
+               onPodcast: ((Int) -> Unit)? = null, onRequest: (() -> Unit)? = null,
+               pluginRow: (@Composable (HomeRow, () -> Unit) -> Unit)? = null) {
     val (state, retry) = rememberLoad("home") {
         coroutineScope { val h = async { source.home() }; val m = async { source.mixes() }; HomeData(h.await(), m.await()) }
     }
@@ -113,6 +114,10 @@ fun HomeScreen(source: LibrarySource, username: String?, onAlbum: (Int) -> Unit,
                             }
                         }
                     }
+                    return@forEach
+                }
+                if (row.kind == "plugin") {  // a plugin's row: drawn from the server's JSON (PluginRows.kt)
+                    if (pluginRow != null) item(key = row.key) { pluginRow(row, used) }
                     return@forEach
                 }
                 if (row.key == "podcasts") {

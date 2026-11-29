@@ -79,7 +79,8 @@ object Routes {
     fun album(id: Int) = "album/$id"
     fun artist(name: String) = "artist/${android.net.Uri.encode(name)}"
     fun playlist(id: Int) = "playlist/$id"
-    fun profile(id: Int) = "user/$id" // the web's address too (#/user/5), so "playing from" links work both ways
+    fun profile(id: Int) = "user/$id"
+    fun pluginPage(id: String, page: String) = "web/plugin/${android.net.Uri.encode(id)}/${android.net.Uri.encode(page)}" // the web's address too (#/user/5), so "playing from" links work both ways
     fun mix(key: String) = "mix/${android.net.Uri.encode(key)}"
     fun trackRadio(id: Int) = "radio/track/$id"
     fun artistRadio(name: String) = "radio/artist/${android.net.Uri.encode(name)}"
@@ -210,6 +211,16 @@ fun AppNav(container: AppContainer, signedOut: SignedOutHandler, player: PlayerC
             val openAlbum = { id: Int -> nav.navigate(if (id >= 1_000_000_000) Routes.podcast(id - 1_000_000_000) else Routes.album(id)) }
             val openArtist = { name: String -> nav.navigate(Routes.artist(name)) }
             val back: () -> Unit = { nav.popBackStack() }
+            // What tapping things in plugins' rows does (PluginRows.kt).
+            val pluginLinks = app.shelf.ui.common.PluginLinks(onPlay, openAlbum, openArtist, { nav.navigate(Routes.playlist(it)) },
+                onPage = { id, page -> nav.navigate(Routes.pluginPage(id, page)) },
+                onRoute = { id, path -> api?.let { a -> scope.launch {
+                    try {
+                        val r = a.pluginRoute(id, path)
+                        if (r.songs.isNotEmpty()) onPlay(r.songs, 0, app.shelf.playback.PlayContext(r.message ?: "Plugin", "home"))
+                        else r.message?.let(say)
+                    } catch (e: app.shelf.data.ShelfError) { say(e.message ?: "The plugin didn't answer") }
+                } } })
             composable(Routes.HOME) {
                 HomeScreen(source, container.store.username, openAlbum, { nav.navigate(Routes.mix(it)) }, openAlbum, signedOut,
                     onSettings = { nav.navigate(Routes.SETTINGS) }, onPeople = api?.let { { nav.navigate(Routes.PEOPLE) } },
@@ -219,11 +230,12 @@ fun AppNav(container: AppContainer, signedOut: SignedOutHandler, player: PlayerC
                     onRequest = api?.let { { nav.navigate(Routes.REQUESTS) } },
                     onRowUsed = api?.let { a -> { row: String ->
                         if (!container.settings.settings.value.privateSession) scope.launch { runCatching { a.homeUsed(row) } }
-                    } })
+                    } },
+                    pluginRow = { row, used -> app.shelf.ui.common.PluginRow(row, source::coverUrl, pluginLinks, onUsed = used) })
             }
             composable(Routes.SEARCH) {
                 app.shelf.ui.search.SearchScreen(container.api!!, onPlay, openAlbum, openArtist, onShow = { nav.navigate(Routes.podcast(it)) }, say = say,
-                    onPlaylist = { nav.navigate(Routes.playlist(it)) }, onProfile = { nav.navigate(Routes.profile(it)) })
+                    onPlaylist = { nav.navigate(Routes.playlist(it)) }, onProfile = { nav.navigate(Routes.profile(it)) }, pluginLinks = pluginLinks)
             }
             composable(Routes.LIBRARY) {
                 LibraryScreen(source, { nav.navigate(Routes.FAVOURITES) }, { nav.navigate(Routes.playlist(it)) }, openAlbum, openArtist, signedOut,
@@ -306,6 +318,13 @@ fun AppNav(container: AppContainer, signedOut: SignedOutHandler, player: PlayerC
                 app.shelf.ui.settings.SettingsScreen(container, app.shelf.BuildConfig.VERSION_NAME, onChangeServer, onSignOut, back,
                     onAdmin = { nav.navigate(Routes.ADMIN) }, onEqualizer = { nav.navigate(Routes.EQUALIZER) },
                     onProfile = { nav.navigate(Routes.profile(it)) }, onConnectedApps = { nav.navigate(Routes.CONNECTED_APPS) })
+            }
+            composable("web/plugin/{id}/{page}") {
+                // A plugin's page, in the app's web view (signed in as you).
+                val id = it.arguments!!.getString("id")!!
+                val page = it.arguments!!.getString("page")!!
+                app.shelf.ui.web.WebPageScreen(container.store.server ?: "", container.store.token,
+                    "plugins/${android.net.Uri.encode(id)}/${page.split('/').joinToString("/") { p -> android.net.Uri.encode(p) }}", back)
             }
             composable(Routes.CONNECTED_APPS) {
                 // ListenBrainz, Last.fm, Subsonic apps and API keys live in the web app's Settings
