@@ -2257,12 +2257,30 @@ def create_app(cfg: Config, start_scanner: bool = True) -> FastAPI:
             ew, ep = fuzzy.where(ms, ["e.title"])
             episodes = _episode_rows(conn, me_id, f"e.podcast_id IN (SELECT podcast_id FROM podcast_subs WHERE user_id = ?) AND {ew}",
                                      (me_id, *ep), 12)
+            # Playlists: all of yours, and everyone else's public and collaborative ones.
+            pw, pp = fuzzy.where(ms, ["p.name", "COALESCE(p.description, '')", "u.username"], [])
+            pids = [r[0] for r in conn.execute(
+                f"""SELECT p.id FROM playlists p JOIN users u ON u.id = p.user_id
+                    WHERE (p.user_id = ? OR p.shared >= 1) AND {pw}
+                    ORDER BY p.user_id != ?, p.updated_at DESC LIMIT 24""", (me_id, *pp, me_id))]
+            found_playlists = [s for s in (_playlist_summary(conn, i) for i in pids) if s and (s["mine"] or s["trackCount"])][:12]
+            # People on this server, by name, to open their profile.
+            found_people = [
+                {"id": r["id"], "username": r["username"], "playlists": r["n"]}
+                for r in conn.execute(
+                    "SELECT u.id, u.username, (SELECT COUNT(*) FROM playlists p WHERE p.user_id = u.id AND p.shared >= 1) AS n "
+                    "FROM users u WHERE u.id != ? ORDER BY u.username COLLATE NOCASE", (me_id,))
+                if all(m.found_in(videos.fold(r["username"])) for m in ms)][:8]
         return {
-            "artists": [{"name": a["name"], "albums": a["albums"]} for a in artist_rows],
+            "artists": [{"name": a["name"], "albums": a["albums"],
+                         "coverAlbumId": a["cover"][1] if a["cover"] else None,
+                         "cover": _cover_version(a["cover"][2]) if a["cover"] else None} for a in artist_rows],
             "albums": [album_json(r) for r in album_rows],
             "tracks": [track_json(r) for r in track_rows],
             "podcasts": shows,
             "episodes": episodes,
+            "playlists": found_playlists,
+            "people": found_people,
         }
 
     @app.get("/api/home")
@@ -3311,6 +3329,49 @@ def create_app(cfg: Config, start_scanner: bool = True) -> FastAPI:
             rows = conn.execute("SELECT id, username, share_activity FROM users WHERE id != ? ORDER BY username COLLATE NOCASE",
                                 (uid(),)).fetchall()
         return [{"id": r["id"], "username": r["username"], "canBlend": bool(r["share_activity"])} for r in rows]
+
+    @app.get("/api/profile/{user_id}")
+    def profile(user_id: int):
+        """Someone's page: their public playlists and, if they share their listening, the artists
+        and songs they've played most this month. Your own shows you what others see."""
+        me_id = uid()
+        now = time.time()
+        with db() as conn:
+            u = conn.execute("SELECT id, username, share_activity FROM users WHERE id = ?", (user_id,)).fetchone()
+            if not u:
+                raise HTTPException(404, "No such person")
+            pids = [r[0] for r in conn.execute(
+                "SELECT id FROM playlists WHERE user_id = ? AND shared >= 1 ORDER BY updated_at DESC", (user_id,))]
+            lists = [s for s in (_playlist_summary(conn, i) for i in pids) if s and s["trackCount"]]
+            sharing = bool(u["share_activity"])
+            top_artists, top_tracks = [], []
+            if sharing:
+                counts = conn.execute(
+                    "SELECT track_id, COUNT(*) AS n FROM plays WHERE user_id = ? AND played_at > ? GROUP BY track_id",
+                    (user_id, now - 30 * 86400)).fetchall()
+                plays = {r[0]: r[1] for r in counts}
+                rows = {r["id"]: r for r in conn.execute(
+                    f"{TRACK_SELECT} WHERE t.id IN ({','.join('?' * len(plays)) or 'NULL'})", list(plays))}
+                by_artist: dict[str, list] = {}
+                for tid, n in plays.items():
+                    if tid not in rows:
+                        continue
+                    for name in credits.names(rows[tid]["artist"]):
+                        a = by_artist.setdefault(videos.fold(name), [name, 0])
+                        a[1] += n
+                best = sorted(by_artist.values(), key=lambda a: -a[1])[:10]
+                albums = conn.execute("SELECT id, artist, year, track_count, cover_src FROM albums").fetchall()
+                art = {videos.fold(a["name"]): a for a in _album_artists(albums)}
+                for name, n in best:
+                    a = art.get(videos.fold(name))
+                    top_artists.append({"name": a["name"] if a else name, "plays": n,
+                                        "coverAlbumId": a["cover"][1] if a and a["cover"] else None,
+                                        "cover": _cover_version(a["cover"][2]) if a and a["cover"] else None})
+                top_tracks = [track_json(rows[tid]) | {"plays": n}
+                              for tid, n in sorted(plays.items(), key=lambda x: -x[1]) if tid in rows][:10]
+        return {"id": u["id"], "username": u["username"], "isMe": u["id"] == me_id,
+                "sharesListening": sharing, "canBlend": sharing and u["id"] != me_id,
+                "playlists": lists, "topArtists": top_artists, "topTracks": top_tracks}
 
     @app.get("/api/blend/{other_id}")
     def blend(other_id: int):

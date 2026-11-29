@@ -29,7 +29,7 @@ import { attachQueueDrag, queueDragging } from "./queuedrag.js";
 import { applyAlbumColor, caseHtml, coverUrl, esc, fmtTime, playlistCover, plural, quality, store, toast } from "./util.js";
 import {
   albumView, albumsView, artistHref, artistItems, artistLinks, artistView, artistsView, balanceLabel, ctx, homeView, mixerView,
-  partyView, playlistView, playlistsView, queueView, statsView, wrappedView, wrappedStep, refreshRecommendations, refreshSettings, searchView, settingsView, skeleton,
+  partyView, playlistView, playlistsView, queueView, statsView, wrappedView, wrappedStep, refreshRecommendations, refreshSettings, searchView, settingsView, skeleton, profileView,
   videoCard, youTubeOnly, youTubeOnlyList, likedView, downloadsView, refreshDownloads, mixView, peopleView, releasesView, personDisc,
   features,
 } from "./views.js";
@@ -107,6 +107,7 @@ function parseRoute() {
     case "mix": return { name: "mix", key: parts[1], nav: "home" };
     case "blend": return { name: "mix", blend: Number(parts[1]), nav: "people" };
     case "people": return { name: "people", nav: "people" };
+    case "user": return { name: "user", id: Number(parts[1]), nav: "people" };
     case "party": return { name: "party", host: Number(parts[1]), nav: "people" };
     case "stats": return { name: "stats", period: params.get("period") || "year", nav: "stats" };
     case "wrapped": return { name: "wrapped", year: Number(parts[1]) || new Date().getFullYear(), nav: "stats" };
@@ -170,6 +171,7 @@ async function drawRoute(route, key) {
         break;
       }
       case "search": await searchView(view, route.q, player); break;
+      case "user": await profileView(view, route.id); break;
       case "queue": queueView(view, player); break;
       case "settings": await settingsView(view, player, session); break;
       case "admin": unmountPage = await adminView(view, session, { dialog }); break;
@@ -367,7 +369,7 @@ view.addEventListener("click", async (e) => {
     return;
   }
   const qrow = e.target.closest("[data-queue-index]");
-  if (qrow) { player.jumpTo(Number(qrow.dataset.queueIndex)); return; }
+  if (qrow) { if (!e.target.closest("a")) player.jumpTo(Number(qrow.dataset.queueIndex)); return; }
   const row = e.target.closest(".track-row[data-index]");
   if (row && !e.target.closest("a")) playRow(rowIndex(row));
 });
@@ -419,6 +421,11 @@ async function runAction(action, el) {
     case "play-album": {
       const a = await api.album(el.dataset.id);
       player.playList(a.tracks, 0, { context: { label: a.title, href: `#/album/${a.id}` } });
+      break;
+    }
+    case "play-playlist": {
+      const p = await api.playlist(el.dataset.id);
+      player.playList(p.tracks, 0, { context: { label: p.name, href: `#/playlist/${p.id}` } });
       break;
     }
     case "play-list": player.playList(ctx.tracks, 0, { context: ctx.context }); break;
@@ -1386,8 +1393,10 @@ function syncTrack() {
   const t = player.current;
   $("player").dataset.empty = t ? "false" : "true";
   if (!t) return;
-  $("player-title").textContent = t.title;
-  $("player-artist").textContent = t.artist;
+  // The title goes to the album (an episode: its show), each artist to their page.
+  const home = t.kind === "episode" ? `#/podcast/${t.podcastId}` : `#/album/${t.albumId}`;
+  $("player-title").innerHTML = `<a href="${home}">${esc(t.title)}</a>`;
+  $("player-artist").innerHTML = t.kind === "episode" ? `<a href="${home}">${esc(t.album)}</a>` : artistLinks(t.artist, t.artists);
   if (shownTrackId !== t.id) {
     shownTrackId = t.id;
     $("player-cover").outerHTML = caseHtml(t, { size: 160, cls: "case-sm", lazy: false }).replace('class="case', 'id="player-cover" class="case');
@@ -1629,7 +1638,13 @@ function closeNowPlaying(animate = true) {
   if (animate) morphNowPlaying(false);
   else { $("nowplaying").hidden = true; document.body.classList.remove("np-open"); }
 }
-$("open-now").addEventListener("click", openNowPlaying);
+// The cover opens now playing; so does the rest of the bar's left side, except its links (on
+// phones, where the links are off, the whole of it does).
+$("open-now").addEventListener("click", (e) => {
+  if (e.target.closest("a[href]") && matchMedia("(min-width: 761px)").matches) return;
+  e.preventDefault();
+  openNowPlaying();
+});
 $("np-close").addEventListener("click", () => closeNowPlaying());
 $("nowplaying").addEventListener("click", (e) => {
   if (e.target.closest("a[href]")) closeNowPlaying(false);
@@ -2020,7 +2035,9 @@ $("top-search").addEventListener("input", (e) => {
   clearTimeout(topSearchTimer);
   topSearchTimer = setTimeout(() => {
     const q = e.target.value.trim();
-    const target = q ? `#/search?q=${encodeURIComponent(q)}` : "#/search";
+    // Keep the chosen filter (Songs, Artists…) while the words change.
+    const f = parseRoute().name === "search" ? new URLSearchParams(location.hash.split("?")[1] || "").get("f") : null;
+    const target = q ? `#/search?q=${encodeURIComponent(q)}${f ? `&f=${f}` : ""}` : "#/search";
     // Typing more replaces the search in history instead of adding a step per letter.
     if (parseRoute().name === "search") location.replace(target);
     else location.hash = target;
@@ -2230,6 +2247,7 @@ function meMenu(at) {
     at,
     header: { art: personDisc(u.username), title: u.username, sub: u.admin ? "Admin" : "Your account" },
     items: [
+      { label: "Profile", icon: "i-artists", run: go(`#/user/${u.id}`) },
       { label: "Settings", icon: "i-settings", run: go("#/settings") },
       { label: "Friend activity", icon: "i-people", run: go("#/people") },
       { label: "Downloads", icon: "i-download", run: go("#/downloads") },

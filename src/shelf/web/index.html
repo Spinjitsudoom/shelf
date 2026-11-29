@@ -158,14 +158,14 @@
     <section class="player" id="player" aria-label="Player" data-empty="true">
       <div class="player-progress-mini" aria-hidden="true"><div class="fill" id="mini-fill"></div></div>
       <div class="player-left">
-        <button class="player-now" id="open-now" type="button" aria-label="Open now playing">
-          <span class="case case-sm" id="player-cover"></span>
+        <div class="player-now" id="open-now">
+          <button class="player-art" id="open-now-art" type="button" aria-label="Open now playing"><span class="case case-sm" id="player-cover"></span></button>
           <span class="player-text">
             <span class="player-title" id="player-title">Nothing playing</span>
             <span class="player-artist" id="player-artist">Pick an album to start</span>
             <span class="player-device" id="player-device" hidden><svg aria-hidden="true"><use href="#i-devices"/></svg><span id="player-device-name"></span></span>
           </span>
-        </button>
+        </div>
         <button class="like-btn player-like" id="player-like" type="button" aria-pressed="false" aria-label="Add to Favourites" hidden><svg><use href="#i-heart"/></svg></button>
       </div>
       <div class="player-center">

@@ -8,7 +8,7 @@ import { likeButton, likes } from "./likes.js";
 import { attachQueueDrag, gripHtml, queueDragging } from "./queuedrag.js";
 import { mountTransitionEditor } from "./transition-editor.js";
 import { caseHtml, esc, fmtLength, fmtTime, keyBadge, plural, quality, store, toast } from "./util.js";
-import { artistHref, artistLinks, youTubeOnly } from "./views.js";
+import { artistHref, artistLinks, songArtists, youTubeOnly } from "./views.js";
 
 const ADD_TABS = { suggested: "Suggested songs", recent: "Recently played", liked: "Favourites" };
 
@@ -76,7 +76,7 @@ export function mountPanel(player, { fallbackQueue, onVideo = () => {}, onRelate
   const row = (t, qi, current, movable = false) => `
     <div class="track-row with-art npv-row${current ? ` playing${player.playing ? "" : " paused"}` : ""}" data-queue-index="${qi}" data-track="${t.id}" tabindex="0">
       ${caseHtml(t, { size: 160, cls: "case-sm", sizes: "44px" })}
-      <span class="t-main"><span class="t-title">${esc(t.title)}</span><span class="t-sub">${esc(t.artist)}</span></span>
+      <span class="t-main"><span class="t-title">${esc(t.title)}</span><span class="t-sub">${songArtists(t)}</span></span>
       <span>${movable ? gripHtml(t, qi) : ""}</span>
       <span class="dur">${fmtTime(t.duration)}</span>
     </div>`;

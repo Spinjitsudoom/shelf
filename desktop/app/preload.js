@@ -10,4 +10,10 @@ contextBridge.exposeInMainWorld("ShelfDesktop", {
   /** Back to the start screen to type another server address. */
   changeServer: () => ipcRenderer.send("shelf:change-server"),
   signedIn: (name) => ipcRenderer.send("shelf:signed-in", String(name || "")),
+  /** What's playing, as JSON (the same as the Android app gets): shown by the tray icon. */
+  mediaState: (json) => ipcRenderer.send("shelf:media-state", String(json)),
+  /** The desktop app's own settings: start with the computer, start hidden, close and minimise to the tray. */
+  getAppSettings: () => ipcRenderer.invoke("shelf:app-settings"),
+  /** Change one of them. Resolves to all of them again, or { error }. */
+  setAppSetting: (key, value) => ipcRenderer.invoke("shelf:set-app-setting", String(key), !!value),
 });

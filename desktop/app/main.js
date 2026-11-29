@@ -4,9 +4,11 @@
 // server there and remembers it. After that it opens straight onto the server's web app.
 // Playback controls come from the web app's media session: the keyboard's media keys,
 // Windows' media overlay and Linux's desktop player controls (MPRIS) all work with it.
+// It also sits in the system tray (tray.js), where it can keep playing with the window closed.
 
 const { app, BrowserWindow, ipcMain, Menu, net, session, shell } = require("electron");
 const updater = require("./updater");
+const trayMod = require("./tray");
 const fs = require("node:fs");
 const path = require("node:path");
 
@@ -18,9 +20,15 @@ if (process.platform === "win32") app.setAppUserModelId("io.github.spinjitsudoom
 const START = path.join(__dirname, "start.html");
 const settingsFile = () => path.join(app.getPath("userData"), "settings.json");
 let win = null;
+let tray = null;
+let quitting = false; // closing the window really closes it (Quit, or an update installing)
 
 function readSettings() {
   try { return JSON.parse(fs.readFileSync(settingsFile(), "utf8")); } catch { return {}; }
+}
+
+function appSettings() {
+  return { ...trayMod.DEFAULTS, ...readSettings().app };
 }
 
 function writeSettings(patch) {
@@ -109,9 +117,24 @@ const serverOrigin = () => {
   try { return new URL(readSettings().server).origin; } catch { return null; }
 };
 
+function showWindow() {
+  if (!win) return;
+  if (win.isMinimized()) win.restore();
+  win.show();
+  win.focus();
+}
+
+/** Run a player command in the web app (the same bridge the Android app uses: native.js). */
+function command(name) {
+  win?.webContents.executeJavaScript(`window.shelfNative && window.shelfNative.command(${JSON.stringify(name)})`).catch(() => {});
+}
+
 function createWindow() {
   const saved = readSettings().bounds;
+  // Started with the computer, and asked to start out of the way: only the tray shows.
+  const hidden = process.argv.includes(trayMod.HIDDEN_ARG) && appSettings().startHidden && !!tray?.available;
   win = new BrowserWindow({
+    show: !hidden,
     width: saved?.width ?? 1280,
     height: saved?.height ?? 820,
     x: saved?.x,
@@ -137,7 +160,20 @@ function createWindow() {
     if (!win || win.isMinimized()) return;
     writeSettings({ bounds: { ...(win.isMaximized() ? readSettings().bounds : win.getBounds()), maximized: win.isMaximized() } });
   };
-  win.on("close", remember);
+  win.on("close", (e) => {
+    remember();
+    // Keep playing in the tray, unless Shelf is quitting or there's no tray to come back from.
+    if (!quitting && appSettings().closeToTray && tray?.available) {
+      e.preventDefault();
+      win.hide();
+      trayMod.toldOnce(readSettings, writeSettings);
+    }
+  });
+  // Windows signing out or shutting down: let the window close.
+  win.on("session-end", () => { quitting = true; });
+  win.on("minimize", () => {
+    if (appSettings().minimizeToTray && tray?.available) win.hide();
+  });
 
   // Links to anywhere else (Wikipedia, YouTube, MusicBrainz) open in the browser.
   win.webContents.setWindowOpenHandler(({ url }) => {
@@ -164,7 +200,7 @@ function buildMenu() {
     { label: "Shelf", submenu: [
       { label: "Change server…", click: () => showStart() },
       { type: "separator" },
-      { role: "quit" },
+      { label: "Quit", accelerator: "CmdOrCtrl+Q", click: () => { quitting = true; app.quit(); } },
     ] },
     { label: "View", submenu: [
       { role: "reload" },
@@ -188,24 +224,42 @@ ipcMain.handle("shelf:connect", async (_e, input) => {
 });
 ipcMain.on("shelf:change-server", () => showStart());
 ipcMain.on("shelf:signed-in", (_e, name) => win?.setTitle(name ? `Shelf (${name})` : "Shelf"));
+// What's playing (native.js sends it as it changes), for the tray's tooltip and menu.
+ipcMain.on("shelf:media-state", (_e, json) => {
+  let s = null;
+  try { s = JSON.parse(String(json)); } catch { /* ignore */ }
+  tray?.nowPlaying(s && { title: String(s.title || ""), artist: String(s.artist || ""), playing: !!s.playing });
+});
+// The desktop app's own settings, for the web app's Settings page.
+ipcMain.handle("shelf:app-settings", () => ({ ...tray.settings(), trayAvailable: tray.available, platform: process.platform }));
+ipcMain.handle("shelf:set-app-setting", (_e, key, value) => {
+  try {
+    return { ...tray.set(String(key), value), trayAvailable: tray.available, platform: process.platform };
+  } catch (e) {
+    return { error: e.message };
+  }
+});
 
 // One Shelf at a time: opening it again brings the window forward.
 if (!app.requestSingleInstanceLock()) {
   app.quit();
 } else {
-  app.on("second-instance", () => {
-    if (!win) return;
-    if (win.isMinimized()) win.restore();
-    win.focus();
-  });
+  app.on("second-instance", () => showWindow());
   app.whenReady().then(() => {
     // Microphone (voice requests) and notifications; nothing else the page asks for.
     session.defaultSession.setPermissionRequestHandler((_wc, permission, done) => {
       done(["media", "notifications", "fullscreen", "clipboard-sanitized-write", "mediaKeySystem"].includes(permission));
     });
     buildMenu();
+    tray = trayMod.create({
+      getWindow: () => win,
+      show: showWindow,
+      quit: () => { quitting = true; app.quit(); },
+      readSettings, writeSettings, command,
+    });
     createWindow();
     updater.start();
   });
+  app.on("before-quit", () => { quitting = true; });
   app.on("window-all-closed", () => app.quit());
 }

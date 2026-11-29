@@ -37,6 +37,9 @@ export function artistLinks(credit, names) {
   return out + esc(credit.slice(pos));
 }
 
+/** A song's artists, each a link to their page (an episode's show isn't an artist). */
+export const songArtists = (t) => (t.kind === "episode" || !t.artist ? esc(t.artist || "") : artistLinks(t.artist, t.artists));
+
 /** "Go to <artist>" menu items, one per artist of a credit. */
 export const artistItems = (names) => names.map((n) => (
   { label: `Go to ${n}`, icon: "i-artists", run: () => { location.hash = artistHref(n); } }));
@@ -65,8 +68,8 @@ export function albumCard(a, { showArtist = true, sub: given } = {}) {
 
 function trackRow(t, i, { withArt = false } = {}) {
   const sub = withArt
-    ? `${esc(t.artist)}, ${esc(t.album)}`
-    : t.artist && t.albumArtist && t.artist.toLowerCase() !== t.albumArtist.toLowerCase() ? esc(t.artist) : "";
+    ? `${songArtists(t)}, ${esc(t.album)}`
+    : t.artist && t.albumArtist && t.artist.toLowerCase() !== t.albumArtist.toLowerCase() ? songArtists(t) : "";
   return `
     <div class="track-row${withArt ? " with-art" : ""}" tabindex="0" data-index="${i}" data-track="${t.id}">
       ${withArt ? caseHtml(t, { size: 160, cls: "case-sm" }) : `<span class="num">${t.trackNo ?? i + 1}</span>`}
@@ -311,7 +314,7 @@ function playlistRow(t, i) {
     <div class="track-row pl-row${t.entryId ? "" : " liked-row"}" tabindex="0" data-index="${i}" data-track="${t.id}"${t.entryId ? ` data-entry="${t.entryId}"` : ""}>
       <span class="num">${i + 1}</span>
       <span class="pl-main">${caseHtml(t, { size: 160, cls: "case-sm", sizes: "40px" })}
-        <span class="t-main"><span class="t-title">${esc(t.title)}</span><span class="t-sub">${esc(t.artist)}${t.byLine ? `<span class="pl-by"> • ${esc(t.byLine)}</span>` : ""}</span></span></span>
+        <span class="t-main"><span class="t-title">${esc(t.title)}</span><span class="t-sub">${songArtists(t)}${t.byLine ? `<span class="pl-by"> • ${esc(t.byLine)}</span>` : ""}</span></span></span>
       <span class="pl-bpm">${t.bpm ?? ""}</span>
       <span class="pl-key">${keyBadge(t)}</span>
       <a class="pl-album" href="#/album/${t.albumId}">${esc(t.album)}</a>
@@ -433,7 +436,7 @@ export async function playlistView(el, id, { find = "" } = {}) {
     out.innerHTML = r.tracks.length ? r.tracks.slice(0, 20).map((t) => `
       <div class="track-row with-art pl-add-row" data-track="${t.id}">
         ${caseHtml(t, { size: 160, cls: "case-sm" })}
-        <span class="t-main"><span class="t-title">${esc(t.title)}</span><span class="t-sub">${esc(t.artist)}, ${esc(t.album)}</span></span>
+        <span class="t-main"><span class="t-title">${esc(t.title)}</span><span class="t-sub">${songArtists(t)}, ${esc(t.album)}</span></span>
         <span></span>
         <button class="btn btn-small" type="button" data-action="pl-add" data-track="${t.id}">Add</button>
       </div>`).join("") : `<p class="page-sub">No songs match “${esc(q)}”.</p>`;
@@ -456,7 +459,7 @@ async function drawRecommendations(el, id, seed) {
     <div class="track-row pl-row pl-rec" data-track="${t.id}">
       <span class="num"></span>
       <span class="pl-main">${caseHtml(t, { size: 160, cls: "case-sm", sizes: "40px" })}
-        <span class="t-main"><span class="t-title">${esc(t.title)}</span><span class="t-sub">${esc(t.artist)}</span></span></span>
+        <span class="t-main"><span class="t-title">${esc(t.title)}</span><span class="t-sub">${songArtists(t)}</span></span></span>
       <span class="pl-bpm">${t.bpm ?? ""}</span>
       <span class="pl-key">${keyBadge(t)}</span>
       <a class="pl-album" href="#/album/${t.albumId}">${esc(t.album)}</a>
@@ -572,7 +575,7 @@ function popularRow(t, i) {
     <div class="track-row pop-row" tabindex="0" data-index="${i}" data-track="${t.id}"${i >= POPULAR_SHOWN ? " data-extra" : ""}>
       <span class="num">${i + 1}</span>
       <span class="pl-main">${caseHtml(t, { size: 160, cls: "case-sm", sizes: "40px" })}
-        <span class="t-main"><span class="t-title">${esc(t.title)}</span>${t.albumArtist && t.artist.toLowerCase() !== t.albumArtist.toLowerCase() ? `<span class="t-sub">${esc(t.artist)}</span>` : ""}</span></span>
+        <span class="t-main"><span class="t-title">${esc(t.title)}</span>${t.albumArtist && t.artist.toLowerCase() !== t.albumArtist.toLowerCase() ? `<span class="t-sub">${songArtists(t)}</span>` : ""}</span></span>
       <span class="pop-plays">${t.plays ? plural(t.plays, "play") : ""}</span>
       <span class="row-actions">
         ${likeButton(t)}
@@ -784,28 +787,185 @@ export async function artistView(el, name) {
 // ---------- search ----------
 
 let searchTimer;
+// ---------- search ----------
+
+const SEARCH_FILTERS = [
+  ["all", "All"], ["songs", "Songs"], ["artists", "Artists"], ["albums", "Albums"],
+  ["playlists", "Playlists"], ["people", "Profiles"], ["podcasts", "Podcasts"],
+];
+const RECENT_KEY = "recentSearches";
+const recentKey = (r) => `${r.kind}:${r.id ?? r.name}`;
+
+/** Something picked from search, for "Recent searches": a card that opens (or plays) it again. */
+function rememberSearch(item) {
+  const list = store.get(RECENT_KEY, []).filter((r) => recentKey(r) !== recentKey(item));
+  store.set(RECENT_KEY, [item, ...list].slice(0, 12));
+}
+
+const roundCase = (ar, size = 320) => caseHtml({ id: ar.coverAlbumId, cover: ar.cover, title: ar.name }, { size, cls: "case-round" });
+
+/** The art, title, line under it and link of anything search finds. */
+function searchItem(kind, x) {
+  switch (kind) {
+    case "artist": return { kind, name: x.name, title: x.name, sub: "Artist", href: artistHref(x.name), art: roundCase(x), coverAlbumId: x.coverAlbumId, cover: x.cover };
+    case "album": return { kind, id: x.id, title: x.title, sub: `Album • ${x.artist}`, href: `#/album/${x.id}`, art: caseHtml(x), cover: x.cover, artist: x.artist, color: x.color };
+    case "track": return { kind, id: x.id, title: x.title, sub: `Song • ${x.artist}`, href: `#/album/${x.albumId}`, art: caseHtml(x), track: x };
+    case "playlist": return { kind, id: x.id, title: x.name, sub: x.mine ? "Playlist • Yours" : `Playlist • By ${x.owner.username}`, href: `#/playlist/${x.id}`, art: playlistCover(x, { size: 320 }), covers: x.covers, mine: x.mine, owner: x.owner };
+    case "person": return { kind, id: x.id, title: x.username, sub: "Profile", href: `#/user/${x.id}`, art: personDisc(x.username) };
+    case "podcast": return { kind, id: x.id, title: x.title, sub: `Podcast${x.author ? ` • ${x.author}` : ""}`, href: `#/podcast/${x.id}`, art: caseHtml({ id: x.albumId, cover: x.cover, title: x.title }), albumId: x.albumId, cover: x.cover, author: x.author };
+  }
+}
+
+/** A recent search as it was saved (art is redrawn: covers change their version). */
+function recentItem(r) {
+  switch (r.kind) {
+    case "artist": return searchItem("artist", r);
+    case "album": return searchItem("album", { ...r, title: r.title });
+    case "track": return searchItem("track", r.track);
+    case "playlist": return searchItem("playlist", { ...r, name: r.title });
+    case "person": return searchItem("person", { id: r.id, username: r.title });
+    case "podcast": return searchItem("podcast", { ...r, title: r.title });
+  }
+  return null;
+}
+
+/** What gets saved for a picked item: enough to draw it again. */
+const savedItem = ({ art, href, ...rest }) => rest;
+
+/** The best match for the words typed. The library comes first (artists, then songs, then
+ * albums): a name that's exactly the words beats one starting with them, which beats one with
+ * a word starting with them. Playlists, people and podcasts win only on an exact name, or when
+ * nothing in the library matched by name. */
+function topResult(r, q) {
+  const f = (s) => (s || "").toLocaleLowerCase().normalize("NFKD").replace(/[̀-ͯ]/g, "").trim();
+  const want = f(q);
+  const score = (name) => {
+    const n = f(name);
+    return n === want ? 4 : n.startsWith(want) ? 3 : n.split(/[\s\-–(/&,.]+/).some((w) => w.startsWith(want)) ? 2 : n.includes(want) ? 1 : 0;
+  };
+  const pick = (options) => {
+    let best = null, bestScore = 0;
+    for (const o of options.filter(Boolean)) { const sc = score(o[2]); if (sc > bestScore) { best = o; bestScore = sc; } }
+    return [best, bestScore];
+  };
+  const [lib, libScore] = pick([
+    r.artists[0] && ["artist", r.artists[0], r.artists[0].name],
+    r.tracks[0] && ["track", r.tracks[0], r.tracks[0].title],
+    r.albums[0] && ["album", r.albums[0], r.albums[0].title],
+  ]);
+  const [other, otherScore] = pick([
+    r.people?.[0] && ["person", r.people[0], r.people[0].username],
+    r.playlists?.[0] && ["playlist", r.playlists[0], r.playlists[0].name],
+    r.podcasts?.[0] && ["podcast", r.podcasts[0], r.podcasts[0].title],
+  ]);
+  let best = (other && (otherScore === 4 && libScore < 4 || !lib)) ? other : lib;
+  // Nothing matched by name (a nickname or a spelling mistake found it): the first of each kind.
+  best ??= [
+    r.artists[0] && ["artist", r.artists[0]], r.tracks[0] && ["track", r.tracks[0]], r.albums[0] && ["album", r.albums[0]],
+    r.playlists?.[0] && ["playlist", r.playlists[0]], r.people?.[0] && ["person", r.people[0]], r.podcasts?.[0] && ["podcast", r.podcasts[0]],
+  ].find(Boolean);
+  return best ? searchItem(best[0], best[1]) : null;
+}
+
+function itemCard(it, { recent = false } = {}) {
+  const round = it.kind === "artist" || it.kind === "person";
+  const rec = esc(JSON.stringify(savedItem(it)));
+  return `
+    <div class="search-card${round ? " round" : ""}" data-recent="${rec}">
+      <div class="card-art">
+        <a class="search-card-art" href="${esc(it.href)}" aria-label="${esc(it.title)}"${it.kind === "track" ? ` data-play-track` : ""}>${it.art}</a>
+        ${playButton(it)}
+        ${recent ? `<button class="icon-btn search-forget" type="button" data-forget="${esc(recentKey(it))}" aria-label="Remove ${esc(it.title)} from recent searches" title="Remove"><svg><use href="#i-close"/></svg></button>` : ""}
+      </div>
+      <a class="card-title" href="${esc(it.href)}"${it.kind === "track" ? ` data-play-track` : ""}>${esc(it.title)}</a>
+      <div class="card-sub">${esc(it.sub)}</div>
+    </div>`;
+}
+
+function playButton(it) {
+  const label = `Play ${esc(it.title)}`;
+  const icon = `<svg><use href="#i-play"/></svg>`;
+  switch (it.kind) {
+    case "album": return `<button class="card-play" type="button" data-action="play-album" data-id="${it.id}" aria-label="${label}">${icon}</button>`;
+    case "artist": return `<button class="card-play" type="button" data-action="shuffle-artist" data-artist="${esc(it.title)}" aria-label="${label}">${icon}</button>`;
+    case "playlist": return `<button class="card-play" type="button" data-action="play-playlist" data-id="${it.id}" aria-label="${label}">${icon}</button>`;
+    case "track": return `<button class="card-play" type="button" data-play-track aria-label="${label}">${icon}</button>`;
+    default: return "";
+  }
+}
+
+const cardRow = (title, items, filter) => items.length ? `
+  <section class="row-section">
+    <div class="row-head"><h2 class="section-title">${title}</h2>${filter ? `<button class="see-all" type="button" data-filter="${filter}">Show all</button>` : ""}</div>
+    <div class="row-shelf">${items.map((it) => itemCard(it)).join("")}</div>
+  </section>` : "";
+
 export async function searchView(el, query, player) {
   setTracks([], null);
+  let filter = new URLSearchParams(location.hash.split("?")[1] || "").get("f") || "all";
+  if (!SEARCH_FILTERS.some(([k]) => k === filter)) filter = "all";
   el.innerHTML = `
-    <div class="page">
-      <header class="page-head"><h1 class="page-title">Search</h1></header>
+    <div class="page search-page">
       <label class="search-box">
         <span class="sr-only">Search your library and podcasts</span>
         <svg><use href="#i-search"/></svg>
-        <input id="search-input" type="search" placeholder="Artists, albums, songs, podcasts" value="${esc(query)}" autocomplete="off" enterkeyhint="search">
+        <input id="search-input" type="search" placeholder="What do you want to play?" value="${esc(query)}" autocomplete="off" enterkeyhint="search">
       </label>
+      <div class="search-chips" id="search-chips" role="group" aria-label="Show only"></div>
       <div id="search-results"></div>
       <div id="search-podcasts"></div>
     </div>`;
   const input = el.querySelector("#search-input");
+  const chips = el.querySelector("#search-chips");
   const results = el.querySelector("#search-results");
   const online = el.querySelector("#search-podcasts");
   let episodes = [];
+  let last = null; // the latest answer, redrawn when the filter changes
   wireEpisodes(results, () => episodes, player, () => run());
+
+  const playTrack = (t) => player.playList([t], 0, { context: { label: `Search: ${input.value.trim() || t.title}`, href: "#/search", single: true }, autoplay: true });
+
+  // Picking something remembers it; a song's card plays it.
+  results.addEventListener("click", (e) => {
+    const forget = e.target.closest("[data-forget]");
+    if (forget) {
+      store.set(RECENT_KEY, store.get(RECENT_KEY, []).filter((r) => recentKey(r) !== forget.dataset.forget));
+      drawEmpty();
+      return;
+    }
+    if (e.target.closest("[data-clear-recent]")) { store.set(RECENT_KEY, []); drawEmpty(); return; }
+    const f = e.target.closest("[data-filter]");
+    if (f) { setFilter(f.dataset.filter); return; }
+    const card = e.target.closest("[data-recent]");
+    if (card) {
+      const it = JSON.parse(card.dataset.recent);
+      rememberSearch(it);
+      if (e.target.closest("[data-play-track]")) { e.preventDefault(); playTrack(it.track); }
+      return;
+    }
+    const row = e.target.closest(".track-row[data-index]");
+    if (row && !e.target.closest("button")) {
+      const t = ctx.tracks[Number(row.dataset.index)];
+      if (t) rememberSearch(savedItem(searchItem("track", t)));
+    }
+  });
+  chips.addEventListener("click", (e) => {
+    const b = e.target.closest("[data-filter]");
+    if (b) setFilter(b.dataset.filter);
+  });
+  function setFilter(f) {
+    filter = f;
+    const q = input.value.trim();
+    history.replaceState(null, "", `#/search?q=${encodeURIComponent(q)}${f !== "all" ? `&f=${f}` : ""}`);
+    if (last) draw(last, q);
+    el.closest(".view")?.scrollTo?.({ top: 0 });
+  }
+
   // Shows to follow, from the podcast directory (or the show behind a pasted link): asked a
   // moment after typing stops, so the shelf's own results never wait for it.
   let found = [];
   const lookOnline = async (q) => {
+    if (filter !== "all" && filter !== "podcasts") { online.innerHTML = ""; return; }
     const r = await api.podcastSearch(q, { live: true }).catch(() => ({ results: [] }));
     if (input.value.trim() !== q) return;
     found = (r.results || []).filter((x) => !x.following).slice(0, 8);
@@ -828,47 +988,114 @@ export async function searchView(el, query, player) {
       await run();
     } catch (err) { toast(err.message); b.disabled = false; b.textContent = "Follow"; }
   });
+
+  // Nothing typed: what you picked from search lately, and things to browse.
+  let mixes = null;
+  async function drawEmpty() {
+    chips.innerHTML = "";
+    online.innerHTML = "";
+    last = null;
+    setTracks([], null);
+    const recent = store.get(RECENT_KEY, []).map(recentItem).filter(Boolean);
+    const draw = () => {
+      if (input.value.trim()) return;
+      const tiles = [
+        ...(mixes ?? []).map((m) => ({ href: `#/mix/${m.key}`, title: m.name, color: m.color, covers: m.covers })),
+        { href: "#/albums?sort=added", title: "Recently added", color: "#1e6f5c", icon: "i-albums" },
+        { href: "#/artists", title: "Artists", color: "#8c3b9c", icon: "i-artists" },
+        { href: "#/podcasts", title: "Podcasts", color: "#c2410c", icon: "i-podcast" },
+        { href: "#/releases", title: "Not on your shelf", color: "#2a5db0", icon: "i-disc" },
+        { href: "#/people", title: "Friend activity", color: "#b4235a", icon: "i-people" },
+      ];
+      results.innerHTML = `
+        ${recent.length ? `<section class="row-section">
+          <div class="row-head"><h2 class="section-title">Recent searches</h2><button class="see-all" type="button" data-clear-recent>Clear</button></div>
+          <div class="row-shelf">${recent.map((it) => itemCard(it, { recent: true })).join("")}</div>
+        </section>` : ""}
+        <h2 class="section-title">Browse all</h2>
+        <div class="browse-grid">${tiles.map((t) => `
+          <a class="browse-tile" href="${esc(t.href)}" style="--tile:${esc(t.color && /^#[0-9a-f]{6}$/i.test(t.color) ? t.color : fallbackColor(t.title))}">
+            <span class="browse-name">${esc(t.title)}</span>
+            ${t.covers?.[0] ? `<img src="${coverUrl(t.covers[0].albumId, t.covers[0].cover, 160)}" alt="" loading="lazy">` : t.icon ? `<svg aria-hidden="true"><use href="#${t.icon}"/></svg>` : ""}
+          </a>`).join("")}</div>`;
+    };
+    draw();
+    if (!mixes) { mixes = await api.mixes().catch(() => []); draw(); }
+  }
+
+  function draw(r, q) {
+    const shows = r.podcasts ?? [];
+    const playlists = r.playlists ?? [];
+    const people = r.people ?? [];
+    episodes = r.episodes ?? [];
+    const has = { songs: r.tracks.length, artists: r.artists.length, albums: r.albums.length, playlists: playlists.length, people: people.length, podcasts: shows.length + episodes.length };
+    chips.innerHTML = SEARCH_FILTERS.filter(([k]) => k === "all" || has[k] || k === filter).map(([k, label]) =>
+      `<button class="chip" type="button" data-filter="${k}" aria-pressed="${k === filter}">${label}</button>`).join("");
+    if (!Object.values(has).some(Boolean)) {
+      setTracks([], null);
+      results.innerHTML = `<div class="empty"><strong>Nothing on your shelf matches “${esc(q)}”</strong>Check the spelling, or try fewer words. Not on the shelf at all? <a href="#/requests?artist=${encodeURIComponent(q)}" style="text-decoration:underline">Request it</a>.</div>`;
+      return;
+    }
+    const songs = filter === "all" ? r.tracks.slice(0, 4) : r.tracks;
+    // single: a song from search plays on its own, and Autoplay carries on with similar ones.
+    setTracks(songs, { label: `Search: ${q}`, href: `#/search?q=${encodeURIComponent(q)}`, single: true });
+    const songList = songs.map((t, i) => trackRow(t, i, { withArt: true })).join("");
+    const showsHtml = shows.length ? `<h2 class="section-title">Podcasts</h2><div class="shelf">${shows.map((sh) => itemCard(searchItem("podcast", sh))).join("")}</div>` : "";
+    const episodesHtml = episodes.length ? `<h2 class="section-title">Episodes</h2><ul class="ep-list">${episodes.map((e, i) => episodeRow(e, i, { withShow: true })).join("")}</ul>` : "";
+    const grid = (kind, list) => `<div class="shelf search-grid">${list.map((x) => itemCard(searchItem(kind, x))).join("")}</div>`;
+    if (filter === "all") {
+      const top = topResult(r, q);
+      results.innerHTML = `
+        <div class="search-top">
+          ${top ? `<section class="search-top-result">
+            <h2 class="section-title">Top result</h2>
+            <div class="top-card${top.kind === "artist" || top.kind === "person" ? " round" : ""}" data-recent="${esc(JSON.stringify(savedItem(top)))}">
+              <a class="top-card-art" href="${esc(top.href)}"${top.kind === "track" ? " data-play-track" : ""} aria-label="${esc(top.title)}">${top.art}</a>
+              <a class="top-card-title" href="${esc(top.href)}"${top.kind === "track" ? " data-play-track" : ""}>${esc(top.title)}</a>
+              <span class="top-card-sub"><span class="top-kind">${esc(top.sub.split(" • ")[0])}</span>${top.sub.includes(" • ") ? ` ${esc(top.sub.split(" • ").slice(1).join(" • "))}` : ""}</span>
+              ${playButton(top)}
+            </div>
+          </section>` : ""}
+          ${songs.length ? `<section class="search-top-songs">
+            <div class="row-head"><h2 class="section-title">Songs</h2>${r.tracks.length > 4 ? `<button class="see-all" type="button" data-filter="songs">Show all</button>` : ""}</div>
+            <div>${songList}</div>
+          </section>` : ""}
+        </div>
+        ${cardRow("Artists", r.artists.map((x) => searchItem("artist", x)), r.artists.length > 6 && "artists")}
+        ${cardRow("Albums", r.albums.map((x) => searchItem("album", x)), r.albums.length > 6 && "albums")}
+        ${cardRow("Playlists", playlists.map((x) => searchItem("playlist", x)), playlists.length > 6 && "playlists")}
+        ${cardRow("Profiles", people.map((x) => searchItem("person", x)), people.length > 6 && "people")}
+        ${showsHtml}${episodesHtml}`;
+      return;
+    }
+    const none = (what) => `<div class="empty"><strong>No ${what} match “${esc(q)}”</strong>Try All to see everything that does.</div>`;
+    results.innerHTML = {
+      songs: () => r.tracks.length ? `<div class="search-songs">${songList}</div>` : none("songs"),
+      artists: () => r.artists.length ? grid("artist", r.artists) : none("artists"),
+      albums: () => r.albums.length ? `<div class="shelf">${r.albums.map((a) => albumCard(a)).join("")}</div>` : none("albums"),
+      playlists: () => playlists.length ? grid("playlist", playlists) : none("playlists"),
+      people: () => people.length ? grid("person", people) : none("profiles"),
+      podcasts: () => shows.length || episodes.length ? showsHtml + episodesHtml : none("podcasts"),
+    }[filter]();
+  }
+
   let onlineTimer = 0;
   const run = async () => {
     const q = input.value.trim();
-    history.replaceState(null, "", q ? `#/search?q=${encodeURIComponent(q)}` : "#/search");
+    history.replaceState(null, "", q ? `#/search?q=${encodeURIComponent(q)}${filter !== "all" ? `&f=${filter}` : ""}` : "#/search");
     clearTimeout(onlineTimer);
-    if (!q) {
-      results.innerHTML = "";
-      online.innerHTML = "";
-      setTracks([], null);
-      return;
-    }
+    if (!q) { await drawEmpty(); return; }
     onlineTimer = setTimeout(() => lookOnline(q), 600);
     const r = await api.search(q);
     if (input.value.trim() !== q) return; // a newer query is on its way
-    // single: a song from search plays on its own, and Autoplay carries on with similar ones.
-    setTracks(r.tracks, { label: `Search: ${q}`, href: `#/search?q=${encodeURIComponent(q)}`, single: true });
-    const shows = r.podcasts ?? [];
-    episodes = r.episodes ?? [];
-    if (!r.artists.length && !r.albums.length && !r.tracks.length && !shows.length && !episodes.length) {
-      results.innerHTML = `<div class="empty"><strong>Nothing on your shelf matches “${esc(q)}”</strong>Try part of a title or an artist’s name. Not on the shelf at all? <a href="#/requests?artist=${encodeURIComponent(q)}" style="text-decoration:underline">Request it</a>.</div>`;
-      return;
-    }
-    results.innerHTML = `
-      ${r.artists.length ? `<h2 class="section-title">Artists</h2><div class="artist-list">${r.artists.map((ar) => `
-        <a class="artist-row" href="${artistHref(ar.name)}"><span><span class="artist-name">${esc(ar.name)}</span><br>
-        <span class="artist-count">${plural(ar.albums, "album")}</span></span></a>`).join("")}</div>` : ""}
-      ${r.albums.length ? `<h2 class="section-title">Albums</h2><div class="shelf">${r.albums.map((a) => albumCard(a)).join("")}</div>` : ""}
-      ${r.tracks.length ? `<h2 class="section-title">Songs</h2><div>${r.tracks.map((t, i) => trackRow(t, i, { withArt: true })).join("")}</div>` : ""}
-      ${shows.length ? `<h2 class="section-title">Podcasts</h2><div class="shelf">${shows.map((sh) => `
-        <div class="album-card pod-card">
-          <div class="card-art"><a href="#/podcast/${sh.id}" aria-label="${esc(sh.title)}">${caseHtml({ id: sh.albumId, cover: sh.cover, title: sh.title })}</a></div>
-          <div class="card-title"><a href="#/podcast/${sh.id}">${esc(sh.title)}</a></div>
-          <div class="card-sub">Podcast${sh.author ? ` · ${esc(sh.author)}` : ""}</div>
-        </div>`).join("")}</div>` : ""}
-      ${episodes.length ? `<h2 class="section-title">Episodes</h2><ul class="ep-list">${episodes.map((e, i) => episodeRow(e, i, { withShow: true })).join("")}</ul>` : ""}`;
+    last = r;
+    draw(r, q);
   };
   input.addEventListener("input", () => {
     clearTimeout(searchTimer);
     searchTimer = setTimeout(() => run().catch((e) => toast(e.message)), 180);
   });
-  if (query) await run();
+  await run();
   if (!matchMedia("(max-width: 760px)").matches || !query) input.focus({ preventScroll: true });
 }
 
@@ -891,7 +1118,7 @@ export function queueView(el, player) {
   const qrow = (t, qi, actions) => `
     <div class="track-row with-art${qi === player.index ? ` playing${player.playing ? "" : " paused"}` : ""}" data-queue-index="${qi}" data-track="${t.id}" tabindex="0">
       ${caseHtml(t, { size: 160, cls: "case-sm" })}
-      <span class="t-main"><span class="t-title">${t.smart ? `<svg class="smart-mark" aria-label="Smart shuffle suggestion"><use href="#i-sparkle"/></svg>` : ""}${esc(t.title)}</span><span class="t-sub">${esc(t.artist)}, ${esc(t.album)}</span></span>
+      <span class="t-main"><span class="t-title">${t.smart ? `<svg class="smart-mark" aria-label="Smart shuffle suggestion"><use href="#i-sparkle"/></svg>` : ""}${esc(t.title)}</span><span class="t-sub">${songArtists(t)}, ${esc(t.album)}</span></span>
       <span class="row-actions always">${t.smart && qi > player.index ? `<button class="icon-btn" type="button" data-action="keep-smart" data-queue-index="${qi}" aria-label="Keep ${esc(t.title)} in the queue" title="Keep it"><svg><use href="#i-check"/></svg></button>` : ""}${actions}</span>
       <span class="dur">${fmtTime(t.duration)}</span>
     </div>`;
@@ -1026,6 +1253,8 @@ export async function settingsView(el, player, { user, version }) {
       ${row("Device name", "How this device appears when you pick where to play from another one.",
         `<input type="text" class="text-input" data-setting="deviceName" maxlength="60" value="${esc(settings.get("deviceName") || "")}" placeholder="${esc(detectDevice().name)}" aria-label="Device name">`)}
 
+      <div id="desktop-settings"></div>
+
       <h2 class="settings-section">Display</h2>
       ${row("Appearance", "Follow your device, or always use light or dark.", seg("theme", [["system", "Device"], ["light", "Light"], ["dark", "Dark"]], "Appearance", theme))}
       ${row("Format", "Your shelf as CDs in jewel cases, or as records in their sleeves.",
@@ -1055,6 +1284,38 @@ export async function settingsView(el, player, { user, version }) {
       <p class="about">Shelf ${esc(version ?? "")} <button class="link-btn" type="button" data-action="whats-new">What’s new</button></p>
     </div>`;
   refreshSettings(el);
+  desktopSettings(el.querySelector("#desktop-settings"));
+}
+
+/** The Windows and Linux app's own settings: how it starts and what closing the window does.
+ * Only there when the page is open in the desktop app (window.ShelfDesktop, desktop/app/preload.js). */
+async function desktopSettings(box) {
+  const app = window.ShelfDesktop;
+  if (!box || !app?.getAppSettings) return;
+  let s = await app.getAppSettings().catch(() => null);
+  if (!s) return;
+  const toggle = (key, label) => `<button class="switch" type="button" role="switch" data-desktop="${key}" aria-checked="${!!s[key]}" aria-label="${esc(label)}"></button>`;
+  const noTray = s.trayAvailable ? "" : " Your desktop has no system tray, so Shelf can’t hide there.";
+  const draw = () => {
+    box.innerHTML = `
+      <h2 class="settings-section">Desktop app</h2>
+      ${row("Start Shelf with the computer", "Shelf opens when you sign in to the computer.", toggle("openAtLogin", "Start Shelf with the computer"))}
+      ${row("Start hidden in the tray", "When it starts with the computer, Shelf waits in the system tray instead of opening its window.", toggle("startHidden", "Start hidden in the tray"))}
+      ${row("Closing the window keeps Shelf playing", `The close button hides Shelf in the system tray and the music carries on. Quit from the tray icon’s menu.${noTray}`, toggle("closeToTray", "Closing the window keeps Shelf playing"))}
+      ${row("Minimise to the tray", "Minimising hides the window in the system tray instead of the taskbar.", toggle("minimizeToTray", "Minimise to the tray"))}`;
+    const hidden = box.querySelector('[data-desktop="startHidden"]');
+    hidden.disabled = !s.openAtLogin;
+    hidden.closest(".setting").classList.toggle("disabled", !s.openAtLogin);
+  };
+  draw();
+  box.addEventListener("click", async (e) => {
+    const b = e.target.closest("[data-desktop]");
+    if (!b || b.disabled) return;
+    const next = await app.setAppSetting(b.dataset.desktop, b.getAttribute("aria-checked") !== "true").catch((err) => ({ error: err.message }));
+    if (next?.error) { toast(next.error); return; }
+    s = next;
+    draw();
+  });
 }
 
 /** Bring switches, outputs and dependent rows in line with current settings, without a re-render. */
@@ -1336,9 +1597,9 @@ function activityRow(a, canBlend) {
     : `<span class="act-when">${a.last ? whenAgo(live ? Date.now() / 1000 : a.last.at) : ""}</span>`;
   return `
     <li class="act-row">
-      ${personDisc(a.user.username)}
+      <a href="#/user/${a.user.id}" tabindex="-1">${personDisc(a.user.username)}</a>
       <span class="act-text">
-        <span class="act-name">${esc(a.user.username)}</span>
+        <a class="act-name" href="#/user/${a.user.id}">${esc(a.user.username)}</a>
         <button class="act-track" type="button" data-action="act-play" data-track="${t.id}" title="Play ${esc(t.title)}">${esc(t.title)} <span>• ${esc(t.artist)}</span></button>
         ${ctxLink}
       </span>
@@ -1368,8 +1629,8 @@ export async function peopleView(el) {
       ${activity.length ? `<ul class="act-list">${activity.map((a) => activityRow(a, people.find((p) => p.id === a.user.id)?.canBlend)).join("")}</ul>` : ""}
       ${quiet.length ? `<h2 class="section-title people-quiet-title">Also here</h2>
         <ul class="act-list">${quiet.map((p) => `
-          <li class="act-row">${personDisc(p.username)}
-            <span class="act-text"><span class="act-name">${esc(p.username)}</span><span class="act-when">${p.canBlend ? "Hasn’t played anything yet" : "Keeps their listening to themselves"}</span></span>
+          <li class="act-row"><a href="#/user/${p.id}" tabindex="-1">${personDisc(p.username)}</a>
+            <span class="act-text"><a class="act-name" href="#/user/${p.id}">${esc(p.username)}</a><span class="act-when">${p.canBlend ? "Hasn’t played anything yet" : "Keeps their listening to themselves"}</span></span>
             <span class="act-side">${p.canBlend ? `<a class="btn btn-small" href="#/blend/${p.id}"><svg><use href="#i-blend"/></svg>Blend</a>` : ""}</span>
           </li>`).join("")}</ul>` : ""}
       ${shared.length ? `<section class="row-section">
@@ -1382,6 +1643,60 @@ export async function peopleView(el) {
           </a>`).join("")}</div>
       </section>` : ""}
       ${!people.length ? `<div class="empty"><strong>It’s just you so far</strong>An admin can add people from the admin dashboard. Then you’ll see what they’re playing here, and can make a Blend together.</div>` : ""}
+    </div>`;
+}
+
+
+// ---------- profiles ----------
+
+/** Someone on this server: their public playlists and, if they share their listening, what
+ * they've played most this month. */
+export async function profileView(el, id) {
+  const p = await api.profile(id);
+  setTracks(p.topTracks, { label: `${p.username}’s top songs`, href: `#/user/${p.id}` });
+  const lists = p.playlists;
+  el.innerHTML = `
+    <div class="page profile-page">
+      <header class="profile-head">
+        ${personDisc(p.username)}
+        <div>
+          <p class="hero-kind">Profile</p>
+          <h1 class="profile-name">${esc(p.username)}</h1>
+          <p class="page-sub">${plural(lists.length, "public playlist")}${p.isMe ? " • This is how others see you" : ""}</p>
+          <div class="album-actions">
+            ${p.canBlend ? `<a class="btn btn-primary" href="#/blend/${p.id}"><svg><use href="#i-blend"/></svg>Make a Blend</a>` : ""}
+            ${p.isMe ? `<a class="btn" href="#/settings"><svg><use href="#i-settings"/></svg>Settings</a>` : ""}
+          </div>
+        </div>
+      </header>
+      ${p.topArtists.length ? `<section class="row-section">
+        <div class="row-head"><h2 class="section-title">Top artists this month</h2></div>
+        <div class="row-shelf">${p.topArtists.map((ar) => `
+          <div class="search-card round">
+            <div class="card-art">
+              <a class="search-card-art" href="${artistHref(ar.name)}" aria-label="${esc(ar.name)}">${caseHtml({ id: ar.coverAlbumId, cover: ar.cover, title: ar.name }, { cls: "case-round" })}</a>
+              <button class="card-play" type="button" data-action="shuffle-artist" data-artist="${esc(ar.name)}" aria-label="Play ${esc(ar.name)}"><svg><use href="#i-play"/></svg></button>
+            </div>
+            <a class="card-title" href="${artistHref(ar.name)}">${esc(ar.name)}</a>
+            <div class="card-sub">Artist</div>
+          </div>`).join("")}</div>
+      </section>` : ""}
+      ${p.topTracks.length ? `<section>
+        <h2 class="section-title">Top songs this month</h2>
+        <div class="track-list">${p.topTracks.map((t, i) => trackRow(t, i, { withArt: true })).join("")}</div>
+      </section>` : ""}
+      ${lists.length ? `<section class="row-section">
+        <div class="row-head"><h2 class="section-title">Public playlists</h2></div>
+        <div class="shelf">${lists.map((pl) => `
+          <a class="pl-card" href="#/playlist/${pl.id}" data-playlist="${pl.id}">
+            ${playlistCover(pl, { size: 320 })}
+            <span class="card-title">${esc(pl.name)}</span>
+            <span class="card-sub">${plural(pl.trackCount, "song")}${pl.shared === 2 ? ", collaborative" : ""}</span>
+          </a>`).join("")}</div>
+      </section>` : ""}
+      ${!lists.length && !p.topTracks.length ? `<div class="empty"><strong>${p.isMe ? "Nothing here yet" : `${esc(p.username)} hasn’t shared anything yet`}</strong>${p.isMe
+        ? "Make a playlist public (its ⋯ menu, Share) and it shows here. Your top artists and songs show here too while “Share what I listen to” is on in Settings."
+        : p.sharesListening ? "Their public playlists and what they play most show up here." : "They keep their listening to themselves."}</div>` : ""}
     </div>`;
 }
 
@@ -1618,7 +1933,7 @@ export async function partyView(el, host) {
     out.innerHTML = r.tracks.length ? r.tracks.slice(0, 12).map((t) => `
       <div class="track-row with-art pl-add-row" data-track="${t.id}">
         ${caseHtml(t, { size: 160, cls: "case-sm" })}
-        <span class="t-main"><span class="t-title">${esc(t.title)}</span><span class="t-sub">${esc(t.artist)}, ${esc(t.album)}</span></span>
+        <span class="t-main"><span class="t-title">${esc(t.title)}</span><span class="t-sub">${songArtists(t)}, ${esc(t.album)}</span></span>
         <span></span>
         <button class="btn btn-small" type="button" data-action="party-add" data-track="${t.id}">Add</button>
       </div>`).join("") : `<p class="page-sub">No songs match “${esc(q)}”.</p>`;

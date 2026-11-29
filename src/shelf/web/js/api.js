@@ -221,6 +221,7 @@ export const api = {
   sharedPlaylists: () => request("GET", "playlists-shared"),
   activity: () => request("GET", "activity"),
   people: () => request("GET", "people"),
+  profile: (id) => request("GET", `profile/${id}`),
   blend: (id) => request("GET", `blend/${id}`),
   editMe: (body) => request("PATCH", "me", body),
   releases: () => cached("releases", 300_000),

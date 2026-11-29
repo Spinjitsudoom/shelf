@@ -21,6 +21,8 @@ finish-args:
   - --talk-name=org.freedesktop.Notifications
   - --own-name=org.mpris.MediaPlayer2.chromium.*  # the desktop's player controls
   - --talk-name=org.freedesktop.Flatpak  # to install its own updates (flatpak-spawn --host)
+  - --talk-name=org.kde.StatusNotifierWatcher  # its icon in the system tray
+  - --filesystem=xdg-config/autostart:create  # Start Shelf with the computer
 modules:
   - name: shelf
     buildsystem: simple

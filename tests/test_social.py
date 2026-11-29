@@ -104,3 +104,40 @@ def test_artist_play_counts_are_everyones(client):
 
     sam.patch("/api/me", json={"shareActivity": False})
     assert client.get("/api/artist?name=Band").json()["stats"]["plays"] == 5  # still counted
+
+
+def test_search_finds_public_playlists_and_people(client):
+    sam = two(client)
+    tracks = [t["id"] for t in client.get("/api/tracks/random?limit=2").json()]
+    pid = client.post("/api/playlists", json={"name": "Roadtrip anthems", "trackIds": tracks}).json()["id"]
+    mine = client.get("/api/search?q=roadtrip").json()["playlists"]
+    assert [p["id"] for p in mine] == [pid]  # your own, private or not
+    assert sam.get("/api/search?q=roadtrip").json()["playlists"] == []  # private
+    client.patch(f"/api/playlists/{pid}", json={"shared": 1})
+    found = sam.get("/api/search?q=roadtrip").json()["playlists"]
+    assert [p["id"] for p in found] == [pid] and found[0]["owner"]["username"] == "admin"
+    assert [p["id"] for p in sam.get("/api/search?q=admin").json()["playlists"]] == [pid]  # by its owner's name
+    people = sam.get("/api/search?q=adm").json()["people"]
+    assert people == [{"id": 1, "username": "admin", "playlists": 1}]
+    assert client.get("/api/search?q=adm").json()["people"] == []  # not yourself
+
+
+def test_profile(client):
+    sam = two(client)
+    ids = [t["id"] for t in client.get("/api/tracks/random?limit=3").json()]
+    for t in ids + ids[:1]:
+        client.post(f"/api/tracks/{t}/played")
+    secret = client.post("/api/playlists", json={"name": "Secret", "trackIds": ids}).json()["id"]
+    shown = client.post("/api/playlists", json={"name": "Shown", "trackIds": ids}).json()["id"]
+    client.patch(f"/api/playlists/{shown}", json={"shared": 1})
+    p = sam.get("/api/profile/1").json()
+    assert p["username"] == "admin" and p["isMe"] is False and p["canBlend"] is True
+    assert [x["id"] for x in p["playlists"]] == [shown] and secret not in [x["id"] for x in p["playlists"]]
+    assert p["topTracks"][0]["id"] == ids[0] and p["topTracks"][0]["plays"] == 2
+    assert p["topArtists"] and p["topArtists"][0]["plays"] >= 2
+    assert client.get("/api/profile/1").json()["isMe"] is True
+    client.patch("/api/me", json={"shareActivity": False})
+    p = sam.get("/api/profile/1").json()
+    assert p["topArtists"] == [] and p["topTracks"] == [] and p["canBlend"] is False
+    assert [x["id"] for x in p["playlists"]] == [shown]
+    assert sam.get("/api/profile/999").status_code == 404
