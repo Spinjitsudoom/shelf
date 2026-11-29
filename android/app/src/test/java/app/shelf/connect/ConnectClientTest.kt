@@ -119,4 +119,13 @@ class ConnectClientTest {
         client.nudge()
         assertTrue(h.next()!!.contains("hello"))
     }
+
+    /** A plugin's message (a notice from the hub) reaches the app, to be shown. */
+    @Test fun noticesReachTheApp() {
+        val h = hub()
+        client.start(); h.next(); h.say(welcomeFor(savedId!!))
+        waitFor { client.ui.value.connected }
+        h.say("""{"type":"notice","text":"Shared Hurt"}""")
+        waitFor { client.notice.value?.text == "Shared Hurt" }
+    }
 }

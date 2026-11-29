@@ -119,7 +119,15 @@ fun SettingsScreen(container: AppContainer, appVersion: String, onChangeServer: 
         item { Section("Downloads", PHONE) }
         item { Choice("Download quality", "For albums and playlists you download. Original keeps your files as they are.", s.downloadQuality, QUALITIES) { v -> set { it.copy(downloadQuality = v) } } }
         item { Section("Display", PHONE) }
-        item { Segmented("Theme", s.theme, listOf("dark" to "Dark", "light" to "Light", "system" to "Phone")) { v -> set { it.copy(theme = v) } } }
+        item { Segmented("Appearance", s.theme, listOf("dark" to "Dark", "light" to "Light", "system" to "Phone")) { v -> set { it.copy(theme = v) } } }
+        item {
+            // Colours from a theme plugin (the server's), kept with this phone's settings so they work offline too.
+            val themes by produceState(emptyList<app.shelf.data.PluginTheme>(), container.store.server) {
+                value = runCatching { container.api?.pluginThemes() }.getOrNull() ?: emptyList()
+            }
+            if (themes.isNotEmpty()) Choice("Theme", "Colours from a theme plugin, for this phone.", s.pluginTheme?.plugin ?: "",
+                listOf("" to "Shelf") + themes.map { it.plugin to it.name }) { v -> set { st -> st.copy(pluginTheme = themes.find { it.plugin == v }) } }
+        }
         item { Segmented("Shelf", s.format, listOf("cd" to "CDs", "vinyl" to "Vinyl")) { v -> set { it.copy(format = v) } } }
         item { Toggle("Spin the disc", "The CD or record turns on Now Playing while the music plays.", s.spinDisc) { v -> set { it.copy(spinDisc = v) } } }
         item { Section("This device") }

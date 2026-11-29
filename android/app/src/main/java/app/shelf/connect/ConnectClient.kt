@@ -49,6 +49,9 @@ interface ConnectListener {
 
 private val main by lazy { Handler(Looper.getMainLooper()) }
 
+/** A message to show (from a plugin, or the hub); `n` counts them so the same text twice shows twice. */
+data class Notice(val n: Int, val text: String)
+
 /**
  * Shelf Connect: a WebSocket to the server's device hub, so this phone can play for the others
  * or control the one that's playing. It reconnects by itself (1, 2, 4… up to 30 s apart), and
@@ -64,6 +67,9 @@ class ConnectClient(
 ) : RemoteLink {
     private val http = okHttp.newBuilder().readTimeout(0, TimeUnit.MILLISECONDS).pingInterval(20, TimeUnit.SECONDS).build()
     private val _ui = MutableStateFlow(ConnectUi(selfId = identity.id))
+    private val _notice = kotlinx.coroutines.flow.MutableStateFlow<Notice?>(null)
+    /** The latest message for this person's apps (a plugin's ctx.actions.message). */
+    val notice: kotlinx.coroutines.flow.StateFlow<Notice?> = _notice
     override val ui: StateFlow<ConnectUi> = _ui
     var listener: ConnectListener? = null
 
@@ -153,7 +159,10 @@ class ConnectClient(
                 socket = null
                 connect()
             }
-            is Incoming.Notice -> listener?.onNotice(msg.text)
+            is Incoming.Notice -> {
+                listener?.onNotice(msg.text)
+                _notice.value = Notice((_notice.value?.n ?: 0) + 1, msg.text)  // shown by the app (plugins' messages)
+            }
         }
     }
 

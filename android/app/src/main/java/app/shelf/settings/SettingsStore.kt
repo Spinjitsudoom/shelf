@@ -15,6 +15,7 @@ data class Settings(
     val normalize: Boolean = true,
     val loudness: String = "normal",       // loud, normal, quiet
     val theme: String = "dark",            // dark, light, system
+    val pluginTheme: app.shelf.data.PluginTheme? = null, // a theme plugin's colours, kept so they apply offline too
     val format: String = "cd",             // cd, vinyl
     val eqEnabled: Boolean = false,
     val eqPreset: String = "Flat",         // a preset's name, or "Custom"

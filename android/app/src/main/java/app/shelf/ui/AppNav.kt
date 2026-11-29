@@ -117,6 +117,16 @@ fun AppNav(container: AppContainer, signedOut: SignedOutHandler, player: PlayerC
     var adding by remember { mutableStateOf<app.shelf.data.Track?>(null) }
     var playlists by remember { mutableStateOf<List<app.shelf.data.PlaylistSummary>?>(null) }
     val api = container.api
+    // Plugins: their song-menu entries (asked again every minute), and their messages as snackbars.
+    var songActions by remember { mutableStateOf(emptyList<app.shelf.data.PluginAction>()) }
+    LaunchedEffect(api) {
+        while (api != null) {
+            songActions = runCatching { api.pluginActions("song") }.getOrDefault(songActions)
+            kotlinx.coroutines.delay(60_000)
+        }
+    }
+    val notice by container.connect.notice.collectAsStateWithLifecycle()
+    LaunchedEffect(notice) { notice?.let { say(it.text) } }
     // Party mode, as a guest: follow the host's playing here (wherever in the app you are).
     val partyJoin by container.party.collectAsStateWithLifecycle()
     androidx.compose.runtime.LaunchedEffect(partyJoin, api) {
@@ -376,6 +386,16 @@ fun AppNav(container: AppContainer, signedOut: SignedOutHandler, player: PlayerC
             t.artists.ifEmpty { listOf(t.artist) }.forEach { a ->
                 add(app.shelf.ui.common.MenuItem("Go to $a", R.drawable.ic_artists) { nowPlaying = false; nav.navigate(Routes.artist(a)) })
             }
+            if (api != null && !t.isEpisode) addAll(app.shelf.ui.common.pluginMenuItems(songActions) { act ->
+                scope.launch {
+                    try {
+                        val r = api.runPluginAction(act.plugin, act.action, "song", id = t.id)
+                        r.message?.let(say)
+                        if (r.songs.isNotEmpty()) onPlay(r.songs, 0, app.shelf.playback.PlayContext(act.label, "home"))
+                        r.page?.let { nowPlaying = false; nav.navigate(Routes.pluginPage(act.plugin, it)) }
+                    } catch (e: app.shelf.data.ShelfError) { say(e.message ?: "The plugin didn't answer") }
+                }
+            })
         }
         app.shelf.ui.common.SongMenu(t, source.coverUrl(t.albumId, t.cover, 160), items) { menu = null }
     }

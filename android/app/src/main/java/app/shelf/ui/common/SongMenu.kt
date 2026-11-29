@@ -39,6 +39,10 @@ val LocalSongActions = compositionLocalOf<SongActions?> { null }
 /** One row in the song menu. */
 data class MenuItem(val label: String, val icon: Int, val run: () -> Unit)
 
+/** The entries plugins add to a menu (from the server's /api/plugin-actions), each running `run`. */
+fun pluginMenuItems(actions: List<app.shelf.data.PluginAction>, run: (app.shelf.data.PluginAction) -> Unit): List<MenuItem> =
+    actions.map { a -> MenuItem(a.label, app.shelf.R.drawable.ic_sparkle) { run(a) } }
+
 /** The song menu: the song at the top, then what can be done with it. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable

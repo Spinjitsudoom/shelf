@@ -8,8 +8,10 @@ import androidx.compose.runtime.CompositionLocalProvider
 
 /** Shelf's look: its own colours and type on Material 3's components. Dark unless asked otherwise. */
 @Composable
-fun ShelfTheme(dark: Boolean = true, content: @Composable () -> Unit) {
-    val c = if (dark) ShelfColors.Dark else ShelfColors.Light
+fun ShelfTheme(dark: Boolean = true, plugin: app.shelf.data.PluginTheme? = null, content: @Composable () -> Unit) {
+    val base = if (dark) ShelfColors.Dark else ShelfColors.Light
+    // A theme plugin's colours for this mode, over Shelf's own (Settings, Display, Theme).
+    val c = plugin?.let { ShelfColors.from(if (dark) it.dark else it.light, base) } ?: base
     val scheme = (if (dark) darkColorScheme() else lightColorScheme()).copy(
         primary = c.cobalt, onPrimary = c.cobaltInk,
         background = c.tray, onBackground = c.ink,

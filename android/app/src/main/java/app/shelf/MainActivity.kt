@@ -54,7 +54,7 @@ class MainActivity : ComponentActivity() {
                     navigationBarStyle = if (dark) androidx.activity.SystemBarStyle.dark(clear) else androidx.activity.SystemBarStyle.light(clear, clear),
                 )
             }
-            androidx.compose.runtime.CompositionLocalProvider(app.shelf.settings.LocalSettings provides settings) { ShelfTheme(dark = dark) {
+            androidx.compose.runtime.CompositionLocalProvider(app.shelf.settings.LocalSettings provides settings) { ShelfTheme(dark = dark, plugin = settings.pluginTheme) {
                 val start: StartViewModel = viewModel(factory = viewModelFactory {
                     initializer { StartViewModel(container.store, container::apiFor) }
                 })
