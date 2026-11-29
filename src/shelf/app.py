@@ -28,6 +28,9 @@ from . import procs
 from . import analysis, autoplay, background, fuzzy, backups, coverfix, covers, health, smart, subsonic, credits, feedback, genres, lastfm, updates, dj, folders, local_llm, loudness, fingerprint, follows, home as home_rows, lossy, lyrics, imports, missing, webhooks, mixes, moods, party, peaks, playlist_maker, podcasts, releases, requests as wishlist, resume, ripper, secure, shares, scrobble, sound, stats, together, transcode, uploads, videos, watch
 from . import artists as artist_info
 from . import subsonic_more
+from .plugins import seams as plugin_seams
+from .plugins.host import Host as PluginHost
+from .plugins.state import State as PluginState
 from .proxyauth import ProxyAuth
 from .connect import Hub, same_origin
 from . import __version__
@@ -847,7 +850,8 @@ def create_app(cfg: Config, start_scanner: bool = True) -> FastAPI:
         with db() as conn:
             return [dict(r) for r in conn.execute("SELECT id, key, title, artist FROM albums WHERE cover_src IS NULL")]
 
-    cover_finder = coverfix.Finder(_albums_without_covers, _use_found_cover)
+    cover_finder = coverfix.Finder(_albums_without_covers, _use_found_cover,
+                                   extra=lambda album: plugin_seams.cover_extra(plugin_host, album, coverfix._get))
     app.state.cover_finder = cover_finder
 
     # ---------- webhooks ----------
@@ -1081,6 +1085,7 @@ def create_app(cfg: Config, start_scanner: bool = True) -> FastAPI:
         if user is None:
             time.sleep(0.5)
             raise HTTPException(401, "Wrong username or password")
+        plugin_events.send("user.signed_in", {}, user.id)
         return _signed_in(request, response, user)
 
     @app.post("/api/logout")
@@ -2281,6 +2286,7 @@ def create_app(cfg: Config, start_scanner: bool = True) -> FastAPI:
             "episodes": episodes,
             "playlists": found_playlists,
             "people": found_people,
+            "pluginSections": plugin_seams.search_sections(plugin_host, plugin_lib, me_id, q),
         }
 
     @app.get("/api/home")
@@ -2358,6 +2364,7 @@ def create_app(cfg: Config, start_scanner: bool = True) -> FastAPI:
             | ({"artist": k.split(":", 1)[1]} if k.startswith("like:") else {})
             for k in home_rows.order(keys, rows["used"], rows["newListener"])
         ]
+        out["rows"] += plugin_seams.home_rows(plugin_host, plugin_lib, me_id)
         return out
 
     _like_cache: dict[tuple, list[int]] = {}
@@ -2451,6 +2458,7 @@ def create_app(cfg: Config, start_scanner: bool = True) -> FastAPI:
             return {"ok": True}  # podcasts don't teach the music recommenders
         with db() as conn:
             conn.execute("INSERT INTO feedback(user_id, track_id, kind, at) VALUES(?, ?, 'skip', ?)", (uid(), track_id, time.time()))
+        _plugin_song_event("song.skipped", track_id)
         return {"ok": True}
 
     @app.post("/api/tracks/{track_id}/played")
@@ -2534,7 +2542,8 @@ def create_app(cfg: Config, start_scanner: bool = True) -> FastAPI:
             ).fetchone()
         if not row:
             raise HTTPException(404, "Track not found")
-        result = lyrics.lyrics_for(cfg.db_path, row, cfg.online_lyrics)
+        result = lyrics.lyrics_for(cfg.db_path, row, cfg.online_lyrics,
+                                   extra=lambda: plugin_seams.lyrics_extra(plugin_host, plugin_lib.song(track_id) or {}))
         response.headers["Cache-Control"] = "private, max-age=600"
         return result
 
@@ -2946,6 +2955,11 @@ def create_app(cfg: Config, start_scanner: bool = True) -> FastAPI:
 
     def _touch(conn, pid: int) -> None:
         conn.execute("UPDATE playlists SET updated_at = ? WHERE id = ?", (time.time(), pid))
+        user = CURRENT.get()
+        if user is not None:
+            p = conn.execute("SELECT id, name FROM playlists WHERE id = ?", (pid,)).fetchone()
+            if p:
+                plugin_events.send("playlist.changed", {"id": p["id"], "name": p["name"]}, user.id)
 
     def _require_playlist(conn, pid: int, need: str = "owner") -> None:
         """404 unless the signed-in person may do this to the playlist. `need`: "read" (theirs, or
@@ -3157,7 +3171,8 @@ def create_app(cfg: Config, start_scanner: bool = True) -> FastAPI:
         return feedback.penalties([(r[0], videos.fold(r[1] or ""), r[2], r[3], r[4]) for r in rows], time.time(), playlist_id)
 
     def _recommend(mine, pool, seed: int, limit: int, playlist_id: int | None = None, *,
-                   fence: bool = False, recent_artists=(), energies: dict | None = None, energy_target: float | None = None) -> list[dict]:
+                   fence: bool = False, recent_artists=(), energies: dict | None = None, energy_target: float | None = None,
+                   boost: set | frozenset = frozenset()) -> list[dict]:
         """Score `pool` by how well each song fits `mine`: shared artists and genres, and
         tempos and keys that sit well together. `seed` shuffles near-ties (Refresh).
         Autoplay: `fence` keeps songs from genres unrelated to `mine` behind every song that
@@ -3236,6 +3251,8 @@ def create_app(cfg: Config, start_scanner: bool = True) -> FastAPI:
             s += rng.random() * (1.6 if seed else 0.3)
             if recent:
                 s -= 1.5 * min(3, max(recent.get(fold(t["artist"]), 0), recent.get(fold(t["album_artist_name"] or ""), 0)))
+            if t["id"] in boost:  # a plugin suggested it
+                s += 2.0
             if fence:
                 e = (energies or {}).get(t["id"])
                 if e is not None and energy_target is not None:  # follow the feel
@@ -3703,6 +3720,7 @@ def create_app(cfg: Config, start_scanner: bool = True) -> FastAPI:
                 raise HTTPException(404, "Track not found")
             conn.execute("INSERT OR IGNORE INTO likes(user_id, track_id, liked_at) VALUES(?, ?, ?)",
                          (uid(), track_id, time.time()))
+        _plugin_song_event("song.liked", track_id)
         return {"liked": True}
 
     @app.delete("/api/likes/{track_id}")
@@ -3921,9 +3939,10 @@ def create_app(cfg: Config, start_scanner: bool = True) -> FastAPI:
         # The feel to follow: the energy of the songs just played (those measured), if any.
         energies = sound.energy(rows)
         felt = [energies[r["id"]] for r in just if r["id"] in energies]
+        suggested = plugin_seams.autoplay_extra(plugin_host, me_id, [r["id"] for r in just])
         ranked = _recommend(context, pool, random.randrange(1, 10**6), min(len(pool), max(limit * 8, 80)),
                             fence=True, recent_artists=heard, energies=energies,
-                            energy_target=sum(felt) / len(felt) if felt else None)
+                            energy_target=sum(felt) / len(felt) if felt else None, boost=suggested)
         per: dict[str, int] = {}
         groups: list[list[dict]] = [[], [], []]  # fits, outside the fence, past an artist's two
         taken = 0
@@ -4231,4 +4250,154 @@ def create_app(cfg: Config, start_scanner: bool = True) -> FastAPI:
         return album_cover(album_id, size)
 
     app.mount("/", StaticFiles(directory=WEB_DIR, html=True), name="web")
+    # ---------- plugins (plugins/, docs/superpowers/specs/2026-11-29-plugins-design.md) ----------
+
+    class _AsPerson:
+        """Run app code as if this person were signed in (plugin actions and summaries)."""
+
+        def __init__(self, user_id: int):
+            self.user = auth.get(user_id)
+
+        def __enter__(self):
+            if self.user is None:
+                raise RuntimeError("No such person")
+            self.token = CURRENT.set(self.user)
+
+        def __exit__(self, *exc):
+            CURRENT.reset(self.token)
+
+    class _PluginLibrary:
+        """The library as plugins read it (context.Library): plain data, as the apps get it."""
+
+        def song(self, song_id) -> dict | None:
+            if not isinstance(song_id, int):
+                return None
+            with db() as conn:
+                r = conn.execute(f"{TRACK_SELECT} WHERE t.id = ?", (song_id,)).fetchone()
+            return track_json(r) if r else None
+
+        def songs(self, artist: str | None = None, album_id: int | None = None, genre: str | None = None,
+                  not_played_by: int | None = None, since: float | None = None, limit: int = 1000) -> list[dict]:
+            where, args = [], []
+            if artist:
+                where.append("(t.artist = ? COLLATE NOCASE OR a.artist = ? COLLATE NOCASE)"); args += [artist, artist]
+            if album_id is not None:
+                where.append("a.id = ?"); args.append(album_id)
+            if genre:
+                where.append("t.genre LIKE ?"); args.append(f"%{genre}%")
+            if not_played_by is not None:
+                where.append("t.id NOT IN (SELECT track_id FROM plays WHERE user_id = ? AND played_at > ?)")
+                args += [not_played_by, since or 0]
+            sql = f"{TRACK_SELECT}{' WHERE ' + ' AND '.join(where) if where else ''} ORDER BY t.id LIMIT ?"
+            with db() as conn:
+                return [track_json(r) for r in conn.execute(sql, (*args, max(1, min(int(limit), 20000))))]
+
+        def albums(self) -> list[dict]:
+            with db() as conn:
+                return [album_json(r) for r in conn.execute("SELECT * FROM albums ORDER BY artist COLLATE NOCASE, year")]
+
+        def album(self, album_id, tracks: bool = True) -> dict | None:
+            if not isinstance(album_id, int):
+                return None
+            with db() as conn:
+                r = conn.execute("SELECT * FROM albums WHERE id = ?", (album_id,)).fetchone()
+                if not r:
+                    return None
+                out = album_json(r)
+                if tracks:
+                    out["tracks"] = [track_json(t) for t in conn.execute(f"{TRACK_SELECT} WHERE a.id = ? {TRACK_ORDER}", (album_id,))]
+            return out
+
+        def artist(self, name) -> dict | None:
+            if not isinstance(name, str) or not name.strip():
+                return None
+            with db() as conn:
+                rows = conn.execute("SELECT id, artist, year, track_count, cover_src FROM albums").fetchall()
+            a = next((x for x in _album_artists(rows) if videos.fold(x["name"]) == videos.fold(name)), None)
+            if not a:
+                return None
+            return {"name": a["name"], "albums": a["albums"], "tracks": a["tracks"],
+                    "coverAlbumId": a["cover"][1] if a["cover"] else None, "cover": _cover_version(a["cover"][2]) if a["cover"] else None}
+
+        def search(self, words: str) -> dict:
+            like = f"%{str(words).strip()}%"
+            with db() as conn:
+                songs = [track_json(r) for r in conn.execute(
+                    f"{TRACK_SELECT} WHERE t.title LIKE ? OR t.artist LIKE ? OR a.title LIKE ? LIMIT 50", (like, like, like))]
+                albums = [album_json(r) for r in conn.execute("SELECT * FROM albums WHERE title LIKE ? OR artist LIKE ? LIMIT 24", (like, like))]
+            return {"songs": songs, "albums": albums}
+
+        def plays(self, user_id: int, since: float | None = None, limit: int = 1000) -> list[dict]:
+            with db() as conn:
+                rows = conn.execute(f"SELECT p.played_at, x.* FROM plays p JOIN ({TRACK_SELECT}) x ON x.id = p.track_id "
+                                    "WHERE p.user_id = ? AND p.played_at > ? ORDER BY p.played_at DESC LIMIT ?",
+                                    (user_id, since or 0, max(1, min(int(limit), 20000)))).fetchall()
+            return [{"song": track_json(r), "at": r["played_at"]} for r in rows]
+
+        def likes(self, user_id: int) -> list[dict]:
+            with db() as conn:
+                return [track_json(r) for r in conn.execute(
+                    f"{TRACK_SELECT} JOIN likes l ON l.track_id = t.id WHERE l.user_id = ? ORDER BY l.liked_at DESC", (user_id,))]
+
+        def playlists(self, user_id: int) -> list[dict]:
+            with _AsPerson(user_id), db() as conn:
+                ids = [r[0] for r in conn.execute("SELECT id FROM playlists WHERE user_id = ? ORDER BY updated_at DESC", (user_id,))]
+                return [s for s in (_playlist_summary(conn, i) for i in ids) if s]
+
+        def playlist_for(self, user_id: int, pid) -> dict | None:
+            """A playlist this person may see (theirs, or public), as a summary."""
+            if not isinstance(pid, int):
+                return None
+            with _AsPerson(user_id), db() as conn:
+                p = conn.execute("SELECT user_id, shared FROM playlists WHERE id = ?", (pid,)).fetchone()
+                if not p or not (p["user_id"] == user_id or p["shared"] >= 1):
+                    return None
+                return _playlist_summary(conn, pid)
+
+    class _PluginActions:
+        """Changes plugins make for a person (context.Actions), through the same code the apps use."""
+
+        def make_playlist(self, user_id: int, name: str, song_ids: list[int]) -> dict:
+            with _AsPerson(user_id):
+                return create_playlist(PlaylistBody(name=str(name)[:200], trackIds=[int(i) for i in song_ids][:5000]))
+
+        def add_to_playlist(self, user_id: int, playlist_id: int, song_ids: list[int]) -> dict:
+            with _AsPerson(user_id):
+                return add_to_playlist(int(playlist_id), PlaylistAdd(trackIds=[int(i) for i in song_ids][:5000]))
+
+        def like(self, user_id: int, song_id: int) -> None:
+            with _AsPerson(user_id):
+                like(int(song_id))
+
+    def _plugins_dev() -> bool:
+        with db() as conn:
+            return get_meta(conn, "plugins_dev") == "1"
+
+    plugin_lib = _PluginLibrary()
+    plugin_state = PluginState(db)
+    plugin_host = app.state.plugins = PluginHost(cfg.data_dir, db, plugin_state, plugin_lib, _PluginActions(), _plugins_dev)
+    plugin_events = app.state.plugin_events = plugin_seams.Events(plugin_host, plugin_lib)
+    hooks.listener = plugin_events.from_webhooks
+    try:
+        plugin_host.scan()
+    except Exception:
+        log.exception("Loading plugins")
+
+    def _plugin_song_event(event: str, track_id: int) -> None:
+        song = plugin_lib.song(track_id)
+        user = CURRENT.get()
+        if song and user is not None:
+            plugin_events.send(event, song, user.id)
+
+    def _watch_dev_plugins():
+        while True:
+            time.sleep(3)
+            try:
+                if _plugins_dev():
+                    plugin_host.check_dev()
+            except Exception:
+                log.exception("Reloading plugins")
+
+    threading.Thread(target=_watch_dev_plugins, name="plugins-dev", daemon=True).start()
+
     return app

@@ -95,8 +95,8 @@ class Plugin:
         return self._add("autoplay", fn.__name__, fn)
 
     def search(self, fn):
-        """A section in this person's search results: gets (ctx, words), returns
-        {"title": …, "items": [songs, albums, artists, playlists or Cards]} or None."""
+        """A section in this person's search results: gets (ctx, words), returns a HomeRow with a
+        title — {"title": …, **HomeRow(songs=[…])} — or None."""
         return self._add("search", fn.__name__, fn)
 
     def lyrics(self, fn):

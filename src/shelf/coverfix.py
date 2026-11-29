@@ -98,8 +98,9 @@ def save(found_dir: Path, album_key: str, data: bytes) -> Path:
 class Finder:
     """Looks for covers for every album without one, in the background."""
 
-    def __init__(self, albums: Callable[[], list[dict]], apply: Callable[[dict, str], None]):
-        self.albums, self.apply = albums, apply
+    def __init__(self, albums: Callable[[], list[dict]], apply: Callable[[dict, str], None],
+                 extra: Callable[[dict], bytes | None] | None = None):
+        self.albums, self.apply, self.extra = albums, apply, extra  # extra: the plugins, when MusicBrainz has none
         self.state = {"running": False, "done": 0, "total": 0, "found": 0, "finishedAt": None}
         self._thread: threading.Thread | None = None
 
@@ -122,11 +123,12 @@ class Finder:
                 try:
                     best = next((c for c in candidates(album["artist"], album["title"], get=_get)
                                  if good_match(album["artist"], album["title"], c)), None)
-                    if best:
-                        data = download(best["mbid"], get=_get)
-                        if data:
-                            self.apply(album, data)
-                            self.state["found"] += 1
+                    data = download(best["mbid"], get=_get) if best else None
+                    if not data and self.extra is not None:
+                        data = self.extra(album)
+                    if data:
+                        self.apply(album, data)
+                        self.state["found"] += 1
                 except (urllib.error.URLError, OSError, ValueError) as e:
                     log.info("Couldn’t look up a cover for %s: %s", album["title"], e)
                 self.state["done"] += 1

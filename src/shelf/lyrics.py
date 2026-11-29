@@ -163,11 +163,17 @@ def _online(db_path: Path, artist: str, title: str, album: str, duration: float)
         ev.set()
 
 
-def lyrics_for(db_path: Path, row, online: bool) -> dict:
-    """{kind: synced|plain|instrumental|none, lines?, text?, source} for a track row."""
+def lyrics_for(db_path: Path, row, online: bool, extra=None) -> dict:
+    """{kind: synced|plain|instrumental|none, lines?, text?, source} for a track row. `extra`:
+    a function asked after the song's own files and before LRCLIB (the plugins), answering the
+    same shape or None."""
     synced, plain = _local(Path(row["path"]))
     if synced:
         return {"kind": "synced", "lines": synced, "source": "file"}
+    if extra is not None and not plain:
+        got = extra()
+        if got:
+            return got
 
     hit = _online(db_path, row["artist"], row["title"], row["album"], row["duration"] or 0) if online else None
     if hit and hit.get("synced"):
