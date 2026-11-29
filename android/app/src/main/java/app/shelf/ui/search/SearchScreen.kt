@@ -1,6 +1,7 @@
 package app.shelf.ui.search
 
 import android.content.Context
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -34,6 +35,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.platform.LocalContext
@@ -61,17 +63,35 @@ import app.shelf.ui.covers.albumColor
 import app.shelf.ui.theme.Shelf
 import kotlinx.coroutines.launch
 
-/** The last few searches, kept on this phone. */
+/** Something opened from search, kept to open again from "Recent searches". */
+@kotlinx.serialization.Serializable
+internal data class RecentItem(val kind: String, val id: Int = 0, val name: String = "", val title: String, val sub: String,
+                               val albumId: Int? = null, val cover: String? = null, val covers: List<app.shelf.data.CoverRef> = emptyList(),
+                               val track: Track? = null) {
+    val key get() = "$kind:${if (kind == "artist") name else id}"
+}
+
+private val recentJson = kotlinx.serialization.json.Json { ignoreUnknownKeys = true }
+
+/** The last few searches, and the things opened from search, kept on this phone. */
 private class Recent(context: Context) {
     private val prefs = context.getSharedPreferences("search", Context.MODE_PRIVATE)
     fun all(): List<String> = prefs.getString("recent", "")!!.split('\n').filter { it.isNotBlank() }
     fun add(q: String) = prefs.edit().putString("recent", (listOf(q.trim()) + all().filter { it != q.trim() }).take(8).joinToString("\n")).apply()
-    fun clear() = prefs.edit().remove("recent").apply()
+    fun items(): List<RecentItem> = prefs.getString("recentItems", "")!!.split('\n').filter { it.isNotBlank() }
+        .mapNotNull { runCatching { recentJson.decodeFromString(RecentItem.serializer(), it) }.getOrNull() }
+    fun addItem(it: RecentItem) = prefs.edit().putString("recentItems",
+        (listOf(it) + items().filter { x -> x.key != it.key }).take(12).joinToString("\n") { x -> recentJson.encodeToString(RecentItem.serializer(), x) }).apply()
+    fun clear() = prefs.edit().remove("recent").remove("recentItems").apply()
 }
+
+/** What the filter chips can show. */
+private val FILTERS = listOf("all" to "All", "songs" to "Songs", "artists" to "Artists", "albums" to "Albums",
+    "playlists" to "Playlists", "people" to "Profiles", "podcasts" to "Podcasts")
 
 @Composable
 fun SearchScreen(api: ShelfApi, onPlay: (List<Track>, Int, PlayContext) -> Unit, onAlbum: (Int) -> Unit, onArtist: (String) -> Unit,
-                 onShow: (Int) -> Unit = {}, say: (String) -> Unit = {}) {
+                 onShow: (Int) -> Unit = {}, say: (String) -> Unit = {}, onPlaylist: (Int) -> Unit = {}, onProfile: (Int) -> Unit = {}) {
     val vm: SearchViewModel = viewModel(factory = viewModelFactory { initializer { SearchViewModel(api::search) } })
     val query by vm.query.collectAsStateWithLifecycle()
     val results by vm.results.collectAsStateWithLifecycle()
@@ -92,6 +112,23 @@ fun SearchScreen(api: ShelfApi, onPlay: (List<Track>, Int, PlayContext) -> Unit,
         toFollow = try { api.podcastSearch(q, live = true).results.filter { !it.following }.take(8) } catch (e: app.shelf.data.ShelfError) { emptyList() }
     }
     fun remember(q: String) { if (q.isNotBlank()) { recent.add(q); recentList = recent.all() } }
+    var recentItems by remember { mutableStateOf(recent.items()) }
+    var filter by remember { mutableStateOf("all") }
+    LaunchedEffect(query) { if (query.isBlank()) filter = "all" }
+    fun songContext() = PlayContext(if (query.isBlank()) "Search" else "Search: $query", "search")
+    /** Opens (or plays) something found, and keeps it among the recent searches. */
+    fun open(it: RecentItem) {
+        remember(query)
+        recent.addItem(it); recentItems = recent.items()
+        when (it.kind) {
+            "artist" -> onArtist(it.name)
+            "album" -> onAlbum(it.id)
+            "playlist" -> onPlaylist(it.id)
+            "person" -> onProfile(it.id)
+            "podcast" -> onShow(it.id)
+            "track" -> it.track?.let { t -> onPlay(listOf(t), 0, songContext()) }
+        }
+    }
 
     Column(Modifier.fillMaxSize()) {
         Column(Modifier.statusBarsPadding().padding(start = 16.dp, end = 16.dp, top = 18.dp, bottom = 8.dp)) {
@@ -113,13 +150,14 @@ fun SearchScreen(api: ShelfApi, onPlay: (List<Track>, Int, PlayContext) -> Unit,
         }
         when (val r = results) {
             null -> LazyColumn(Modifier.fillMaxSize()) {
-                if (recentList.isNotEmpty()) {
+                if (recentList.isNotEmpty() || recentItems.isNotEmpty()) {
                     item {
                         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                             SectionTitle("Recent searches", Modifier.weight(1f))
-                            androidx.compose.material3.TextButton(onClick = { recent.clear(); recentList = emptyList() }) { Text("Clear", color = Shelf.colors.ink2) }
+                            androidx.compose.material3.TextButton(onClick = { recent.clear(); recentList = emptyList(); recentItems = emptyList() }) { Text("Clear", color = Shelf.colors.ink2) }
                         }
                     }
+                    items(recentItems, key = { "r" + it.key }) { it -> FoundRow(it, api) { open(it) } }
                     items(recentList) { q ->
                         Row(Modifier.fillMaxWidth().clickable { vm.onQuery(q) }.padding(horizontal = 16.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
                             Icon(painterResource(R.drawable.ic_clock), null, tint = Shelf.colors.ink2, modifier = Modifier.size(20.dp))
@@ -138,43 +176,59 @@ fun SearchScreen(api: ShelfApi, onPlay: (List<Track>, Int, PlayContext) -> Unit,
                 color = Shelf.colors.ink2, modifier = Modifier.padding(16.dp))
             is Load.Ready -> {
                 val res = r.value
+                val has = mapOf("songs" to res.tracks.size, "artists" to res.artists.size, "albums" to res.albums.size,
+                    "playlists" to res.playlists.size, "people" to res.people.size, "podcasts" to res.podcasts.size + res.episodes.size)
+                val all = filter == "all"
+                fun shows(kind: String) = all || filter == kind
                 LazyColumn(Modifier.fillMaxSize()) {
+                    if (!res.isEmpty) item {
+                        androidx.compose.foundation.lazy.LazyRow(contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 16.dp),
+                            horizontalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(8.dp)) {
+                            items(FILTERS.filter { (k, _) -> k == "all" || (has[k] ?: 0) > 0 || k == filter }) { (k, label) ->
+                                androidx.compose.material3.FilterChip(selected = filter == k, onClick = { filter = k }, label = { Text(label) },
+                                    colors = androidx.compose.material3.FilterChipDefaults.filterChipColors(selectedContainerColor = Shelf.colors.ink,
+                                        selectedLabelColor = Shelf.colors.tray, labelColor = Shelf.colors.ink))
+                            }
+                        }
+                    }
                     if (res.isEmpty) item {
                         Text("Nothing on the shelf matches “$query”.", style = MaterialTheme.typography.bodyLarge, color = Shelf.colors.ink2, modifier = Modifier.padding(16.dp))
                     }
-                    if (res.artists.isNotEmpty()) item { SectionTitle("Artists") }
-                    items(res.artists) { a ->
-                        ResultRow(a.name, "Artist, ${plural(a.albums, "album")}", { remember(query); onArtist(a.name) }) {
-                            ArtistAvatar(null, a.name, albumColor(null, a.name))
+                    if (all) topResult(res, query)?.let { top ->
+                        item { SectionTitle("Top result") }
+                        item { TopCard(recentOf(top), api) { open(recentOf(top)) } }
+                    }
+                    val songs = if (all) res.tracks.take(4) else res.tracks
+                    if (shows("songs") && songs.isNotEmpty()) item {
+                        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                            SectionTitle("Songs", Modifier.weight(1f))
+                            if (all && res.tracks.size > 4) androidx.compose.material3.TextButton(onClick = { filter = "songs" }) { Text("Show all", color = Shelf.colors.ink2) }
                         }
                     }
-                    if (res.albums.isNotEmpty()) item { SectionTitle("Albums") }
-                    items(res.albums) { a ->
-                        ResultRow(a.title, "Album, ${a.artist}", { remember(query); onAlbum(a.id) }) {
-                            CaseCover(api.coverUrl(a.id, a.cover, 160), a.title, albumColor(a.color, a.title))
-                        }
-                    }
-                    if (res.tracks.isNotEmpty()) item { SectionTitle("Songs") }
                     // A song from search plays on its own; Autoplay carries on with similar songs, as on Spotify.
-                    itemsIndexed(res.tracks) { _, t ->
+                    if (shows("songs")) itemsIndexed(songs, key = { _, t -> "t${t.id}" }) { _, t ->
                         TrackRow(null, t.title, "${t.artist}, ${t.album}", fmtTime(t.duration),
-                            { remember(query); onPlay(listOf(t), 0, PlayContext("Search: $query", "search")) },
+                            { open(recentOf(FoundTrack(t))) },
                             coverUrl = api.coverUrl(t.albumId, t.cover, 160), coverColor = albumColor(null, t.album), track = t)
                     }
-                    if (res.podcasts.isNotEmpty()) item { SectionTitle("Podcasts") }
-                    items(res.podcasts, key = { "p${it.id}" }) { s ->
-                        ResultRow(s.title, listOf("Podcast", s.author).filter { it.isNotBlank() }.joinToString(", "), { remember(query); onShow(s.id) }) {
-                            CaseCover(api.coverUrl(s.albumId, s.cover, 160), s.title, albumColor(null, s.title))
-                        }
+                    fun section(kind: String, title: String, list: List<Found>) {
+                        if (!shows(kind) || list.isEmpty()) return
+                        item { SectionTitle(title) }
+                        items(list.map(::recentOf), key = { "$kind:" + it.key }) { it -> FoundRow(it, api) { open(it) } }
                     }
-                    if (res.episodes.isNotEmpty()) item { SectionTitle("Episodes") }
-                    items(res.episodes, key = { "e${it.id}" }) { e ->
+                    section("artists", "Artists", res.artists.map(::FoundArtist))
+                    section("albums", "Albums", res.albums.map(::FoundAlbum))
+                    section("playlists", "Playlists", res.playlists.map(::FoundPlaylist))
+                    section("people", "Profiles", res.people.map(::FoundPerson))
+                    section("podcasts", "Podcasts", res.podcasts.map(::FoundPodcast))
+                    if (shows("podcasts") && res.episodes.isNotEmpty()) item { SectionTitle("Episodes") }
+                    if (shows("podcasts")) items(res.episodes, key = { "e${it.id}" }) { e ->
                         app.shelf.ui.browse.EpisodeRow(e, api, { tracks, i, ctx -> remember(query); onPlay(tracks, i, ctx) }, { done ->
                             scope.launch { try { api.markEpisode(e.episodeId, done); vm.refresh() } catch (x: app.shelf.data.ShelfError) { say(x.message ?: "Couldn’t reach the server") } }
                         }, withShow = true, onShow = onShow, api = api, say = say)
                     }
-                    if (toFollow.isNotEmpty()) item { SectionTitle("Podcasts to follow") }
-                    items(toFollow, key = { "f" + it.feedUrl }) { p ->
+                    if (shows("podcasts") && toFollow.isNotEmpty()) item { SectionTitle("Podcasts to follow") }
+                    if (shows("podcasts")) items(toFollow, key = { "f" + it.feedUrl }) { p ->
                         Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 7.dp), verticalAlignment = Alignment.CenterVertically) {
                             Box(Modifier.size(52.dp)) { CaseCover(p.image, p.title, albumColor(null, p.title)) }
                             Spacer(Modifier.width(14.dp))
@@ -196,6 +250,52 @@ fun SearchScreen(api: ShelfApi, onPlay: (List<Track>, Int, PlayContext) -> Unit,
                     item { Spacer(Modifier.height(24.dp)) }
                 }
             }
+        }
+    }
+}
+
+/** Something found, as it's shown and kept among recent searches. */
+internal fun recentOf(f: Found): RecentItem = when (f) {
+    is FoundArtist -> RecentItem("artist", name = f.artist.name, title = f.artist.name, sub = "Artist", albumId = f.artist.coverAlbumId, cover = f.artist.cover)
+    is FoundTrack -> RecentItem("track", f.track.id, title = f.track.title, sub = "Song • ${f.track.artist}", albumId = f.track.albumId, cover = f.track.cover, track = f.track)
+    is FoundAlbum -> RecentItem("album", f.album.id, title = f.album.title, sub = "Album • ${f.album.artist}", albumId = f.album.id, cover = f.album.cover)
+    is FoundPlaylist -> RecentItem("playlist", f.playlist.id, title = f.playlist.name,
+        sub = if (f.playlist.mine) "Playlist • Yours" else "Playlist • By ${f.playlist.owner?.username ?: "someone"}", covers = f.playlist.covers)
+    is FoundPerson -> RecentItem("person", f.person.id, title = f.person.username, sub = "Profile")
+    is FoundPodcast -> RecentItem("podcast", f.show.id, title = f.show.title,
+        sub = listOf("Podcast", f.show.author).filter { it.isNotBlank() }.joinToString(" • "), albumId = f.show.albumId, cover = f.show.cover)
+}
+
+/** The picture beside something found: round for artists and people. */
+@Composable
+private fun FoundArt(it: RecentItem, api: ShelfApi, modifier: Modifier = Modifier) {
+    val color = albumColor(null, it.title)
+    when (it.kind) {
+        "person" -> ArtistAvatar(null, it.title, color, modifier)
+        "artist" -> ArtistAvatar(it.albumId?.let { id -> api.coverUrl(id, it.cover, 320) }, it.title, color, modifier)
+        "playlist" -> app.shelf.ui.common.MosaicCover(it.covers.mapNotNull { c -> api.coverUrl(c.albumId, c.cover, 160) }, it.title, color, modifier)
+        else -> Box(modifier) { CaseCover(it.albumId?.let { id -> api.coverUrl(id, it.cover, 320) }, it.title, color) }
+    }
+}
+
+@Composable
+private fun FoundRow(it: RecentItem, api: ShelfApi, onClick: () -> Unit) =
+    ResultRow(it.title, it.sub, onClick) { FoundArt(it, api, Modifier.size(52.dp)) }
+
+/** The top result: a big card with its picture, name and what it is. */
+@Composable
+private fun TopCard(it: RecentItem, api: ShelfApi, onClick: () -> Unit) {
+    Column(Modifier.padding(horizontal = 16.dp).fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(Shelf.colors.sleeve)
+        .clickable(onClick = onClick).padding(18.dp)) {
+        FoundArt(it, api, Modifier.size(96.dp))
+        Spacer(Modifier.height(14.dp))
+        Text(it.title, style = MaterialTheme.typography.headlineMedium, color = Shelf.colors.ink, maxLines = 2, overflow = TextOverflow.Ellipsis)
+        Spacer(Modifier.height(6.dp))
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            val (kind, rest) = it.sub.split(" • ", limit = 2).let { p -> p[0] to p.getOrNull(1) }
+            Text(kind, style = MaterialTheme.typography.labelLarge, color = Shelf.colors.ink,
+                modifier = Modifier.clip(RoundedCornerShape(50)).background(Shelf.colors.tray).padding(horizontal = 10.dp, vertical = 3.dp))
+            if (rest != null) Text("  $rest", style = MaterialTheme.typography.bodyMedium, color = Shelf.colors.ink2, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
     }
 }
