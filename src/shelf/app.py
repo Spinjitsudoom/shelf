@@ -4551,6 +4551,22 @@ def create_app(cfg: Config, start_scanner: bool = True) -> FastAPI:
             return JSONResponse(result)
         raise HTTPException(404, "The plugin has no such address")
 
+    @app.get("/api/plugin-themes")
+    def plugin_themes():
+        """The themes of plugins on for this server (picking one is each device's choice)."""
+        return [{"plugin": p.id, "name": p.theme["name"], "dark": p.theme["dark"], "light": p.theme["light"],
+                 "css": f"/plugins/{p.id}/theme.css" if p.theme["css"] else None}
+                for p in plugin_host.plugins() if p.theme and p.plugin is not None and plugin_host.state.server(p.id)[0]]
+
+    @app.get("/plugins/{pid}/theme.css")
+    def plugin_theme_css(pid: str, request: Request):
+        if (auth.user_for(token_from(request.headers, request.cookies)) or proxy_auth.user_for(request)) is None:
+            raise HTTPException(401, "Not signed in")
+        item = plugin_host.get(pid)
+        if not item or not item.theme or not item.theme["css"] or item.plugin is None or not plugin_host.state.server(pid)[0]:
+            raise HTTPException(404, "No such theme")
+        return FileResponse(item.folder / "theme.css", media_type="text/css")
+
     @app.get("/plugins/{pid}/{path:path}")
     def plugin_page(pid: str, path: str, request: Request):
         """A plugin's pages (its pages/ folder), for signed-in people who may use it."""

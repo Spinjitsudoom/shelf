@@ -28,6 +28,7 @@ from pathlib import Path
 
 from . import TOOLKIT, Hook, Plugin, manifest as manifests
 from .context import Context
+from . import theme as themes
 from .state import State
 
 log = logging.getLogger("shelf.plugins")
@@ -55,6 +56,7 @@ class Loaded:
     error: str | None = None
     module: str = ""
     stamp: float = 0.0                  # newest file time, for developer mode
+    theme: dict | None = None           # its theme.toml (theme.py), if it has one
 
     @property
     def name(self) -> str:
@@ -156,7 +158,7 @@ class Host:
             plugin = getattr(module, "plugin", None)
             if not isinstance(plugin, Plugin):
                 raise ImportError("plugin.py needs `plugin = Plugin()` (from shelf.plugins import Plugin)")
-            item = Loaded(m.id, folder, source, m, plugin, None, name, stamp)
+            item = Loaded(m.id, folder, source, m, plugin, None, name, stamp, themes.read(folder))
         except BaseException as e:  # a plugin's import can raise anything, even SystemExit
             self._drop_module(name)
             detail = "".join(traceback.format_exception_only(type(e), e)).strip()

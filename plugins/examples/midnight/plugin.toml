@@ -1,0 +1,7 @@
+id = "midnight"
+name = "Midnight theme"
+version = "1.0.0"
+author = "Shelf"
+toolkit = ">=1.0, <2"
+summary = "Deep blue-black with a violet accent (and a soft lavender light version). Pick it in Settings, Display."
+what_it_uses = "Nothing: it only changes colours."

@@ -17,7 +17,7 @@ def test_the_examples_load_and_song_of_the_day_shows_on_home(client):
         shutil.copytree(example, cfg.data_dir / "plugins-dev" / example.name, ignore=shutil.ignore_patterns("tests", "__pycache__"))
     assert client.put("/api/admin/plugins/dev-mode", json={"on": True}).status_code == 200
     plugins = {p["id"]: p for p in client.get("/api/admin/plugins").json()["plugins"]}
-    assert set(plugins) == {"song-of-the-day", "discord-channel", "lyrics-ovh"}
+    assert set(plugins) == {"song-of-the-day", "discord-channel", "lyrics-ovh", "midnight"}
     assert all(p["error"] is None for p in plugins.values()), plugins
     assert plugins["lyrics-ovh"]["personal"] is False and plugins["lyrics-ovh"]["serverParts"] is True
     assert plugins["lyrics-ovh"]["values"] == {"online": True}  # its defaults show until changed

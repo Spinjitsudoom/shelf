@@ -1,0 +1,2 @@
+/* Midnight, for the web and desktop apps: a little glow on the play buttons. */
+.play-btn, .card-play { box-shadow: 0 0 18px -4px var(--cobalt); }

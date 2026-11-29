@@ -92,3 +92,49 @@ def test_home_row_keys_are_stable(client):
     install(client, "rows", ROWS)
     [row] = [r for r in client.get("/api/home").json()["rows"] if r["kind"] == "plugin"]
     assert row["key"] == "plugin:rows:Stable"
+
+
+# ---------- themes ----------
+
+from shelf.plugins import theme as themes
+
+THEME = """
+name = "Sunset"
+
+[dark]
+tray = "#201018"
+ink = "#ffe9dd"
+accent = "#ff7a45"
+accent_ink = "not a colour"
+sparkle = "#ffffff"
+
+[light]
+tray = "#fff3ea"
+"""
+
+
+def test_reading_a_theme(tmp_path):
+    (tmp_path / "theme.toml").write_text(THEME)
+    t = themes.read(tmp_path)
+    assert t["name"] == "Sunset"
+    assert t["dark"] == {"tray": "#201018", "ink": "#ffe9dd", "accent": "#ff7a45"}  # the bad and the unknown dropped
+    assert t["light"] == {"tray": "#fff3ea"} and t["css"] is False
+    assert themes.read(tmp_path / "nowhere") is None
+    (tmp_path / "theme.toml").write_text('name = "Empty"\n')
+    assert themes.read(tmp_path) is None  # no colours at all
+
+
+def test_themes_from_plugins_on_for_the_server(client):
+    login(client)
+    host = install(client, "sunset", "from shelf.plugins import Plugin\nplugin = Plugin()\n", people=())
+    folder = host.get("sunset").folder
+    (folder / "theme.toml").write_text(THEME)
+    (folder / "theme.css").write_text(".page { letter-spacing: .01em }")
+    host.reload("sunset")
+    [t] = client.get("/api/plugin-themes").json()
+    assert (t["plugin"], t["name"], t["css"]) == ("sunset", "Sunset", "/plugins/sunset/theme.css")
+    assert t["dark"]["accent"] == "#ff7a45"
+    assert "letter-spacing" in client.get("/plugins/sunset/theme.css").text
+    host.state.set_server("sunset", on=False)
+    assert client.get("/api/plugin-themes").json() == []
+    assert client.get("/plugins/sunset/theme.css").status_code == 404

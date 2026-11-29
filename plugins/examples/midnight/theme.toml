@@ -1,0 +1,19 @@
+name = "Midnight"
+
+[dark]
+tray = "#0b0d14"
+sleeve = "#151826"
+ink = "#e8e6ff"
+ink2 = "#9a97bd"
+rule = "#262a3d"
+accent = "#9b8cff"
+accent_ink = "#120f2a"
+
+[light]
+tray = "#f4f1ff"
+sleeve = "#ffffff"
+ink = "#1d1838"
+ink2 = "#5f5a80"
+rule = "#ddd6f5"
+accent = "#5b44d6"
+accent_ink = "#ffffff"
