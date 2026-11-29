@@ -175,3 +175,35 @@ def test_autoplay_remembers_artists_from_earlier_in_the_session(tmp_path):
         for _ in range(3):  # the scoring shuffles near-ties: it must hold every time
             got = [x["title"] for x in similar(c, eagles, anchor=[eagles], trail=trail, queued=earlier + between + trail)]
             assert "Doobie 3" not in got[:5], got
+
+
+
+# ---------- following the feel: energy ----------
+
+def test_fits_follows_energy_not_genre():
+    w = genres.words
+    rnr = frozenset({"rock and roll"})
+    # a quiet metal ballad (Snuff after Hurt) fits quiet rock and roll
+    assert autoplay.fits(frozenset({"nu metal"}), rnr, w(rnr), 0.0, w, energy=0.25, target=0.2)
+    # a loud song in the very same genre doesn't
+    assert not autoplay.fits(rnr, rnr, w(rnr), 0.0, w, energy=0.45, target=0.2)
+    assert autoplay.fits(rnr, rnr, w(rnr), 0.0, w, energy=0.4, target=0.2)  # 0.20 away: still fits
+    # not measured: the genre fence, as before
+    assert not autoplay.fits(frozenset({"thrash metal"}), rnr, w(rnr), 0.0, w, energy=None, target=0.2)
+    assert autoplay.fits(frozenset({"thrash metal"}), frozenset({"heavy metal"}), w(frozenset({"heavy metal"})), 0.0, w, energy=0.3, target=None)
+
+
+def test_autoplay_follows_the_feel(radio, monkeypatch):
+    # Metallica 1 is a ballad; Steely plays loud soft rock; everything else in rock is calm
+    c, songs = radio
+    calm = {"rock and roll": 0.2, "soft rock": 0.25, "thrash metal": 0.9}
+    feel = {x["id"]: (0.22 if t == "Metallica 1" else 0.95 if t.startswith("Steely") else calm[genre_of(t)]) for t, x in songs.items()}
+    from shelf import sound
+    monkeypatch.setattr(sound, "energy", lambda rows: feel)
+    trail = [songs["Elvis 1"]["id"], songs["Chuck 1"]["id"]]
+    for _ in range(3):
+        got = [x["title"] for x in similar(c, trail[-1], limit=40, anchor=trail, trail=trail) if not x["title"].startswith("Chuck")]
+        # two each from Elvis, Buddy, Fleetwood, Eagles and Doobie, and the ballad: 11 that fit before anything loud
+        first = got[:11]
+        assert "Metallica 1" in first, got
+        assert not [t for t in first if t.startswith(("Steely", "Slayer", "Metallica 2", "Metallica 3"))], got

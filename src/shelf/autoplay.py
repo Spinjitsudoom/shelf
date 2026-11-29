@@ -1,8 +1,10 @@
 """Autoplay's rules for what may come next and in what order.
 
-- The genre fence: a song only follows if it shares a genre, or a genre word ("rock"), with the
-  songs Autoplay is matching, or sounds very like one of them. That keeps Elvis from turning
-  into Metallica, while letting the music drift through neighbouring styles.
+- The fence follows the feel: a measured song fits when its energy (sound.energy, 0 calmest to 1
+  most intense) is within ENERGY_STEP of the songs just played, whatever its genre, so "Hurt" can
+  lead to a quiet Slipknot song but soft rock never jumps into a loud metal track. Songs not
+  measured yet fall back to the genre fence: a shared genre, or genre word ("rock"), or a very
+  close sound.
 - Spacing: the same artist never twice within a few songs (the songs just played count), and
   at most a couple of songs per artist in one batch.
 """
@@ -15,6 +17,8 @@ from . import videos
 
 # How alike two songs' sound must be (sound.nearest: -1..1) to cross the genre fence.
 SOUNDS_VERY_LIKE = 0.8
+# How far a song's energy may be from the songs just played (the owner's choice: 20%).
+ENERGY_STEP = 0.20
 
 
 def in_fence(song_genres: frozenset[str], context_genres: frozenset[str], context_words: frozenset[str],
@@ -28,6 +32,16 @@ def in_fence(song_genres: frozenset[str], context_genres: frozenset[str], contex
     if words_of(song_genres) & context_words:
         return True
     return sounds_like >= SOUNDS_VERY_LIKE
+
+
+def fits(song_genres: frozenset[str], context_genres: frozenset[str], context_words: frozenset[str],
+         sounds_like: float, words_of: Callable[[frozenset[str]], frozenset[str]], *,
+         energy: float | None, target: float | None) -> bool:
+    """Whether a song may follow: by energy when both it and the songs just played are measured,
+    else by genre (in_fence)."""
+    if energy is not None and target is not None:
+        return abs(energy - target) <= ENERGY_STEP + 1e-9
+    return in_fence(song_genres, context_genres, context_words, sounds_like, words_of)
 
 
 def artist_key(t: dict) -> str:

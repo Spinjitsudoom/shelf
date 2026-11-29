@@ -3157,12 +3157,14 @@ def create_app(cfg: Config, start_scanner: bool = True) -> FastAPI:
         return feedback.penalties([(r[0], videos.fold(r[1] or ""), r[2], r[3], r[4]) for r in rows], time.time(), playlist_id)
 
     def _recommend(mine, pool, seed: int, limit: int, playlist_id: int | None = None, *,
-                   fence: bool = False, recent_artists=()) -> list[dict]:
+                   fence: bool = False, recent_artists=(), energies: dict | None = None, energy_target: float | None = None) -> list[dict]:
         """Score `pool` by how well each song fits `mine`: shared artists and genres, and
         tempos and keys that sit well together. `seed` shuffles near-ties (Refresh).
         Autoplay: `fence` keeps songs from genres unrelated to `mine` behind every song that
-        fits (autoplay.in_fence), and artists in `recent_artists` score lower, more so the more
-        often they're in it (up to three times)."""
+        fits (autoplay.fits: by energy when `energies` has the song and `energy_target` is set,
+        else by genre), and artists in `recent_artists` score lower, more so the more often
+        they're in it (up to three times). With an energy target, closer energy and sounding
+        alike count for more, and genre is only a nudge."""
         if not mine:
             return []
         fold = videos.fold
@@ -3234,8 +3236,13 @@ def create_app(cfg: Config, start_scanner: bool = True) -> FastAPI:
             s += rng.random() * (1.6 if seed else 0.3)
             if recent:
                 s -= 1.5 * min(3, max(recent.get(fold(t["artist"]), 0), recent.get(fold(t["album_artist_name"] or ""), 0)))
-            if fence and not autoplay.in_fence(theirs, fence_genres, fence_words, near.get(t["id"], 0.0), genres.words):
-                outside.add(t["id"])
+            if fence:
+                e = (energies or {}).get(t["id"])
+                if e is not None and energy_target is not None:  # follow the feel
+                    s += 1.5 * max(0.0, 1 - abs(e - energy_target) / autoplay.ENERGY_STEP) + 1.5 * max(0.0, near.get(t["id"], 0.0))
+                if not autoplay.fits(theirs, fence_genres, fence_words, near.get(t["id"], 0.0), genres.words,
+                                     energy=e, target=energy_target):
+                    outside.add(t["id"])
             scored.append((s, t))
         scored.sort(key=lambda x: -x[0])
         # Variety: songs by the artists already there take at most a fifth of the places (at
@@ -3911,8 +3918,12 @@ def create_app(cfg: Config, start_scanner: bool = True) -> FastAPI:
         # A long ranked list, so the batch can keep to two songs per artist (counted by album
         # artist, as the spacing does) even when few songs fit: songs that fit first, then
         # songs outside the fence, and an artist's further songs only when nothing else is left.
+        # The feel to follow: the energy of the songs just played (those measured), if any.
+        energies = sound.energy(rows)
+        felt = [energies[r["id"]] for r in just if r["id"] in energies]
         ranked = _recommend(context, pool, random.randrange(1, 10**6), min(len(pool), max(limit * 8, 80)),
-                            fence=True, recent_artists=heard)
+                            fence=True, recent_artists=heard, energies=energies,
+                            energy_target=sum(felt) / len(felt) if felt else None)
         per: dict[str, int] = {}
         groups: list[list[dict]] = [[], [], []]  # fits, outside the fence, past an artist's two
         taken = 0
