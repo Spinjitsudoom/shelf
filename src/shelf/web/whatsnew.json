@@ -10,6 +10,7 @@
       {"title": "Click through to the artist", "text": "Artist names under songs and in the player bar open the artist, and the song title opens its album."},
       {"title": "Settings in groups", "text": "Settings and the admin dashboard are sorted into groups with a menu beside them and a search box; the ones that only change this device say so."},
       {"title": "The desktop app in your tray", "text": "The Windows and Linux app has a tray icon with play, pause and skip, can open when you sign in to the computer (or wait minimised in the tray), and its close button can keep the music playing."},
+      {"title": "Shelf for Mac", "text": "There’s now a Shelf player for Mac (Apple Silicon and Intel), with a menu-bar icon. New versions download by themselves: open the download and drag Shelf into Applications."},
       {"title": "CD ripping on Windows", "text": "Shelf Server for Windows can rip CDs in the computer’s drive, as the Linux server does.", "admin": true}
     ],
     "fixed": [
