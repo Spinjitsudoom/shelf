@@ -71,10 +71,34 @@ class PlaybackService : MediaLibraryService() {
     private val downloads get() = app.container.downloads
 
     private val private get() = app.container.settings.settings.value.privateSession
+    /** Listens made with no connection, sent once the server's back (as the web app keeps them). */
+    private val outbox by lazy {
+        val prefs = getSharedPreferences("plays", MODE_PRIVATE)
+        PlayOutbox({ prefs.getString("outbox", "") ?: "" }, { prefs.edit().putString("outbox", it).apply() })
+    }
     private val counter = PlayCounter { id ->
         val a = api ?: return@PlayCounter
         if (private) return@PlayCounter // a private session leaves no history (as on the web)
-        scope.launch(Dispatchers.IO) { runCatching { a.played(id) } }
+        val at = System.currentTimeMillis() / 1000.0
+        scope.launch(Dispatchers.IO) {
+            try {
+                a.played(id)
+                sendKeptPlays()
+            } catch (e: app.shelf.data.ShelfError.Offline) {
+                outbox.add(id, at) // no connection: keep it, with when it was
+            } catch (e: Exception) { /* refused: nothing to keep */ }
+        }
+    }
+
+    private val sendingKept = java.util.concurrent.atomic.AtomicBoolean(false)
+
+    /** Send the listens kept while offline, if there are any and the server answers (one send at a time). */
+    private fun sendKeptPlays() {
+        val a = api ?: return
+        if (outbox.all().isEmpty() || !sendingKept.compareAndSet(false, true)) return
+        scope.launch(Dispatchers.IO) {
+            try { runCatching { outbox.flush { id, at -> a.played(id, at) } } } finally { sendingKept.set(false) }
+        }
     }
 
     /** Your place in long tracks, kept on the server (and picked up again on any device). */
@@ -103,6 +127,7 @@ class PlaybackService : MediaLibraryService() {
 
     override fun onCreate() {
         super.onCreate()
+        sendKeptPlays()
         store = QueueStore(File(filesDir, "queue.json"))
         val upstream = OkHttpDataSource.Factory(app.container.okHttp)
         val recent = CacheDataSource.Factory().setCache(MusicStorage.recent(this)).setUpstreamDataSourceFactory(upstream)
@@ -149,7 +174,7 @@ class PlaybackService : MediaLibraryService() {
                 save()
             }
             override fun onIsPlayingChanged(isPlaying: Boolean) {
-                if (isPlaying) errors.played() else places.paused()
+                if (isPlaying) { errors.played(); sendKeptPlays() } else places.paused()
                 save()
             }
             override fun onPlayerError(error: androidx.media3.common.PlaybackException) { skipFailed() }

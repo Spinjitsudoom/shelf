@@ -307,4 +307,14 @@ class ShelfApiTest {
         assertEquals("3 Doors Down", p.topArtists.single().name)
         assertEquals(2, p.topTracks.single().plays)
     }
+
+    /** An offline listen goes with when it happened. */
+    @Test fun playedSendsItsTime() = runTest {
+        json("""{"ok":true}""")
+        api.played(7, 1700000000.5)
+        assertEquals("/api/tracks/7/played?at=1700000000.500", server.takeRequest().target)
+        json("""{"ok":true}""")
+        api.played(8)
+        assertEquals("/api/tracks/8/played", server.takeRequest().target)
+    }
 }

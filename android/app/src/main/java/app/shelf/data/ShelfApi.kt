@@ -172,8 +172,10 @@ class ShelfApi(private val base: HttpUrl, private val tokenProvider: () -> Strin
     }
 
     /** A listen, for history, mixes and recommendations. */
-    suspend fun played(trackId: Int) {
-        call("api/tracks/$trackId/played", JsonObject.serializer(), ByteArray(0).toRequestBody(null))
+    /** A listen; [at] (seconds since 1970) for one made offline and sent later. */
+    suspend fun played(trackId: Int, at: Double? = null) {
+        call(url("api/tracks/$trackId/played").newBuilder().apply { if (at != null) addQueryParameter("at", "%.3f".format(java.util.Locale.ROOT, at)) }.build(),
+            JsonObject.serializer(), ByteArray(0).toRequestBody(null))
     }
 
     /** An album cover at `size` px, or null when the album has none. */
