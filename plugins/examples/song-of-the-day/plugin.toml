@@ -1,0 +1,16 @@
+id = "song-of-the-day"
+name = "Song of the Day"
+version = "1.0.0"
+author = "Shelf"
+toolkit = ">=1.0, <2"
+summary = "A song from your shelf you haven't heard in a while, on Home. A new one every day."
+what_it_uses = "The songs you've played lately, to pick one you haven't."
+
+[[settings]]
+key = "skip_recent_days"
+label = "Don't pick songs I played in the last"
+type = "number"
+default = 30
+unit = "days"
+min = 1
+max = 365

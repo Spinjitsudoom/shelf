@@ -1,0 +1,19 @@
+id = "discord-channel"
+name = "Post to my Discord channel"
+version = "1.0.0"
+author = "Shelf"
+toolkit = ">=1.0, <2"
+summary = "Posts each song you play to a Discord channel of yours."
+what_it_uses = "The title, artist and album of each song you play, sent to the Discord webhook you give it."
+
+[[settings]]
+key = "webhook_url"
+label = "Your channel's webhook address"
+type = "secret"
+help = "In Discord: the channel's settings, Integrations, Webhooks, New Webhook, Copy Webhook URL."
+
+[[settings]]
+key = "include_album"
+label = "Say which album"
+type = "switch"
+default = true
