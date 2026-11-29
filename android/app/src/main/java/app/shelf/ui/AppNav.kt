@@ -79,7 +79,7 @@ object Routes {
     fun album(id: Int) = "album/$id"
     fun artist(name: String) = "artist/${android.net.Uri.encode(name)}"
     fun playlist(id: Int) = "playlist/$id"
-    fun profile(id: Int) = "profile/$id"
+    fun profile(id: Int) = "user/$id" // the web's address too (#/user/5), so "playing from" links work both ways
     fun mix(key: String) = "mix/${android.net.Uri.encode(key)}"
     fun trackRadio(id: Int) = "radio/track/$id"
     fun artistRadio(name: String) = "radio/artist/${android.net.Uri.encode(name)}"
@@ -284,7 +284,7 @@ fun AppNav(container: AppContainer, signedOut: SignedOutHandler, player: PlayerC
                     app.shelf.ui.browse.PeopleScreen(api, { nav.navigate(Routes.blend(it)) }, openAlbum, back, signedOut, onParty = { nav.navigate("party/$it") },
                         onProfile = { nav.navigate(Routes.profile(it)) })
                 }
-                composable("profile/{id}", listOf(navArgument("id") { type = NavType.IntType })) {
+                composable("user/{id}", listOf(navArgument("id") { type = NavType.IntType })) {
                     app.shelf.ui.browse.ProfileScreen(it.arguments!!.getInt("id"), api, onPlay, { id -> nav.navigate(Routes.playlist(id)) }, openArtist,
                         { id -> nav.navigate(Routes.blend(id)) }, back, signedOut)
                 }
@@ -329,7 +329,8 @@ fun AppNav(container: AppContainer, signedOut: SignedOutHandler, player: PlayerC
                 liked = playing.current?.id in likes,
                 onLike = { playing.current?.let { t -> container.likes.toggle(t.id, say) } },
                 onArtist = { nowPlaying = false; nav.navigate(Routes.artist(it)) },
-                onContext = { nowPlaying = false; nav.navigate(it) },
+                // a page the web has and the app doesn't (from music started on the web): stay put rather than crash
+                onContext = { route -> nowPlaying = false; runCatching { nav.navigate(route) } },
                 onClose = { nowPlaying = false },
                 lyrics = api?.let { a -> { id: Int -> a.lyrics(id) } },
                 device = playingOn, onDevices = { devicesOpen = true },

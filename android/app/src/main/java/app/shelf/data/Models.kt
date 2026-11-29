@@ -45,6 +45,7 @@ data class Track(
     val plays: Int = 0, // in stats: how often it was played
     val kind: String? = null, // "episode": a podcast episode (podcastId, episodeId), not a song from the library
     val podcastId: Int? = null, val episodeId: Int? = null,
+    val autoplay: Boolean = false, // added by Autoplay, not chosen (as the web marks it, so Connect and the saved queue keep it)
 ) {
     val isEpisode get() = kind == "episode"
 }

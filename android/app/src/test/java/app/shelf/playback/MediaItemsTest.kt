@@ -46,5 +46,10 @@ class MediaItemsTest {
         val marked = item.markedAutoplay()
         org.junit.Assert.assertTrue(marked.isAutoplay())
         assertEquals(7, marked.track()?.id)
+        org.junit.Assert.assertTrue(marked.track()!!.autoplay) // the mark is on the song itself, for the queue store and Connect
+        // the stream address survives being marked
+        val api = ShelfApi("http://shelf.test/".toHttpUrl(), { "t" }, OkHttpClient())
+        val streamed = Track(8, "Song", "Band", albumId = 1).toMediaItem(api, "original", null).markedAutoplay()
+        assertEquals(Track(8, "Song", "Band", albumId = 1).toMediaItem(api, "original", null).localConfiguration?.uri, streamed.localConfiguration?.uri)
     }
 }

@@ -60,4 +60,20 @@ class ConnectMessagesTest {
         assertEquals("#/album/2", (snap["context"] as kotlinx.serialization.json.JsonObject)["href"].toString().trim('"'))
         assertEquals(null, transferMessage("pc12345678", null)["snapshot"])
     }
+
+    /** Profiles have the web's address, so "playing from" links work both ways. */
+    @Test fun profileRouteMatchesTheWeb() {
+        assertEquals("user/5", app.shelf.ui.Routes.profile(5))
+        assertEquals("#/user/5", webHref(app.shelf.ui.Routes.profile(5)))
+        assertEquals("user/5", nativeRoute("#/user/5"))
+    }
+
+    /** Autoplay's mark travels with the song, as the web's does, so a queue handed over keeps it. */
+    @Test fun autoplayMarkTravelsWithTheSong() {
+        val t = app.shelf.data.Track(7, "Song", "Band", albumId = 1, autoplay = true)
+        val back = connectJson.decodeFromJsonElement(kotlinx.serialization.builtins.ListSerializer(app.shelf.data.Track.serializer()), tracksJson(listOf(t)))
+        assertEquals(true, back.single().autoplay)
+        val fromWeb = connectJson.decodeFromString(app.shelf.data.Track.serializer(), """{"id":8,"title":"S","artist":"B","albumId":1,"autoplay":true}""")
+        assertEquals(true, fromWeb.autoplay)
+    }
 }

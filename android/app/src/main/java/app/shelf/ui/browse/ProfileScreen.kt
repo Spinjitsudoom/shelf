@@ -90,7 +90,7 @@ fun ProfileScreen(id: Int, api: ShelfApi, onPlay: (List<Track>, Int, PlayContext
                 item { SectionTitle("Top songs this month", Modifier.padding(top = 12.dp)) }
                 itemsIndexed(p.topTracks, key = { _, t -> "t${t.id}" }) { i, t ->
                     TrackRow(null, t.title, "${t.artist}, ${t.album}", fmtTime(t.duration),
-                        { onPlay(p.topTracks, i, PlayContext("${p.username}’s top songs", "profile/${p.id}")) },
+                        { onPlay(p.topTracks, i, PlayContext("${p.username}’s top songs", "user/${p.id}")) },
                         coverUrl = api.coverUrl(t.albumId, t.cover, 160), coverColor = albumColor(null, t.album), track = t)
                 }
             }
