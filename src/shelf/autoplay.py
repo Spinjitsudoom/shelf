@@ -44,7 +44,9 @@ def space_out(tracks: list[dict], recent_artists: Iterable[str], gap: int = 4, p
     over: list[dict] = []
     while left:
         near = set(placed[-(gap - 1):]) if gap > 1 else set()
-        pick = next((t for t in left if artist_key(t) not in near and count.get(artist_key(t), 0) < per_artist), None)
+        usable = [t for t in left if artist_key(t) not in near and count.get(artist_key(t), 0) < per_artist]
+        # the best song that still leaves room to space out the rest, else the best that fits
+        pick = next((t for t in usable if _room_after(left, t, count, gap, per_artist)), usable[0] if usable else None)
         if pick is None:
             pick = next((t for t in left if count.get(artist_key(t), 0) < per_artist), None)
         if pick is None:  # every artist left is at their limit
@@ -56,3 +58,20 @@ def space_out(tracks: list[dict], recent_artists: Iterable[str], gap: int = 4, p
         placed.append(key)
         out.append(pick)
     return out + over
+
+
+def _room_after(left: list[dict], pick: dict, count: dict[str, int], gap: int, per_artist: int) -> bool:
+    """Whether, with `pick` placed, the songs left could still be spaced `gap` apart: the
+    artist with the most songs left needs (most - 1) * gap + ties places."""
+    rest: dict[str, int] = {}
+    for t in left:
+        if t is pick:
+            continue
+        k = artist_key(t)
+        if count.get(k, 0) + (k == artist_key(pick)) + rest.get(k, 0) < per_artist:
+            rest[k] = rest.get(k, 0) + 1
+    if not rest:
+        return True
+    most = max(rest.values())
+    ties = sum(1 for v in rest.values() if v == most)
+    return (most - 1) * gap + ties <= sum(rest.values())

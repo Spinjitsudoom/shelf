@@ -25,7 +25,7 @@ from pydantic import BaseModel, Field
 from typing import Literal
 
 from . import procs
-from . import analysis, background, fuzzy, backups, coverfix, covers, health, smart, subsonic, credits, feedback, genres, lastfm, updates, dj, folders, local_llm, loudness, fingerprint, follows, home as home_rows, lossy, lyrics, imports, missing, webhooks, mixes, moods, party, peaks, playlist_maker, podcasts, releases, requests as wishlist, resume, ripper, secure, shares, scrobble, sound, stats, together, transcode, uploads, videos, watch
+from . import analysis, autoplay, background, fuzzy, backups, coverfix, covers, health, smart, subsonic, credits, feedback, genres, lastfm, updates, dj, folders, local_llm, loudness, fingerprint, follows, home as home_rows, lossy, lyrics, imports, missing, webhooks, mixes, moods, party, peaks, playlist_maker, podcasts, releases, requests as wishlist, resume, ripper, secure, shares, scrobble, sound, stats, together, transcode, uploads, videos, watch
 from . import artists as artist_info
 from . import subsonic_more
 from .proxyauth import ProxyAuth
@@ -3156,9 +3156,12 @@ def create_app(cfg: Config, start_scanner: bool = True) -> FastAPI:
                    WHERE f.user_id = ? AND f.at > ?""", (me_id, time.time() - feedback.REMEMBER)).fetchall()
         return feedback.penalties([(r[0], videos.fold(r[1] or ""), r[2], r[3], r[4]) for r in rows], time.time(), playlist_id)
 
-    def _recommend(mine, pool, seed: int, limit: int, playlist_id: int | None = None) -> list[dict]:
+    def _recommend(mine, pool, seed: int, limit: int, playlist_id: int | None = None, *,
+                   fence: bool = False, recent_artists=()) -> list[dict]:
         """Score `pool` by how well each song fits `mine`: shared artists and genres, and
-        tempos and keys that sit well together. `seed` shuffles near-ties (Refresh)."""
+        tempos and keys that sit well together. `seed` shuffles near-ties (Refresh).
+        Autoplay: `fence` keeps songs from genres unrelated to `mine` behind every song that
+        fits (autoplay.in_fence), and artists in `recent_artists` score lower."""
         if not mine:
             return []
         fold = videos.fold
@@ -3189,6 +3192,9 @@ def create_app(cfg: Config, start_scanner: bool = True) -> FastAPI:
         friendly = set().union(*(analysis.camelot_neighbours(k) for k in keys)) if keys else set()
         song_down, artist_down, banned = _turned_down(playlist_id)
         rng = random.Random(seed)
+        recent = {fold(a) for a in recent_artists}
+        fence_genres, fence_words = frozenset(genre_n), frozenset(word_n)
+        outside: set[int] = set()
         scored = []
         for t in pool:
             if t["id"] in banned:
@@ -3223,6 +3229,10 @@ def create_app(cfg: Config, start_scanner: bool = True) -> FastAPI:
             s += 2.5 * with_them.get(t["id"], 0.0)
             s -= song_down.get(t["id"], 0.0) + artist_down.get(fold(t["album_artist_name"] or t["artist"] or ""), 0.0)
             s += rng.random() * (1.6 if seed else 0.3)
+            if recent and (fold(t["artist"]) in recent or fold(t["album_artist_name"] or "") in recent):
+                s -= 1.5
+            if fence and not autoplay.in_fence(theirs, fence_genres, fence_words, near.get(t["id"], 0.0), genres.words):
+                outside.add(t["id"])
             scored.append((s, t))
         scored.sort(key=lambda x: -x[0])
         # Variety: songs by the artists already there take at most a fifth of the places (at
@@ -3230,7 +3240,10 @@ def create_app(cfg: Config, start_scanner: bool = True) -> FastAPI:
         # than more of the same bands. Only when nothing else fits do the held-back songs fill up.
         own_cap = max(2, limit // 5)
         out, held, per_album, per_artist, own = [], [], {}, {}, 0
+        far = [t for _s, t in scored if t["id"] in outside]  # Autoplay: only once nothing else fits
         for _s, t in scored:
+            if t["id"] in outside:
+                continue
             al, ar = t["album_id"], fold(t["artist"])
             mine_artist = ar in artist_n or fold(t["album_artist_name"] or "") in artist_n
             if per_album.get(al, 0) >= 2 or per_artist.get(ar, 0) >= 2 or (mine_artist and own >= own_cap):
@@ -3242,7 +3255,9 @@ def create_app(cfg: Config, start_scanner: bool = True) -> FastAPI:
             out.append(track_json(t))
             if len(out) >= limit:
                 return out
-        return out + [track_json(t) for t in held[:limit - len(out)]]
+        out += [track_json(t) for t in held[:limit - len(out)]]
+        # songs outside the fence come last, marked so Autoplay keeps them there
+        return out + [track_json(t) | {"_far": True} for t in far[:limit - len(out)]]
 
     # ---------- sharing ----------
 
@@ -3855,25 +3870,51 @@ def create_app(cfg: Config, start_scanner: bool = True) -> FastAPI:
                 event, {"track": webhooks.track_json(track), "device": device}, u))
         await hub.serve(ws)
 
+    def _id_list(text: str) -> list[int]:
+        return [int(x) for x in text.split(",") if x.strip().isdigit()]
+
     @app.get("/api/tracks/{track_id}/similar")
-    def similar(track_id: int, limit: int = Query(40, ge=1, le=200)):
-        """Autoplay: what song radio would play after this song, from other albums (as on
-        Spotify, the music carries on with songs that fit, mostly by other artists)."""
+    def similar(track_id: int, limit: int = Query(40, ge=1, le=200),
+                anchor: str = Query("", max_length=4000), trail: str = Query("", max_length=4000),
+                queued: str = Query("", max_length=4000)):
+        """Autoplay: songs that carry on from this one, mostly by other artists. `anchor`: up to
+        three songs the person chose themselves; `trail`: the last songs played (oldest first);
+        `queued`: songs already in the queue. Songs are matched to anchor and trail together, so
+        the music drifts with what's playing but doesn't run away from where it started (see
+        autoplay.py for the genre fence and the spacing). Songs played in the last 48 hours,
+        and queued ones, are left out. An app sending only the song gets it as both."""
         if podcasts.is_episode(track_id):
             return []  # after an episode, nothing plays by itself
+        me_id = uid()
         with db() as conn:
             rows = conn.execute(TRACK_SELECT).fetchall()
-        seed = next((r for r in rows if r["id"] == track_id), None)
+            lately = {r[0] for r in conn.execute("SELECT track_id FROM plays WHERE user_id = ? AND played_at > ?",
+                                                 (me_id, time.time() - 48 * 3600))}
+        by_id = {r["id"]: r for r in rows}
+        seed = by_id.get(track_id)
         if not seed:
             raise HTTPException(404, "Track not found")
-        picks = _goes_with(rows, seed, random.Random(), limit, other_albums=True)
-        if len(picks) < limit:  # a small library: top up with the rest, other albums first
-            seen = {track_id, *(t["id"] for t in picks)}
+        known = lambda ids: [by_id[i] for i in ids if i in by_id]  # deleted songs and episodes drop out
+        chosen = known(_id_list(anchor))[-3:]
+        just = known(_id_list(trail))[-4:] or [seed]
+        context = list({r["id"]: r for r in [*chosen, *just]}.values()) or [seed]
+        in_queue = set(_id_list(queued))
+        skip = {r["id"] for r in context} | in_queue | {track_id}
+        pool = [r for r in rows if r["id"] not in skip and r["id"] not in lately and r["album_key"] != seed["album_key"]]
+        queued_rows = known([i for i in _id_list(queued)][-10:])
+        heard = [r["album_artist_name"] or r["artist"] for r in [*queued_rows, *just]]
+        picks = _recommend(context, pool, random.randrange(1, 10**6), limit, fence=True, recent_artists=heard)
+        if len(picks) < limit:  # a small library: top up with the rest, recent plays last
+            seen = skip | {t["id"] for t in picks}
             rest = [r for r in rows if r["id"] not in seen]
             random.shuffle(rest)
-            rest.sort(key=lambda r: r["album_key"] == seed["album_key"])
-            picks += [track_json(r) for r in rest[:limit - len(picks)]]
-        return picks
+            rest.sort(key=lambda r: (r["id"] in lately, r["album_key"] == seed["album_key"]))
+            picks += [track_json(r) | {"_far": True} for r in rest[:limit - len(picks)]]
+        # Spaced out, the songs that fit first; the rest after them (never pulled ahead).
+        trail_artists = [r["album_artist_name"] or r["artist"] for r in just]
+        near = autoplay.space_out([t for t in picks if not t.get("_far")], trail_artists)
+        far = autoplay.space_out([t for t in picks if t.get("_far")], trail_artists + [autoplay.artist_key(t) for t in near])
+        return [{k: v for k, v in t.items() if k != "_far"} for t in near + far]
 
     @app.delete("/api/history")
     def clear_history():

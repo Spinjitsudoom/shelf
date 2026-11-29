@@ -8,7 +8,7 @@ from shelf.app import create_app
 from shelf.config import Config
 
 
-def make_track(path: Path, *, title, artist, album, track, album_artist=None, fmt="mp3", cover: Path | None = None):
+def make_track(path: Path, *, title, artist, album, track, album_artist=None, fmt="mp3", cover: Path | None = None, genre=None):
     path.parent.mkdir(parents=True, exist_ok=True)
     cmd = ["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", "sine=frequency=440:duration=2"]
     if cover:
@@ -16,6 +16,8 @@ def make_track(path: Path, *, title, artist, album, track, album_artist=None, fm
     meta = {"title": title, "artist": artist, "album": album, "track": str(track), "date": "2001"}
     if album_artist:
         meta["album_artist"] = album_artist
+    if genre:
+        meta["genre"] = genre
     for k, v in meta.items():
         cmd += ["-metadata", f"{k}={v}"]
     if fmt == "mp3":
