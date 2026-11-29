@@ -103,9 +103,49 @@ data class MixDetail(
 @Serializable data class Home(val recent: List<Album> = emptyList(), val added: List<Album> = emptyList(), val rediscover: List<Album> = emptyList(),
                               val rows: List<HomeRow> = emptyList())
 
-/** One row of Home, in the order the server put them (taste and use). "mixes" and "releases" carry no albums. */
+/** One row of Home, in the order the server put them (taste and use). "mixes" and "releases" carry no albums.
+ * A plugin's row (kind "plugin") holds one of songs, albums, artists, playlists or cards. */
 @Serializable data class HomeRow(val key: String, val kind: String = "", val title: String? = null, val albums: List<Album> = emptyList(),
-                                 val artist: String? = null, val episodes: List<Episode> = emptyList())
+                                 val artist: String? = null, val episodes: List<Episode> = emptyList(),
+                                 val plugin: String? = null, val subtitle: String? = null, val songs: List<Track> = emptyList(),
+                                 val artists: List<ArtistSummary> = emptyList(), val playlists: List<PlaylistSummary> = emptyList(),
+                                 val cards: List<PluginCard> = emptyList())
+
+/** A plugin's free-form card: where tapping it goes is its link ({"album": 3}, {"artist": "…"}, {"playlist": 5},
+ * {"song": 7} with the song itself, {"page": "…"} or {"route": "/…"}). */
+@Serializable data class PluginCard(val title: String, val subtitle: String = "", val image: String? = null,
+                                    val link: Map<String, kotlinx.serialization.json.JsonPrimitive>? = null, val song: Track? = null)
+
+/** A plugin's section in search: the same contents as a plugin row. */
+@Serializable data class PluginSection(val plugin: String, val title: String, val subtitle: String? = null,
+                                       val songs: List<Track> = emptyList(), val albums: List<Album> = emptyList(),
+                                       val artists: List<ArtistSummary> = emptyList(), val playlists: List<PlaylistSummary> = emptyList(),
+                                       val cards: List<PluginCard> = emptyList()) {
+    fun asRow() = HomeRow("plugin-search:$plugin:$title", "plugin", title, albums, plugin = plugin, subtitle = subtitle, songs = songs,
+        artists = artists, playlists = playlists, cards = cards)
+}
+
+/** One field of a plugin's settings form. */
+@Serializable data class PluginField(val key: String, val label: String, val type: String, val default: kotlinx.serialization.json.JsonElement? = null,
+                                     val help: String = "", val choices: List<String> = emptyList(), val unit: String = "",
+                                     val min: Double? = null, val max: Double? = null)
+
+/** A plugin as this person sees it in Settings: their own switch and settings (secrets never come back: `set` says which have one). */
+@Serializable data class PluginInfo(val id: String, val name: String, val version: String = "", val summary: String = "",
+                                    val whatItUses: String = "", val personal: Boolean = true, val on: Boolean = false,
+                                    val settings: List<PluginField> = emptyList(),
+                                    val values: Map<String, kotlinx.serialization.json.JsonElement> = emptyMap(),
+                                    val set: Map<String, Boolean> = emptyMap(), val pages: List<String> = emptyList(), val error: String? = null)
+
+/** An entry a plugin adds to a menu. */
+@Serializable data class PluginAction(val plugin: String, val action: String, val label: String)
+
+/** What a plugin's menu entry (or route) answered: a message to show, a page to open, songs to play. */
+@Serializable data class PluginActionResult(val message: String? = null, val page: String? = null, val songs: List<Track> = emptyList())
+
+/** A theme plugin's colours (tray sleeve ink ink2 rule accent accent_ink, as #rrggbb). */
+@Serializable data class PluginTheme(val plugin: String, val name: String, val dark: Map<String, String> = emptyMap(),
+                                     val light: Map<String, String> = emptyMap())
 
 /** A podcast episode, with its notes and how far you are; it plays as a Track (asTrack). */
 @Serializable data class Episode(
@@ -144,9 +184,10 @@ data class MixDetail(
 @Serializable
 data class SearchResults(val artists: List<SearchArtist> = emptyList(), val albums: List<Album> = emptyList(), val tracks: List<Track> = emptyList(),
                          val podcasts: List<PodcastShow> = emptyList(), val episodes: List<Episode> = emptyList(),
-                         val playlists: List<PlaylistSummary> = emptyList(), val people: List<SearchPerson> = emptyList()) {
+                         val playlists: List<PlaylistSummary> = emptyList(), val people: List<SearchPerson> = emptyList(),
+                         val pluginSections: List<PluginSection> = emptyList()) {
     val isEmpty get() = artists.isEmpty() && albums.isEmpty() && tracks.isEmpty() && podcasts.isEmpty() && episodes.isEmpty() &&
-        playlists.isEmpty() && people.isEmpty()
+        playlists.isEmpty() && people.isEmpty() && pluginSections.isEmpty()
 }
 
 /** Someone's page: their public playlists and, if they share their listening, what they played most this month. */

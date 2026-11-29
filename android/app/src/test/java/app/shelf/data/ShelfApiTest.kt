@@ -317,4 +317,47 @@ class ShelfApiTest {
         api.played(8)
         assertEquals("/api/tracks/8/played", server.takeRequest().target)
     }
+
+    // ---------- plugins (stage 2) ----------
+
+    @Test fun homeReadsPluginRows() = runTest {
+        json("""{"rows":[{"key":"plugin:sotd:Song of the day","kind":"plugin","plugin":"sotd","title":"Song of the day","subtitle":"Something new",
+            "songs":[{"id":7,"title":"Hurt","artist":"Johnny Cash","albumId":3}]},
+          {"key":"plugin:x:Cards","kind":"plugin","plugin":"x","title":"Cards","subtitle":null,
+            "cards":[{"title":"Go","subtitle":"there","image":null,"link":{"album":3}},{"title":"Play","subtitle":"","image":"https://i/x.jpg","link":{"song":7},
+              "song":{"id":7,"title":"Hurt","artist":"Johnny Cash","albumId":3}}]}]}""")
+        val rows = api.home().rows
+        assert(rows[0].kind == "plugin" && rows[0].songs.single().title == "Hurt" && rows[0].subtitle == "Something new")
+        val cards = rows[1].cards
+        assertEquals(3, cards[0].link?.get("album")?.content?.toInt())
+        assertEquals("Hurt", cards[1].song?.title)
+    }
+
+    @Test fun pluginsSettingsActionsThemes() = runTest {
+        json("""[{"id":"discord","name":"Discord","version":"1.0.0","author":"a","summary":"Posts.","whatItUses":"Songs.","homepage":"",
+            "personal":true,"error":null,"on":true,"serverOn":true,
+            "settings":[{"key":"url","label":"Webhook","type":"secret","default":null,"help":"","choices":[],"unit":"","min":null,"max":null},
+                        {"key":"days","label":"Days","type":"number","default":30,"help":"","choices":[],"unit":"days","min":1,"max":365}],
+            "values":{"url":"","days":30},"set":{"url":true},"pages":["index.html"]}]""")
+        val p = api.plugins().single()
+        assertEquals(listOf("secret", "number"), p.settings.map { it.type })
+        assertEquals(true, p.set["url"])
+        json("""[{"plugin":"discord","action":"share","label":"Share to Discord"}]""")
+        assertEquals("Share to Discord", api.pluginActions("song").single().label)
+        server.takeRequest() // the plugins list
+        assertEquals("/api/plugin-actions?on=song", server.takeRequest().target)
+        json("""{"message":"Shared","songs":[{"id":7,"title":"Hurt","artist":"Johnny Cash","albumId":3}]}""")
+        val r = api.runPluginAction("discord", "share", "song", id = 7)
+        assertEquals("Shared", r.message)
+        assertEquals(7, r.songs.single().id)
+        json("""[{"plugin":"midnight","name":"Midnight","dark":{"tray":"#0b0d14"},"light":{},"css":null}]""")
+        assertEquals("#0b0d14", api.pluginThemes().single().dark["tray"])
+    }
+
+    @Test fun oldServersHaveNoPlugins() = runTest {
+        repeat(3) { json("""{"detail":"Not Found"}""", 404) }
+        assertEquals(emptyList<PluginInfo>(), api.plugins())
+        assertEquals(emptyList<PluginAction>(), api.pluginActions("song"))
+        assertEquals(emptyList<PluginTheme>(), api.pluginThemes())
+    }
 }

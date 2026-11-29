@@ -76,6 +76,42 @@ class ShelfApi(private val base: HttpUrl, private val tokenProvider: () -> Strin
     suspend fun setShareActivity(on: Boolean) = send("PATCH", "api/me", buildJsonObject { put("shareActivity", on) }.toString())
     suspend fun people(): List<Person> = call("api/people", ListSerializer(Person.serializer()))
     suspend fun profile(id: Int): Profile = call("api/profile/$id", Profile.serializer())
+
+    // ---- plugins ----
+
+    /** An older server without plugins answers 404: that's just "none". */
+    private suspend fun <T> orNone(none: T, block: suspend () -> T): T =
+        try { block() } catch (e: ShelfError.Server) { if (e.code == 404) none else throw e }
+
+    suspend fun plugins(): List<PluginInfo> = orNone(emptyList()) { call("api/plugins", ListSerializer(PluginInfo.serializer())) }
+
+    suspend fun setMyPlugin(id: String, on: Boolean? = null, values: Map<String, kotlinx.serialization.json.JsonElement>? = null): PluginInfo {
+        val body = buildJsonObject {
+            if (on != null) put("on", on)
+            if (values != null) put("values", kotlinx.serialization.json.JsonObject(values))
+        }
+        return call(url("api/plugins").newBuilder().addPathSegment(id).addPathSegment("me").build(), PluginInfo.serializer(),
+            body.toString().toRequestBody(JSON), method = "PUT")
+    }
+
+    suspend fun pluginActions(on: String): List<PluginAction> =
+        orNone(emptyList()) { call(url("api/plugin-actions").newBuilder().addQueryParameter("on", on).build(), ListSerializer(PluginAction.serializer()), method = "GET") }
+
+    suspend fun runPluginAction(plugin: String, action: String, on: String, id: Int? = null, name: String? = null): PluginActionResult {
+        val body = buildJsonObject { put("on", on); if (id != null) put("id", id); if (name != null) put("name", name) }
+        return call(url("api/plugin-actions").newBuilder().addPathSegment(plugin).addPathSegment(action).build(), PluginActionResult.serializer(),
+            body.toString().toRequestBody(JSON))
+    }
+
+    /** A plugin's own address (a card's route link): its songs to play, or a message. */
+    suspend fun pluginRoute(plugin: String, path: String): PluginActionResult =
+        call(url("api/plugins").newBuilder().addPathSegment(plugin).addPathSegments(path.trimStart('/')).build(), PluginActionResult.serializer(), method = "GET")
+
+    suspend fun pluginThemes(): List<PluginTheme> = orNone(emptyList()) { call("api/plugin-themes", ListSerializer(PluginTheme.serializer())) }
+
+    /** A plugin page's address, for the in-app web view. */
+    fun pluginPageUrl(plugin: String, page: String): String =
+        url("plugins").newBuilder().addPathSegment(plugin).addPathSegments(page.trimStart('/')).build().toString()
     suspend fun blend(otherId: Int): MixDetail = call("api/blend/$otherId", MixDetail.serializer())
     // ---- party mode ----
     suspend fun parties(): List<PartySummary> = call("api/parties", ListSerializer(PartySummary.serializer()))
@@ -171,8 +207,7 @@ class ShelfApi(private val base: HttpUrl, private val tokenProvider: () -> Strin
         send("PUT", "api/tracks/$trackId/resume", """{"position":${seconds.coerceAtLeast(0.0)}}""")
     }
 
-    /** A listen, for history, mixes and recommendations. */
-    /** A listen; [at] (seconds since 1970) for one made offline and sent later. */
+    /** A listen (for history, mixes and recommendations); [at] (seconds since 1970) for one made offline and sent later. */
     suspend fun played(trackId: Int, at: Double? = null) {
         call(url("api/tracks/$trackId/played").newBuilder().apply { if (at != null) addQueryParameter("at", "%.3f".format(java.util.Locale.ROOT, at)) }.build(),
             JsonObject.serializer(), ByteArray(0).toRequestBody(null))
