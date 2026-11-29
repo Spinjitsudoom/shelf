@@ -32,6 +32,10 @@ from .state import State
 
 log = logging.getLogger("shelf.plugins")
 
+class PluginFailed(Exception):
+    """A plugin call that raised or took too long (host.call with raise_errors)."""
+
+
 FAILURES = 5          # this many…
 FAILURE_WINDOW = 600  # …within this many seconds switch a plugin off
 
@@ -233,15 +237,19 @@ class Host:
 
     # ---- calling ----
 
-    def call(self, key: str, hook: Hook, ctx: Context, *args, limit: float = 1.5):
-        """Run a hook with a time limit. Its answer, or None when it failed or took too long."""
-        future = self._pool.submit(hook.fn, ctx, *args)
+    def call(self, key: str, hook: Hook, ctx: Context, *args, limit: float = 1.5, raise_errors: bool = False, **kwargs):
+        """Run a hook with a time limit. Its answer, or None when it failed or took too long
+        (with raise_errors, PluginFailed instead)."""
+        future = self._pool.submit(hook.fn, ctx, *args, **kwargs)
         try:
             return future.result(timeout=limit)
         except FutureTimeout:
-            self._failed(key, f"{hook.kind} {hook.name} took longer than {limit:g} s")
+            message = f"{hook.kind} {hook.name} took longer than {limit:g} s"
         except BaseException as e:
-            self._failed(key, f"{hook.kind} {hook.name}: {''.join(traceback.format_exception_only(type(e), e)).strip()}")
+            message = f"{hook.kind} {hook.name}: {''.join(traceback.format_exception_only(type(e), e)).strip()}"
+        self._failed(key, message)
+        if raise_errors:
+            raise PluginFailed(message)
         return None
 
     def _failed(self, key: str, message: str) -> None:
