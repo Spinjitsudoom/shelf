@@ -65,7 +65,11 @@ data class PlaylistSummary(
     val id: Int, val name: String, val description: String? = null, val trackCount: Int = 0,
     val duration: Double = 0.0, val covers: List<CoverRef> = emptyList(), val canEdit: Boolean = false,
     val missing: Int = 0, // imported songs not in the library yet
+    val mine: Boolean = true, val shared: Int = 0, val owner: Owner? = null, // whose it is; shared: 1 public, 2 collaborative
 )
+
+/** Whose a playlist is. */
+@Serializable data class Owner(val id: Int, val username: String)
 
 /** An imported song the library doesn't have yet: shown in its place (after [after] real songs), never played. */
 @Serializable
@@ -131,13 +135,25 @@ data class MixDetail(
 
 @Serializable data class PodcastSearch(val results: List<PodcastResult> = emptyList(), val error: String? = null)
 
-@Serializable data class SearchArtist(val name: String, val albums: Int = 0)
+@Serializable data class SearchArtist(val name: String, val albums: Int = 0, val coverAlbumId: Int? = null, val cover: String? = null)
+
+/** Someone on this server found by search, with how many public playlists they have. */
+@Serializable data class SearchPerson(val id: Int, val username: String, val playlists: Int = 0)
 
 @Serializable
 data class SearchResults(val artists: List<SearchArtist> = emptyList(), val albums: List<Album> = emptyList(), val tracks: List<Track> = emptyList(),
-                         val podcasts: List<PodcastShow> = emptyList(), val episodes: List<Episode> = emptyList()) {
-    val isEmpty get() = artists.isEmpty() && albums.isEmpty() && tracks.isEmpty() && podcasts.isEmpty() && episodes.isEmpty()
+                         val podcasts: List<PodcastShow> = emptyList(), val episodes: List<Episode> = emptyList(),
+                         val playlists: List<PlaylistSummary> = emptyList(), val people: List<SearchPerson> = emptyList()) {
+    val isEmpty get() = artists.isEmpty() && albums.isEmpty() && tracks.isEmpty() && podcasts.isEmpty() && episodes.isEmpty() &&
+        playlists.isEmpty() && people.isEmpty()
 }
+
+/** Someone's page: their public playlists and, if they share their listening, what they played most this month. */
+@Serializable
+data class Profile(
+    val id: Int, val username: String, val isMe: Boolean = false, val sharesListening: Boolean = false, val canBlend: Boolean = false,
+    val playlists: List<PlaylistSummary> = emptyList(), val topArtists: List<ArtistSummary> = emptyList(), val topTracks: List<Track> = emptyList(),
+)
 
 /** One timed line of lyrics: [t] seconds into the song. */
 @Serializable

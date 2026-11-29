@@ -75,6 +75,7 @@ class ShelfApi(private val base: HttpUrl, private val tokenProvider: () -> Strin
     suspend fun homeUsed(row: String) = send("POST", "api/home/used", buildJsonObject { put("row", row) }.toString())
     suspend fun setShareActivity(on: Boolean) = send("PATCH", "api/me", buildJsonObject { put("shareActivity", on) }.toString())
     suspend fun people(): List<Person> = call("api/people", ListSerializer(Person.serializer()))
+    suspend fun profile(id: Int): Profile = call("api/profile/$id", Profile.serializer())
     suspend fun blend(otherId: Int): MixDetail = call("api/blend/$otherId", MixDetail.serializer())
     // ---- party mode ----
     suspend fun parties(): List<PartySummary> = call("api/parties", ListSerializer(PartySummary.serializer()))

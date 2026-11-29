@@ -270,4 +270,41 @@ class ShelfApiTest {
         assertEquals("/api/playlists/9/tracks/55/transition", req.url.encodedPath)
         assertEquals("""{"style":"swap","bars":4.0}""", req.body!!.utf8())
     }
+
+    @Test fun searchReadsPlaylistsAndPeople() = runTest {
+        json("""{"artists":[{"name":"Arctic Monkeys","albums":1,"coverAlbumId":2,"cover":"1ef39922f8"}],"albums":[],"tracks":[],
+            "podcasts":[],"episodes":[],
+            "playlists":[{"id":1,"name":"Monkey business","description":null,"trackCount":12,"duration":2800.5,
+              "covers":[{"albumId":2,"cover":"1ef39922f8"}],"createdAt":1.0,"updatedAt":2.0,"mix":false,"smart":null,"rulesText":null,
+              "shared":1,"mine":false,"canEdit":false,"owner":{"id":2,"username":"Etienne"},"following":false,"followers":0}],
+            "people":[{"id":2,"username":"Etienne","playlists":1}]}""")
+        val r = api.search("monk")
+        assertEquals(2, r.artists.single().coverAlbumId)
+        val p = r.playlists.single()
+        assertEquals("Etienne", p.owner?.username)
+        assertEquals(false, p.mine)
+        assertEquals(1, p.shared)
+        assertEquals(SearchPerson(2, "Etienne", 1), r.people.single())
+        assertEquals(false, r.isEmpty)
+    }
+
+    @Test fun oldServerSearchStillReads() = runTest {
+        json("""{"artists":[],"albums":[],"tracks":[]}""")
+        val r = api.search("x")
+        assertTrue(r.playlists.isEmpty() && r.people.isEmpty() && r.isEmpty)
+    }
+
+    @Test fun profileParses() = runTest {
+        json("""{"id":2,"username":"Etienne","isMe":false,"sharesListening":true,"canBlend":true,
+            "playlists":[{"id":1,"name":"Monkey business","trackCount":12,"covers":[],"shared":1,"mine":false,"owner":{"id":2,"username":"Etienne"}}],
+            "topArtists":[{"name":"3 Doors Down","plays":4,"coverAlbumId":1,"cover":"aa"}],
+            "topTracks":[{"id":7,"title":"Pages","artist":"3 Doors Down","album":"3 Doors Down","albumId":1,"duration":227.0,"plays":2}]}""")
+        val p = api.profile(2)
+        assertEquals("/api/profile/2", server.takeRequest().target)
+        assertEquals("Etienne", p.username)
+        assertTrue(p.canBlend && p.sharesListening && !p.isMe)
+        assertEquals("Monkey business", p.playlists.single().name)
+        assertEquals("3 Doors Down", p.topArtists.single().name)
+        assertEquals(2, p.topTracks.single().plays)
+    }
 }
