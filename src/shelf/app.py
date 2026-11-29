@@ -32,6 +32,7 @@ from .plugins import seams as plugin_seams
 from .plugins.host import Host as PluginHost, PluginFailed
 from .plugins.jobs import Scheduler as PluginJobs
 from .plugins.library import DbLibrary
+from .plugins import TOOLKIT as PLUGIN_TOOLKIT, manifest as plugin_manifests
 from .plugins.state import State as PluginState
 from .proxyauth import ProxyAuth
 from .connect import Hub, same_origin
@@ -411,6 +412,15 @@ class SuggestBody(BaseModel):
     exclude: list[int] = Field(default_factory=list, max_length=10000)
     seed: int = 0
     limit: int = Field(10, ge=1, le=100)
+
+
+class PluginChange(BaseModel):
+    on: bool | None = None
+    values: dict | None = None
+
+
+class DevMode(BaseModel):
+    on: bool
 
 
 class PlaylistAdd(BaseModel):
@@ -4347,6 +4357,112 @@ def create_app(cfg: Config, start_scanner: bool = True) -> FastAPI:
         rx = "^" + re.sub(r"\\\{(\w+)\\\}", r"([^/]+)", re.escape(pattern)) + "$"
         m = re.match(rx, path)
         return dict(zip(names, (urllib.parse.unquote(g) for g in m.groups()))) if m else None
+
+    # ---- managing plugins: each person's, and the admin's ----
+
+    def _masked(fields, values: dict) -> tuple[dict, dict]:
+        """Values for the apps: secrets never leave the server; `set` says which have one."""
+        shown, have = {}, {}
+        for f in fields:
+            v = values.get(f.key)
+            if f.type == "secret":
+                shown[f.key] = ""
+                if v:
+                    have[f.key] = True
+            else:
+                shown[f.key] = v
+        return shown, have
+
+    def _merged(fields, old: dict, new: dict) -> dict:
+        """New values over old ones (an empty secret keeps the old one), checked against the form."""
+        merged = dict(old)
+        for f in fields:
+            if f.key in new and not (f.type == "secret" and new[f.key] in ("", None)):
+                merged[f.key] = new[f.key]
+        try:
+            return plugin_manifests.clean(fields, merged)
+        except plugin_manifests.ManifestError as e:
+            raise HTTPException(400, str(e))
+
+    def _pages(item) -> list[str]:
+        pages = item.folder / "pages"
+        return sorted(p.name for p in pages.glob("*.html")) if pages.is_dir() else []
+
+    def _about(item) -> dict:
+        m = item.manifest
+        return {"id": item.id, "name": item.name, "version": m.version if m else "", "author": m.author if m else "",
+                "summary": m.summary if m else "", "whatItUses": m.what_it_uses if m else "", "homepage": m.homepage if m else "",
+                "personal": bool(item.plugin.personal) if item.plugin else bool(m and m.settings),
+                "error": item.error}
+
+    def _person_item(item, user_id: int) -> dict:
+        on, values = plugin_host.state.person(item.id, user_id)
+        fields = item.manifest.settings
+        shown, have = _masked(fields, plugin_host._clean(fields, values) | {k: values.get(k) for k in values})
+        return _about(item) | {"on": on, "serverOn": True, "settings": [f.json() for f in fields], "values": shown, "set": have,
+                               "pages": _pages(item)}
+
+    @app.get("/api/plugins")
+    def my_plugins():
+        """The plugins on for this server, with this person's own on/off and settings."""
+        user_id = uid()
+        return [_person_item(p, user_id) for p in plugin_host.plugins()
+                if p.plugin is not None and plugin_host.state.server(p.id)[0]]
+
+    @app.put("/api/plugins/{pid}/me")
+    def my_plugin(pid: str, body: PluginChange):
+        user_id = uid()
+        item = plugin_host.get(pid)
+        if item is None or item.plugin is None or not plugin_host.state.server(pid)[0]:
+            raise HTTPException(404, "No such plugin")
+        _, old = plugin_host.state.person(pid, user_id)
+        values = _merged(item.manifest.settings, old, body.values) if body.values is not None else None
+        plugin_host.state.set_person(pid, user_id, on=body.on, settings=values)
+        return _person_item(item, user_id)
+
+    def _admin_item(item) -> dict:
+        on, values, reason = plugin_host.state.server(item.id)
+        fields = item.manifest.server_settings if item.manifest else []
+        shown, have = _masked(fields, values)
+        return _about(item) | {"source": item.source, "serverOn": on, "offReason": reason,
+                               "serverParts": bool(item.plugin and item.plugin.server_parts),
+                               "serverSettings": [f.json() for f in fields], "values": shown, "set": have,
+                               "people": len(plugin_host.state.people_on(item.id)), "pages": _pages(item),
+                               "log": plugin_host.state.logs(item.id, 50)}
+
+    @app.get("/api/admin/plugins")
+    def admin_plugins():
+        admin_only()
+        return {"devMode": _plugins_dev(), "toolkit": PLUGIN_TOOLKIT, "plugins": [_admin_item(p) for p in plugin_host.plugins()]}
+
+    @app.put("/api/admin/plugins/dev-mode")
+    def admin_plugins_dev(body: DevMode):
+        admin_only()
+        with db() as conn:
+            set_meta(conn, "plugins_dev", "1" if body.on else "0")
+        plugin_host.scan()
+        return admin_plugins()
+
+    @app.post("/api/admin/plugins/reload")
+    def admin_plugins_reload():
+        admin_only()
+        plugin_host.scan()
+        for p in plugin_host.plugins():
+            plugin_host.reload(p.id)
+        return admin_plugins()
+
+    @app.put("/api/admin/plugins/{pid}")
+    def admin_plugin(pid: str, body: PluginChange):
+        admin_only()
+        item = plugin_host.get(pid)
+        if item is None or item.manifest is None:
+            raise HTTPException(404, "No such plugin")
+        _, old, _ = plugin_host.state.server(pid)
+        values = _merged(item.manifest.server_settings, old, body.values) if body.values is not None else None
+        plugin_host.state.set_server(pid, on=body.on, settings=values)
+        if body.on and item.plugin is None and not item.error:
+            plugin_host.reload(pid)  # it had been switched off after failures: load it again
+        return _admin_item(plugin_host.get(pid))
 
     @app.api_route("/api/plugins/{pid}/{path:path}", methods=["GET", "POST", "PUT", "PATCH", "DELETE"])
     async def plugin_route(pid: str, path: str, request: Request):
