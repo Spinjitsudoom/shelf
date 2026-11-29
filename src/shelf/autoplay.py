@@ -19,8 +19,9 @@ SOUNDS_VERY_LIKE = 0.8
 
 def in_fence(song_genres: frozenset[str], context_genres: frozenset[str], context_words: frozenset[str],
              sounds_like: float, words_of: Callable[[frozenset[str]], frozenset[str]]) -> bool:
-    """Whether a song fits the music Autoplay is following. No genres to go on: everything fits."""
-    if not context_genres:
+    """Whether a song fits the music Autoplay is following. No genres to go on (the music
+    followed, or the song: most songs in a real library have no genre tag): it fits."""
+    if not context_genres or not song_genres:
         return True
     if song_genres & context_genres:
         return True
@@ -47,8 +48,10 @@ def space_out(tracks: list[dict], recent_artists: Iterable[str], gap: int = 4, p
         usable = [t for t in left if artist_key(t) not in near and count.get(artist_key(t), 0) < per_artist]
         # the best song that still leaves room to space out the rest, else the best that fits
         pick = next((t for t in usable if _room_after(left, t, count, gap, per_artist)), usable[0] if usable else None)
-        if pick is None:
-            pick = next((t for t in left if count.get(artist_key(t), 0) < per_artist), None)
+        if pick is None:  # no song keeps the gap: the artist heard longest ago, then the best fit
+            under = [t for t in left if count.get(artist_key(t), 0) < per_artist]
+            last_at = lambda t: max((i for i, a in enumerate(placed) if a == artist_key(t)), default=-1)
+            pick = min(under, key=lambda t: (last_at(t), under.index(t))) if under else None
         if pick is None:  # every artist left is at their limit
             over.extend(left)
             break

@@ -3161,7 +3161,8 @@ def create_app(cfg: Config, start_scanner: bool = True) -> FastAPI:
         """Score `pool` by how well each song fits `mine`: shared artists and genres, and
         tempos and keys that sit well together. `seed` shuffles near-ties (Refresh).
         Autoplay: `fence` keeps songs from genres unrelated to `mine` behind every song that
-        fits (autoplay.in_fence), and artists in `recent_artists` score lower."""
+        fits (autoplay.in_fence), and artists in `recent_artists` score lower, more so the more
+        often they're in it (up to three times)."""
         if not mine:
             return []
         fold = videos.fold
@@ -3192,7 +3193,9 @@ def create_app(cfg: Config, start_scanner: bool = True) -> FastAPI:
         friendly = set().union(*(analysis.camelot_neighbours(k) for k in keys)) if keys else set()
         song_down, artist_down, banned = _turned_down(playlist_id)
         rng = random.Random(seed)
-        recent = {fold(a) for a in recent_artists}
+        recent: dict[str, int] = {}
+        for a in recent_artists:
+            recent[fold(a)] = recent.get(fold(a), 0) + 1
         fence_genres, fence_words = frozenset(genre_n), frozenset(word_n)
         outside: set[int] = set()
         scored = []
@@ -3229,8 +3232,8 @@ def create_app(cfg: Config, start_scanner: bool = True) -> FastAPI:
             s += 2.5 * with_them.get(t["id"], 0.0)
             s -= song_down.get(t["id"], 0.0) + artist_down.get(fold(t["album_artist_name"] or t["artist"] or ""), 0.0)
             s += rng.random() * (1.6 if seed else 0.3)
-            if recent and (fold(t["artist"]) in recent or fold(t["album_artist_name"] or "") in recent):
-                s -= 1.5
+            if recent:
+                s -= 1.5 * min(3, max(recent.get(fold(t["artist"]), 0), recent.get(fold(t["album_artist_name"] or ""), 0)))
             if fence and not autoplay.in_fence(theirs, fence_genres, fence_words, near.get(t["id"], 0.0), genres.words):
                 outside.add(t["id"])
             scored.append((s, t))
@@ -3901,20 +3904,46 @@ def create_app(cfg: Config, start_scanner: bool = True) -> FastAPI:
         in_queue = set(_id_list(queued))
         skip = {r["id"] for r in context} | in_queue | {track_id}
         pool = [r for r in rows if r["id"] not in skip and r["id"] not in lately and r["album_key"] != seed["album_key"]]
-        queued_rows = known([i for i in _id_list(queued)][-10:])
-        heard = [r["album_artist_name"] or r["artist"] for r in [*queued_rows, *just]]
-        picks = _recommend(context, pool, random.randrange(1, 10**6), limit, fence=True, recent_artists=heard)
-        if len(picks) < limit:  # a small library: top up with the rest, recent plays last
-            seen = skip | {t["id"] for t in picks}
+        # Artists heard this session (the last 60 songs queued, about four hours) count against
+        # coming back, the more often heard the more, so the same bands don't return every batch.
+        queued_rows = known(_id_list(queued)[-60:])
+        heard = [r["album_artist_name"] or r["artist"] for r in queued_rows]
+        # A long ranked list, so the batch can keep to two songs per artist (counted by album
+        # artist, as the spacing does) even when few songs fit: songs that fit first, then
+        # songs outside the fence, and an artist's further songs only when nothing else is left.
+        ranked = _recommend(context, pool, random.randrange(1, 10**6), min(len(pool), max(limit * 8, 80)),
+                            fence=True, recent_artists=heard)
+        per: dict[str, int] = {}
+        groups: list[list[dict]] = [[], [], []]  # fits, outside the fence, past an artist's two
+        taken = 0
+        for far in (False, True):
+            for t in ranked:
+                if bool(t.get("_far")) != far or taken >= limit:
+                    continue
+                k = autoplay.artist_key(t)
+                if per.get(k, 0) < 2:
+                    per[k] = per.get(k, 0) + 1
+                    groups[far].append(t)
+                    taken += 1
+        if taken < limit:
+            chosen_ids = {t["id"] for g in groups for t in g}
+            groups[2] = [t for t in ranked if t["id"] not in chosen_ids][:limit - taken]
+            taken += len(groups[2])
+        if taken < limit:  # a small library: top up with the rest, recent plays last
+            seen = skip | {t["id"] for t in ranked}
             rest = [r for r in rows if r["id"] not in seen]
             random.shuffle(rest)
             rest.sort(key=lambda r: (r["id"] in lately, r["album_key"] == seed["album_key"]))
-            picks += [track_json(r) | {"_far": True} for r in rest[:limit - len(picks)]]
-        # Spaced out, the songs that fit first; the rest after them (never pulled ahead).
-        trail_artists = [r["album_artist_name"] or r["artist"] for r in just]
-        near = autoplay.space_out([t for t in picks if not t.get("_far")], trail_artists)
-        far = autoplay.space_out([t for t in picks if t.get("_far")], trail_artists + [autoplay.artist_key(t) for t in near])
-        return [{k: v for k, v in t.items() if k != "_far"} for t in near + far]
+            groups[2] += [track_json(r) for r in rest[:limit - taken]]
+        # Each group spaced out in turn, carrying on from the songs just played; a later group
+        # never jumps ahead of an earlier one.
+        placed = [r["album_artist_name"] or r["artist"] for r in just]
+        out: list[dict] = []
+        for g in groups:
+            spaced = autoplay.space_out(g, placed, per_artist=len(g) or 1)
+            placed += [autoplay.artist_key(t) for t in spaced]
+            out += spaced
+        return [{k: v for k, v in t.items() if k != "_far"} for t in out]
 
     @app.delete("/api/history")
     def clear_history():

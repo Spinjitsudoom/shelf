@@ -61,14 +61,13 @@ GENRES = {
 }
 
 
-@pytest.fixture()
-def radio(tmp_path):
+def build(tmp_path, albums):
+    """A signed-in client over a library of (artist, album, genre or None, songs) albums."""
     root = tmp_path / "music"
-    for genre, artists in GENRES.items():
-        for artist in artists:
-            for n in range(1, 4):
-                make_track(root / artist / "Album" / f"0{n} Song {n}.mp3", title=f"{artist} {n}", artist=artist,
-                           album=f"{artist} album", track=n, genre=genre)
+    for artist, album, genre, n_songs in albums:
+        for n in range(1, n_songs + 1):
+            make_track(root / artist / album / f"0{n} Song {n}.mp3", title=f"{artist} {album} {n}" if album != "Album" else f"{artist} {n}",
+                       artist=artist, album=f"{artist} {album}" if album != "Album" else f"{artist} album", track=n, genre=genre)
     cfg = Config(music_dirs=[root], data_dir=tmp_path / "data", password="hunter2", online_lyrics=False,
                  music_videos=False, artist_info=False, analyze_tempo=False)
     app = create_app(cfg, start_scanner=False)
@@ -78,6 +77,11 @@ def radio(tmp_path):
         assert r.status_code == 200, r.text
         songs = {x["title"]: x for x in c.get("/api/tracks/random?limit=200").json()}
         yield c, songs
+
+
+@pytest.fixture()
+def radio(tmp_path):
+    yield from build(tmp_path, [(a, "Album", g, 3) for g, artists in GENRES.items() for a in artists])
 
 
 def genre_of(title):
@@ -113,8 +117,9 @@ def test_autoplay_stays_inside_the_genres(radio):
     rnr = [songs[f"{a} {n}"]["id"] for a in ("Elvis", "Chuck") for n in (1, 2)]
     # (the playing album, Chuck's, is left out on purpose and only fills in at the very end)
     got = [genre_of(x["title"]) for x in similar(c, rnr[-1], limit=40, anchor=rnr[:3], trail=rnr) if not x["title"].startswith("Chuck")]
-    # metal only once every song that fits has had its place
-    assert "thrash metal" not in got[:got.count("rock and roll") + got.count("soft rock")], got
+    # metal only once every artist that fits has had their two songs: Elvis's last one,
+    # Buddy's two and two each from the four soft rock bands (the cap comes before the fence)
+    assert "thrash metal" not in got[:11] and "thrash metal" in got, got
 
 
 def test_autoplay_drifts_toward_what_just_played(radio):
@@ -131,3 +136,42 @@ def test_autoplay_ignores_unknown_context(radio):
     seed = songs["Elvis 1"]["id"]
     got = similar(c, seed, anchor=[999999], trail=[999998, seed], queued=list(range(100000, 100200)))
     assert got
+
+
+def test_autoplay_one_artist_genre_still_varies(tmp_path):
+    # "Indie" is held by one band with three albums; the rest of the library is other genres
+    albums = [("Monkeys", f"LP{i}", "Indie", 3) for i in range(1, 4)]
+    albums += [(a, "Album", "soft rock", 3) for a in ("Fleetwood", "Eagles", "Doobie", "Steely")]
+    for c, songs in build(tmp_path, albums):
+        got = [x["artist"] for x in similar(c, songs["Monkeys LP1 1"]["id"])]
+        assert len(got) == 10 and got.count("Monkeys") <= 2, got
+
+
+def test_autoplay_lets_untagged_songs_in(tmp_path):
+    # most of a real library has no genre tag: that isn't a reason to leave a song out
+    albums = [("Elvis", "Album", "rock and roll", 3), ("Chuck", "Album", "rock and roll", 3)]
+    albums += [(f"Untagged{i}", "Album", None, 2) for i in range(1, 5)]
+    albums += [(a, "Album", "thrash metal", 3) for a in ("Metallica", "Slayer")]
+    for c, songs in build(tmp_path, albums):
+        got = similar(c, songs["Elvis 1"]["id"])
+        assert not [x["title"] for x in got if x["artist"] in ("Metallica", "Slayer")], [x["title"] for x in got]
+
+
+def test_space_out_falls_back_to_the_artist_heard_longest_ago():
+    out = [x["artist"] for x in autoplay.space_out([t(1, "A"), t(2, "A"), t(3, "B"), t(4, "B")], ["A"])]
+    assert all(out[i] != out[i + 1] for i in range(len(out) - 1)), out
+
+
+def test_autoplay_remembers_artists_from_earlier_in_the_session(tmp_path):
+    # Doobie played twice a dozen songs ago: soft rock still fits, but other bands come first
+    bands = ["Fleetwood", "Eagles", "Steely", "Toto", "Boston", "Kansas", "Chicago", "Journey"]
+    albums = [(b, "Album", "soft rock", 2) for b in bands] + [("Doobie", "Album", "soft rock", 3)]
+    albums += [(a, "Album", "rock and roll", 4) for a in ("Elvis", "Chuck", "Buddy")]
+    for c, songs in build(tmp_path, albums):
+        eagles = songs["Eagles 1"]["id"]
+        earlier = [songs[t]["id"] for t in ("Doobie 1", "Doobie 2")]
+        between = [songs[f"{a} {n}"]["id"] for a in ("Elvis", "Chuck", "Buddy") for n in (1, 2, 3, 4)][:10]
+        trail = [songs["Fleetwood 1"]["id"], eagles]
+        for _ in range(3):  # the scoring shuffles near-ties: it must hold every time
+            got = [x["title"] for x in similar(c, eagles, anchor=[eagles], trail=trail, queued=earlier + between + trail)]
+            assert "Doobie 3" not in got[:5], got
