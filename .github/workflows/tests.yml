@@ -64,4 +64,4 @@ jobs:
       - name: Check every script parses
         run: for f in src/shelf/web/js/*.js src/shelf/web/sw.js desktop/app/*.js; do node --check "$f"; done
       - name: Desktop app tests
-        run: node --test desktop/test
+        run: node --test desktop/test/*.test.js
