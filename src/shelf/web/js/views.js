@@ -1186,6 +1186,7 @@ const SETTINGS_GROUPS = [
   ["device", "This device"],
   ["desktop", "Startup and window", true], // the Windows and Linux app only
   ["shortcuts", "Keyboard shortcuts"],
+  ["plugins", "Plugins"],
   ["about", "About"],
 ];
 
@@ -1291,6 +1292,9 @@ export async function settingsView(el, player, { user, version }) {
         <div><dt><kbd>/</kbd></dt><dd>Search</dd></div>
         <div><dt><kbd>Esc</kbd></dt><dd>Close Now Playing or a menu</dd></div>
       </dl>`)}
+
+    ${group("plugins", "Plugins", `
+      ${row(`Plugins <span class="tag">Coming soon</span>`, "Add new features to Shelf: plugins run on your server, your admin installs them from the Shelf plugin store, and you turn on and set up the ones you want, on every device.", "")}`)}
 
     ${group("about", "About", `
       <div class="stats">

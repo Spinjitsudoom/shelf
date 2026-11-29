@@ -1,5 +1,23 @@
 [
   {
+    "version": "1.0.13",
+    "date": "2026-11-30",
+    "new": [
+      {"title": "Autoplay follows the feel", "text": "When the music runs out, Autoplay keeps to the feel of what’s playing (a quiet ballad leads to quiet songs, whatever the genre), drifts slowly instead of jumping, skips what you played in the last two days and keeps the same artists apart."},
+      {"title": "Search finds playlists and people", "text": "Search shows everyone’s public playlists and the people on your server, with a top result, filters for songs, artists, albums, playlists and profiles, and the things you opened lately."},
+      {"title": "Profiles", "text": "Everyone has a profile with their public playlists and, if they share what they play, their top artists and songs this month. Open one from search, Friend activity or your account menu."},
+      {"title": "Suggestions as you type", "text": "On a computer, the search box drops down suggestions and matches as you type. Up and down move through them, Enter shows everything."},
+      {"title": "Click through to the artist", "text": "Artist names under songs and in the player bar open the artist, and the song title opens its album."},
+      {"title": "Settings in groups", "text": "Settings and the admin dashboard are sorted into groups with a menu beside them and a search box; the ones that only change this device say so."},
+      {"title": "The desktop app in your tray", "text": "The Windows and Linux app has a tray icon with play, pause and skip, can open when you sign in to the computer (or wait minimised in the tray), and its close button can keep the music playing."},
+      {"title": "CD ripping on Windows", "text": "Shelf Server for Windows can rip CDs in the computer’s drive, as the Linux server does.", "admin": true}
+    ],
+    "fixed": [
+      "The Android app has everything above too: the new search, profiles, grouped Settings and the new Autoplay.",
+      "The release notes and README no longer say tempo and key are missing on Windows."
+    ]
+  },
+  {
     "version": "1.0.12",
     "date": "2026-11-23",
     "new": [

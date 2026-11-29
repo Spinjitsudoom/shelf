@@ -123,6 +123,19 @@ fun SettingsScreen(container: AppContainer, appVersion: String, onChangeServer: 
         item { Toggle("Spin the disc", "The CD or record turns on Now Playing while the music plays.", s.spinDisc) { v -> set { it.copy(spinDisc = v) } } }
         item { Section("This device") }
         item { DeviceName(s.deviceName) { v -> set { it.copy(deviceName = v) } } }
+        item { Section("Plugins") }
+        item {
+            Column(Modifier.padding(horizontal = 20.dp, vertical = 10.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text("Plugins", style = MaterialTheme.typography.titleMedium, color = Shelf.colors.ink, modifier = Modifier.weight(1f))
+                    Text("Coming soon", style = MaterialTheme.typography.labelMedium, color = Shelf.colors.cobaltInk,
+                        modifier = Modifier.clip(androidx.compose.foundation.shape.RoundedCornerShape(50)).background(Shelf.colors.cobalt)
+                            .padding(horizontal = 10.dp, vertical = 3.dp))
+                }
+                Text("Add new features to Shelf: plugins run on your server, your admin installs them from the Shelf plugin store, and you turn on and set up the ones you want, here too.",
+                    style = MaterialTheme.typography.bodySmall, color = Shelf.colors.ink2)
+            }
+        }
         item { Section("About") }
         item {
             Text("Shelf for Android $appVersion" + if (serverVersion.isNotEmpty()) ", server $serverVersion" else "",

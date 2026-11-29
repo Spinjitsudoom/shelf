@@ -16,6 +16,7 @@ const ADMIN_GROUPS = [
   ["access", "Secure address"],
   ["services", "Services"],
   ["storage", "Storage and backups"],
+  ["plugins", "Plugins"],
   ["updates", "Updates"],
 ];
 
@@ -374,6 +375,9 @@ function page(o, dirs, me) {
       <div id="hooks-slot"></div>`)}
 
     ${group("storage", "Storage and backups", storagePart(o))}
+
+    ${group("plugins", "Plugins", `
+      ${row(`Plugin store <span class="tag">Coming soon</span>`, "Install plugins from the Shelf plugin store, where every plugin is reviewed before it’s listed. Each person on this server then turns on and sets up the ones they want.", "")}`)}
 
     ${group("updates", "Updates", `
       ${row(`Shelf server ${esc(o.version)}`, o.update?.available ? `Shelf ${esc(o.update.latest)} is out: see Overview to update.`

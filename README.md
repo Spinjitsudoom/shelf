@@ -6,6 +6,11 @@ to its own Android app, for everyone you add to it.
 
 **[Website and interactive demo →](https://spinjitsudoom.github.io/my-portfolio/shelf.html)**
 
+> **Plugins are coming.** Shelf is getting a plugin system: plugins run on your server, the admin
+> installs them, and each person turns on and sets up the ones they want, on every app (Android
+> included, with nothing extra to install). Developers will be able to submit plugins to a reviewed
+> Shelf plugin store. More soon.
+
 At a glance:
 
 - **Your music, everywhere:** an Android app with lock-screen controls and a home-screen
@@ -230,6 +235,22 @@ loginctl enable-linger "$USER"   # keep running when you're logged out
 - **Covers** come from `cover.jpg` or `folder.jpg` next to the tracks, or the art
   embedded in the files.
 - If a music folder is missing (an unplugged drive), its tracks are kept, not deleted.
+
+## Plugins (coming soon)
+
+Shelf is getting plugins: code that runs on your server and adds features, from new Home rows,
+lyrics and cover sources and Autoplay ideas to themes and, later, other music services.
+
+- **The admin installs, each person chooses.** A plugin is installed once on the server; everyone
+  then turns it on and fills in its settings for themselves, from any app, Android included,
+  with nothing extra to install on the phone.
+- **A reviewed store.** Developers submit plugins to the Shelf plugin store; each one is tested and
+  checked for malicious code before it's listed, and Shelf only installs the exact files that
+  were approved.
+- **For developers:** a documented toolkit, a template, example plugins and a developer mode for
+  trying a plugin on your own server while you build it.
+
+Settings and the admin dashboard already have a Plugins section that will light up when it lands.
 
 ## Settings
 

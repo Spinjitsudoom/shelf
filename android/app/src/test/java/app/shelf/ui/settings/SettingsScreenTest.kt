@@ -21,7 +21,7 @@ class SettingsScreenTest {
     @Test fun groupsAsOnTheWeb() {
         val c = AppContainer(ApplicationProvider.getApplicationContext())
         rule.setContent { ShelfTheme { SettingsScreen(c, "1.0", {}, {}, {}) } }
-        val groups = listOf("Account", "Privacy and sharing", "Connected apps", "Audio quality", "Playback", "Sound", "Downloads", "Display", "This device", "About")
+        val groups = listOf("Account", "Privacy and sharing", "Connected apps", "Audio quality", "Playback", "Sound", "Downloads", "Display", "This device", "Plugins", "About")
         val tops = groups.map { g ->
             rule.onNodeWithTag("settings").performScrollToNode(hasText(g))
             rule.onNodeWithTag("group-$g").fetchSemanticsNode().positionInRoot.y to g
