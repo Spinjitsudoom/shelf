@@ -78,6 +78,7 @@ object Routes {
     fun album(id: Int) = "album/$id"
     fun artist(name: String) = "artist/${android.net.Uri.encode(name)}"
     fun playlist(id: Int) = "playlist/$id"
+    fun profile(id: Int) = "profile/$id"
     fun mix(key: String) = "mix/${android.net.Uri.encode(key)}"
     fun trackRadio(id: Int) = "radio/track/$id"
     fun artistRadio(name: String) = "radio/artist/${android.net.Uri.encode(name)}"
@@ -220,7 +221,8 @@ fun AppNav(container: AppContainer, signedOut: SignedOutHandler, player: PlayerC
                     } })
             }
             composable(Routes.SEARCH) {
-                app.shelf.ui.search.SearchScreen(container.api!!, onPlay, openAlbum, openArtist, onShow = { nav.navigate(Routes.podcast(it)) }, say = say)
+                app.shelf.ui.search.SearchScreen(container.api!!, onPlay, openAlbum, openArtist, onShow = { nav.navigate(Routes.podcast(it)) }, say = say,
+                    onPlaylist = { nav.navigate(Routes.playlist(it)) }, onProfile = { nav.navigate(Routes.profile(it)) })
             }
             composable(Routes.LIBRARY) {
                 LibraryScreen(source, { nav.navigate(Routes.FAVOURITES) }, { nav.navigate(Routes.playlist(it)) }, openAlbum, openArtist, signedOut,
@@ -278,7 +280,12 @@ fun AppNav(container: AppContainer, signedOut: SignedOutHandler, player: PlayerC
                     app.shelf.ui.stats.WrappedScreen(api, it.arguments!!.getInt("year"), onPlay, back, signedOut)
                 }
                 composable(Routes.PEOPLE) {
-                    app.shelf.ui.browse.PeopleScreen(api, { nav.navigate(Routes.blend(it)) }, openAlbum, back, signedOut, onParty = { nav.navigate("party/$it") })
+                    app.shelf.ui.browse.PeopleScreen(api, { nav.navigate(Routes.blend(it)) }, openAlbum, back, signedOut, onParty = { nav.navigate("party/$it") },
+                        onProfile = { nav.navigate(Routes.profile(it)) })
+                }
+                composable("profile/{id}", listOf(navArgument("id") { type = NavType.IntType })) {
+                    app.shelf.ui.browse.ProfileScreen(it.arguments!!.getInt("id"), api, onPlay, { id -> nav.navigate(Routes.playlist(id)) }, openArtist,
+                        { id -> nav.navigate(Routes.blend(id)) }, back, signedOut)
                 }
                 composable("party/{host}", listOf(navArgument("host") { type = NavType.IntType })) {
                     app.shelf.ui.browse.PartyScreen(api, it.arguments!!.getInt("host"), back, say, container.party)
@@ -296,7 +303,8 @@ fun AppNav(container: AppContainer, signedOut: SignedOutHandler, player: PlayerC
             composable("mix/{key}") { MixScreen(it.arguments!!.getString("key")!!, source, onPlay, back, signedOut) }
             composable(Routes.SETTINGS) {
                 app.shelf.ui.settings.SettingsScreen(container, app.shelf.BuildConfig.VERSION_NAME, onChangeServer, onSignOut, back,
-                    onAdmin = { nav.navigate(Routes.ADMIN) }, onEqualizer = { nav.navigate(Routes.EQUALIZER) })
+                    onAdmin = { nav.navigate(Routes.ADMIN) }, onEqualizer = { nav.navigate(Routes.EQUALIZER) },
+                    onProfile = { nav.navigate(Routes.profile(it)) })
             }
             composable(Routes.EQUALIZER) {
                 app.shelf.ui.settings.EqualizerScreen(container, back)

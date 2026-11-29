@@ -43,7 +43,7 @@ private class PeopleData(val activity: List<Activity>, val people: List<Person>,
 /** People on this server: what they're playing (friend activity), and a Blend with each of them. */
 @Composable
 fun PeopleScreen(api: ShelfApi, onBlend: (Int) -> Unit, onAlbum: (Int) -> Unit, onBack: () -> Unit, signedOut: SignedOutHandler,
-                 onParty: ((Int) -> Unit)? = null) {
+                 onParty: ((Int) -> Unit)? = null, onProfile: ((Int) -> Unit)? = null) {
     val (state, retry) = rememberLoad("people") {
         coroutineScope {
             val a = async { api.activity() }; val p = async { api.people() }; val g = async { runCatching { api.parties() }.getOrDefault(emptyList()) }
@@ -91,7 +91,8 @@ fun PeopleScreen(api: ShelfApi, onBlend: (Int) -> Unit, onAlbum: (Int) -> Unit, 
                     CaseCover(api.coverUrl(t.albumId, t.cover, 160), t.album, fallbackColor(t.album), Modifier.size(52.dp))
                     Spacer(Modifier.width(14.dp))
                     Column(Modifier.weight(1f)) {
-                        Text(a.user.username, style = MaterialTheme.typography.titleMedium, color = Shelf.colors.ink)
+                        Text(a.user.username, style = MaterialTheme.typography.titleMedium, color = Shelf.colors.ink,
+                            modifier = if (onProfile != null) Modifier.clickable { onProfile(a.user.id) } else Modifier)
                         Text("${t.title}, ${t.artist}", style = MaterialTheme.typography.bodyMedium, color = Shelf.colors.ink2, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         val where = when {
                             a.now?.playing == true -> "Playing now" + (a.now.device?.let { " on $it" } ?: "")
@@ -102,9 +103,11 @@ fun PeopleScreen(api: ShelfApi, onBlend: (Int) -> Unit, onAlbum: (Int) -> Unit, 
                     }
                 }
             }
-            if (d.people.isNotEmpty()) item { Heading("Blend") }
+            if (d.people.isNotEmpty()) item { Heading(if (onProfile != null) "Everyone here" else "Blend") }
             items(d.people, key = { "p${it.id}" }) { p ->
-                Row(Modifier.fillMaxWidth().clickable(enabled = p.canBlend) { onBlend(p.id) }.padding(horizontal = 16.dp, vertical = 8.dp),
+                // A person opens their profile (with its Blend button); without profiles, the Blend itself.
+                Row(Modifier.fillMaxWidth().clickable(enabled = onProfile != null || p.canBlend) { if (onProfile != null) onProfile(p.id) else onBlend(p.id) }
+                    .padding(horizontal = 16.dp, vertical = 8.dp),
                     verticalAlignment = Alignment.CenterVertically) {
                     ArtistAvatar(null, p.username, albumColor(null, p.username), Modifier.size(52.dp))
                     Spacer(Modifier.width(14.dp))

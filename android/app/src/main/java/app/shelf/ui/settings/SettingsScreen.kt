@@ -42,8 +42,9 @@ private val QUALITIES = listOf("original" to "Original", "veryhigh" to "320 kbps
 
 @Composable
 fun SettingsScreen(container: AppContainer, appVersion: String, onChangeServer: () -> Unit, onSignOut: () -> Unit, onBack: () -> Unit,
-                   onAdmin: () -> Unit = {}, onEqualizer: () -> Unit = {}) {
-    val admin by produceState(false, container.store.server) { value = runCatching { container.api?.session()?.user?.admin == true }.getOrDefault(false) }
+                   onAdmin: () -> Unit = {}, onEqualizer: () -> Unit = {}, onProfile: (Int) -> Unit = {}) {
+    val me by produceState<app.shelf.data.User?>(null, container.store.server) { value = runCatching { container.api?.session()?.user }.getOrNull() }
+    val admin = me?.admin == true
     val s by container.settings.settings.collectAsStateWithLifecycle()
     val serverVersion by produceState("", container.store.server) { value = runCatching { container.api?.ping() ?: "" }.getOrDefault("") }
     fun set(t: (Settings) -> Settings) = container.settings.update(t)
@@ -95,6 +96,7 @@ fun SettingsScreen(container: AppContainer, appVersion: String, onChangeServer: 
             Column(Modifier.padding(horizontal = 20.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text("Signed in as ${container.store.username ?: "—"} on ${container.store.server?.replaceFirst(Regex("^https?://"), "") ?: "—"}",
                     style = MaterialTheme.typography.bodyMedium, color = Shelf.colors.ink2)
+                me?.let { u -> OutlinedButton(onClick = { onProfile(u.id) }) { Text("Your profile", color = Shelf.colors.ink) } }
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     OutlinedButton(onClick = onChangeServer) { Text("Change server", color = Shelf.colors.ink) }
                     OutlinedButton(onClick = onSignOut) { Text("Sign out", color = Shelf.colors.ink) }
