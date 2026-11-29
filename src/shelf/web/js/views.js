@@ -794,11 +794,11 @@ const SEARCH_FILTERS = [
   ["all", "All"], ["songs", "Songs"], ["artists", "Artists"], ["albums", "Albums"],
   ["playlists", "Playlists"], ["people", "Profiles"], ["podcasts", "Podcasts"],
 ];
-const RECENT_KEY = "recentSearches";
+export const RECENT_KEY = "recentSearches";
 const recentKey = (r) => `${r.kind}:${r.id ?? r.name}`;
 
 /** Something picked from search, for "Recent searches": a card that opens (or plays) it again. */
-function rememberSearch(item) {
+export function rememberSearch(item) {
   const list = store.get(RECENT_KEY, []).filter((r) => recentKey(r) !== recentKey(item));
   store.set(RECENT_KEY, [item, ...list].slice(0, 12));
 }
@@ -806,7 +806,7 @@ function rememberSearch(item) {
 const roundCase = (ar, size = 320) => caseHtml({ id: ar.coverAlbumId, cover: ar.cover, title: ar.name }, { size, cls: "case-round" });
 
 /** The art, title, line under it and link of anything search finds. */
-function searchItem(kind, x) {
+export function searchItem(kind, x) {
   switch (kind) {
     case "artist": return { kind, name: x.name, title: x.name, sub: "Artist", href: artistHref(x.name), art: roundCase(x), coverAlbumId: x.coverAlbumId, cover: x.cover };
     case "album": return { kind, id: x.id, title: x.title, sub: `Album • ${x.artist}`, href: `#/album/${x.id}`, art: caseHtml(x), cover: x.cover, artist: x.artist, color: x.color };
@@ -818,7 +818,7 @@ function searchItem(kind, x) {
 }
 
 /** A recent search as it was saved (art is redrawn: covers change their version). */
-function recentItem(r) {
+export function recentItem(r) {
   switch (r.kind) {
     case "artist": return searchItem("artist", r);
     case "album": return searchItem("album", { ...r, title: r.title });
@@ -831,13 +831,13 @@ function recentItem(r) {
 }
 
 /** What gets saved for a picked item: enough to draw it again. */
-const savedItem = ({ art, href, ...rest }) => rest;
+export const savedItem = ({ art, href, ...rest }) => rest;
 
 /** The best match for the words typed. The library comes first (artists, then songs, then
  * albums): a name that's exactly the words beats one starting with them, which beats one with
  * a word starting with them. Playlists, people and podcasts win only on an exact name, or when
  * nothing in the library matched by name. */
-function topResult(r, q) {
+export function topResult(r, q) {
   const f = (s) => (s || "").toLocaleLowerCase().normalize("NFKD").replace(/[̀-ͯ]/g, "").trim();
   const want = f(q);
   const score = (name) => {

@@ -19,6 +19,7 @@ import { manageLinks, shareLink } from "./sharelinks.js";
 import { manageKeys } from "./apikeys.js";
 import { maybeShowWhatsNew, showWhatsNew } from "./whatsnew.js";
 import { clearNative, mountNative } from "./native.js";
+import { mountSearchDrop } from "./searchdrop.js";
 import { mountSleep } from "./sleep.js";
 import { mountDJ } from "./dj.js";
 import { follow as followHost } from "./party.js";
@@ -1669,7 +1670,11 @@ document.addEventListener("keydown", (e) => {
   else if (e.key === "ArrowLeft" && e.shiftKey) transport.prev();
   else if (e.key === "ArrowRight") transport.seek(transport.position + 10);
   else if (e.key === "ArrowLeft") transport.seek(transport.position - 10);
-  else if (e.key === "/") { e.preventDefault(); location.hash = "#/search"; }
+  else if (e.key === "/") { // the top bar's search box where there is one, else the Search page
+    e.preventDefault();
+    if ($("top-search").offsetParent) $("top-search").focus();
+    else location.hash = "#/search";
+  }
 });
 
 matchMedia("(prefers-color-scheme: dark)").addEventListener("change", () => { syncPlayer(); render(); });
@@ -2029,25 +2034,31 @@ $("nav-back").addEventListener("click", () => history.back());
 $("nav-fwd").addEventListener("click", () => history.forward());
 $("btn-fullscreen").addEventListener("click", () => openNowPlaying());
 
-// The search box in the top bar drives the Search page.
+// The search box in the top bar: on the Search page it drives the page as you type; anywhere
+// else it drops down suggestions and matches (searchdrop.js), and Enter opens the full results.
 let topSearchTimer;
+const searchTarget = (q) => {
+  // Keep the chosen filter (Songs, Artists…) while the words change.
+  const f = parseRoute().name === "search" ? new URLSearchParams(location.hash.split("?")[1] || "").get("f") : null;
+  return q ? `#/search?q=${encodeURIComponent(q)}${f ? `&f=${f}` : ""}` : "#/search";
+};
 $("top-search").addEventListener("input", (e) => {
   clearTimeout(topSearchTimer);
+  if (parseRoute().name !== "search") return;
   topSearchTimer = setTimeout(() => {
-    const q = e.target.value.trim();
-    // Keep the chosen filter (Songs, Artists…) while the words change.
-    const f = parseRoute().name === "search" ? new URLSearchParams(location.hash.split("?")[1] || "").get("f") : null;
-    const target = q ? `#/search?q=${encodeURIComponent(q)}${f ? `&f=${f}` : ""}` : "#/search";
     // Typing more replaces the search in history instead of adding a step per letter.
-    if (parseRoute().name === "search") location.replace(target);
-    else location.hash = target;
+    if (parseRoute().name === "search") location.replace(searchTarget(e.target.value.trim()));
   }, 160);
 });
-$("top-search").addEventListener("focus", () => { if (parseRoute().name !== "search" && !$("top-search").value) location.hash = "#/search"; });
+const searchDrop = mountSearchDrop($("top-search"), player, {
+  onSearchPage: () => parseRoute().name === "search",
+  go: (q) => { location.hash = searchTarget(q); },
+});
 window.addEventListener("hashchange", () => {
   const r = parseRoute();
   if (r.name === "search") { if (document.activeElement !== $("top-search")) $("top-search").value = r.q; }
   else $("top-search").value = "";
+  searchDrop.sync();
 });
 
 let library = null;
