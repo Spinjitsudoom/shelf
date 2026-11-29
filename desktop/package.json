@@ -14,7 +14,9 @@
     "start": "electron .",
     "dist:win": "electron-builder --win nsis --publish never",
     "dist:deb": "electron-builder --linux deb --publish never",
-    "dist:dir": "electron-builder --linux dir --publish never"
+    "dist:dir": "electron-builder --linux dir --publish never",
+    "dist:mac": "electron-builder --mac dmg --universal --publish never",
+    "test": "node --test test"
   },
   "dependencies": {
     "electron-updater": "6.8.11"
@@ -39,6 +41,22 @@
     "win": {
       "target": "nsis",
       "icon": "build/icon.ico"
+    },
+    "mac": {
+      "target": "dmg",
+      "icon": "build/icon.png",
+      "category": "public.app-category.music",
+      "identity": "-",
+      "hardenedRuntime": false,
+      "gatekeeperAssess": false,
+      "artifactName": "Shelf-${version}-mac.${ext}",
+      "extendInfo": {
+        "NSMicrophoneUsageDescription": "Shelf uses the microphone only when you ask the DJ for a song by voice."
+      }
+    },
+    "dmg": {
+      "title": "Shelf ${version}",
+      "artifactName": "Shelf-${version}-mac.${ext}"
     },
     "nsis": {
       "oneClick": false,

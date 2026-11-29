@@ -132,7 +132,7 @@ function command(name) {
 function createWindow() {
   const saved = readSettings().bounds;
   // Started with the computer, and asked to start out of the way: only the tray shows.
-  const hidden = process.argv.includes(trayMod.HIDDEN_ARG) && appSettings().startHidden && !!tray?.available;
+  const hidden = trayMod.startedAtLogin() && appSettings().startHidden && !!tray?.available;
   win = new BrowserWindow({
     show: !hidden,
     width: saved?.width ?? 1280,
@@ -195,13 +195,23 @@ function createWindow() {
 }
 
 function buildMenu() {
-  // The menu bar stays hidden (Alt shows it); its shortcuts work either way.
+  // The menu bar stays hidden (Alt shows it); its shortcuts work either way. On a Mac the menu
+  // sits at the top of the screen, and needs Edit for copy and paste to work in the app.
+  const mac = process.platform === "darwin";
   Menu.setApplicationMenu(Menu.buildFromTemplate([
-    { label: "Shelf", submenu: [
+    ...(mac ? [{ label: "Shelf", submenu: [
+      { role: "about" },
+      { label: "Change server…", click: () => showStart() },
+      { type: "separator" },
+      { role: "hide" }, { role: "hideOthers" }, { role: "unhide" },
+      { type: "separator" },
+      { label: "Quit Shelf", accelerator: "Cmd+Q", click: () => { quitting = true; app.quit(); } },
+    ] }, { role: "editMenu" }] : []),
+    ...(mac ? [] : [{ label: "Shelf", submenu: [
       { label: "Change server…", click: () => showStart() },
       { type: "separator" },
       { label: "Quit", accelerator: "CmdOrCtrl+Q", click: () => { quitting = true; app.quit(); } },
-    ] },
+    ] }]),
     { label: "View", submenu: [
       { role: "reload" },
       { role: "togglefullscreen" },
@@ -261,5 +271,7 @@ if (!app.requestSingleInstanceLock()) {
     updater.start();
   });
   app.on("before-quit", () => { quitting = true; });
+  // Mac: clicking the Dock icon brings the window back.
+  app.on("activate", () => showWindow());
   app.on("window-all-closed", () => app.quit());
 }

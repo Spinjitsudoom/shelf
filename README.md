@@ -119,6 +119,11 @@ straight away with **Admin → Rescan library**.
 - **Windows:** `Shelf-Setup-….exe`.
 - **Linux:** `shelf_…_amd64.deb` (Debian, Ubuntu, Mint) or `Shelf-….flatpak` for any
   distribution (`flatpak install --user Shelf-….flatpak`).
+- **Mac:** `Shelf-…-mac.dmg` (Apple Silicon and Intel). Open it and drag Shelf into
+  Applications. Shelf isn't signed with an Apple Developer account, so the first time macOS
+  stops it: open **System Settings → Privacy & Security**, scroll down and press **Open
+  Anyway** (on macOS 14 and older, right-click Shelf and choose **Open**). The Mac app is a
+  player: the server runs on Windows, Linux or Docker.
 
 Each player asks for your server's address the first time (like `192.168.1.20:4533`), then
 you sign in. The desktop players work with the keyboard's media keys and the desktop's own
@@ -137,7 +142,9 @@ Everything keeps itself up to date from the [releases page](https://github.com/S
   notification; tap it, and Android asks you to confirm the update.
 - **The desktop players** download updates in the background. The Windows and .deb players
   install them when you close Shelf (the .deb asks for your password); the Flatpak installs
-  the new bundle straight away, for the next time you open Shelf.
+  the new bundle straight away, for the next time you open Shelf. The Mac player can't
+  replace itself (macOS only lets signed apps do that): it downloads the new `.dmg` to
+  Downloads and opens it, and you drag Shelf into Applications to replace the old one.
 
 ## Accounts
 

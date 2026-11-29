@@ -33,6 +33,13 @@ function linuxCommand() {
   return `"${exe.replace(/(["\\`$])/g, "\\$1")}" ${HIDDEN_ARG}`;
 }
 
+/** Whether the computer started Shelf as someone signed in (so it may start hidden). */
+function startedAtLogin() {
+  if (process.argv.includes(HIDDEN_ARG)) return true;
+  // macOS doesn't pass arguments to login items; it says so itself (where it still can).
+  return process.platform === "darwin" && !!app.getLoginItemSettings().wasOpenedAtLogin;
+}
+
 function getOpenAtLogin() {
   if (process.platform === "linux") return fs.existsSync(autostartFile());
   return app.getLoginItemSettings({ args: [HIDDEN_ARG] }).openAtLogin;
@@ -114,7 +121,10 @@ function create({ getWindow, show, quit, readSettings, writeSettings, command })
   }
 
   try {
-    tray = new Tray(nativeImage.createFromPath(path.join(__dirname, "tray.png")));
+    // A Mac menu-bar icon is a black-and-clear "template" that macOS colours to fit the bar.
+    const icon = nativeImage.createFromPath(path.join(__dirname, process.platform === "darwin" ? "trayTemplate.png" : "tray.png"));
+    if (process.platform === "darwin") icon.setTemplateImage(true);
+    tray = new Tray(icon);
     // A click shows the window (or hides it when it's in front); Linux opens the menu instead.
     tray.on("click", () => {
       const w = getWindow();
@@ -149,4 +159,4 @@ function toldOnce(readSettings, writeSettings) {
   tell("Shelf is still playing", "It’s in the tray. Quit from there, or change this in Settings.");
 }
 
-module.exports = { create, DEFAULTS, HIDDEN_ARG, toldOnce };
+module.exports = { create, DEFAULTS, HIDDEN_ARG, toldOnce, startedAtLogin };

@@ -99,6 +99,38 @@ jobs:
             desktop/dist/*.exe.blockmap
             desktop/dist/latest.yml
 
+  desktop-mac:
+    name: Desktop player (Mac)
+    needs: version
+    runs-on: macos-latest
+    defaults:
+      run:
+        working-directory: desktop
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+      - run: npm ci
+      - run: npm test
+      - run: npm version --no-git-tag-version --allow-same-version ${{ needs.version.outputs.version }}
+      # Not signed with an Apple Developer account: signed "ad hoc", which Apple Silicon needs to run it at all.
+      - run: npx electron-builder --mac dmg --universal --publish never
+      - name: It starts
+        run: |
+          app=$(find dist -maxdepth 2 -name Shelf.app -type d | head -1)
+          test -x "$app/Contents/MacOS/Shelf"
+          codesign --verify --verbose "$app"
+          SHELF_NO_UPDATES=1 "$app/Contents/MacOS/Shelf" &
+          pid=$!
+          sleep 20
+          kill -0 $pid
+          kill $pid
+      - uses: actions/upload-artifact@v7
+        with:
+          name: desktop-mac
+          path: desktop/dist/*-mac.dmg
+
   desktop-linux:
     name: Desktop player (Linux .deb and Flatpak)
     needs: version
@@ -216,7 +248,7 @@ jobs:
   release:
     name: Publish the release
     if: github.ref_type == 'tag'
-    needs: [version, android, desktop-windows, desktop-linux, server-windows]
+    needs: [version, android, desktop-windows, desktop-mac, desktop-linux, server-windows]
     runs-on: ubuntu-latest
     permissions:
       contents: write
