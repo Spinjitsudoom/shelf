@@ -60,7 +60,13 @@ Causes found in the code:
 - **No repeats:** skip songs this person played in the last 48 hours, and anything the
   client says is queued.
 - **Spacing:** at most 2 songs per artist per batch; never the same artist within 4 songs
-  (across the trail too); artists heard in the last 10 songs score lower.
+  (across the trail too); artists heard over the session (the last 60 queued songs) score
+  lower, the more often heard the more (up to three times). *Changed after the final review:
+  with only the last 10 songs, a replay on the real library gave 13 artists per 60 songs;
+  with the session it gives 32.*
+- **Cap before fence (after the final review):** when the songs that fit run short, songs
+  outside the fence come before a third song by an artist already in the batch; untagged
+  songs (most of a real library) count as inside the fence.
 - **No forced artist:** Autoplay no longer adds four songs by the seed's artist to the songs
   it matches against (radio still does).
 
