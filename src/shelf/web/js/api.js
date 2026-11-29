@@ -208,7 +208,10 @@ export const api = {
   removeFromPlaylist: (id, entryId) => changed(request("DELETE", `playlists/${id}/tracks/${entryId}`)),
   removeMissing: (id, missingId) => changed(request("DELETE", `playlists/${id}/missing/${missingId}`)),
   reorderPlaylist: (id, entryIds) => changed(request("PUT", `playlists/${id}/order`, { entryIds })),
-  similar: (id) => request("GET", `tracks/${id}/similar?limit=40`),
+  /** Autoplay: songs to follow `id`, matched to the songs you chose (`anchor`) and the ones
+   * just played (`trail`), leaving out what's `queued`. */
+  similar: (id, { anchor = [], trail = [], queued = [], limit = 10 } = {}) => request("GET",
+    `tracks/${id}/similar?limit=${limit}&anchor=${anchor.join(",")}&trail=${trail.join(",")}&queued=${queued.join(",")}`),
   setTransition: (pid, entryId, setting) => {
     const { preset = "auto", ...parts } = typeof setting === "string" ? { preset: setting } : setting;
     return request("PUT", `playlists/${pid}/tracks/${entryId}/transition`, { style: preset, ...parts });

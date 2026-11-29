@@ -532,9 +532,15 @@ export class Player extends EventTarget {
     this._autoplayLoading = true;
     try {
       const seed = this.current;
-      const more = await api.similar(seed.id);
-      const known = new Set(this.queue.slice(-200).map((t) => t.id));
-      const fresh = more.filter((t) => !known.has(t.id)).slice(0, 25);
+      // What Autoplay follows: the songs you chose (the last 3 that weren't Autoplay's) and the
+      // last 4 played, so it drifts with the music without running away from where it began.
+      const sofar = this.queue.slice(0, this.index + 1).filter((t) => t.kind !== "episode");
+      const anchor = sofar.filter((t) => !t.autoplay).slice(-3).map((t) => t.id);
+      const trail = sofar.slice(-4).map((t) => t.id);
+      const queued = this.queue.slice(-200).map((t) => t.id);
+      const more = await api.similar(seed.id, { anchor, trail, queued, limit: 10 });
+      const known = new Set(queued);
+      const fresh = more.filter((t) => !known.has(t.id)).slice(0, 10);
       if (fresh.length && this.current === seed && this.index === this.queue.length - 1) {
         this.queue.push(...fresh.map((t) => ({ ...t, autoplay: true })));
         this.original?.push(...fresh);
