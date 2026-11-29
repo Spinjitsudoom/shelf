@@ -118,7 +118,9 @@ jobs:
       - run: npx electron-builder --mac dmg zip --universal --publish never
       - name: It starts
         run: |
-          app=$(find dist -maxdepth 2 -name Shelf.app -type d | head -1)
+          app=$(find dist -maxdepth 2 -iname '*.app' -type d | head -1)
+          echo "built $app"
+          test "$(basename "$app")" = Shelf.app
           test -x "$app/Contents/MacOS/Shelf"
           codesign --verify --verbose "$app"
           SHELF_NO_UPDATES=1 "$app/Contents/MacOS/Shelf" &
