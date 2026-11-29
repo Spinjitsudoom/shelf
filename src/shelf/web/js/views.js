@@ -9,7 +9,7 @@ import { likeButton, likes } from "./likes.js";
 import { gripHtml } from "./queuedrag.js";
 import { episodeRow, wireEpisodes } from "./podcasts.js";
 import { group, shell, wire } from "./settingsnav.js";
-import { mountMyPlugins, pluginClick, pluginSection } from "./plugins.js";
+import { applyPluginTheme, mountMyPlugins, pluginClick, pluginSection } from "./plugins.js";
 import { STYLE_LABEL, describe as describeTransition, isCustom, normalize as normalizeTransition } from "./transitions.js";
 import { EQ_BANDS, EQ_PRESETS, IS_IOS, QUALITY_LABELS, qualityDetail, settings } from "./settings.js";
 import {
@@ -1279,6 +1279,7 @@ export async function settingsView(el, player, { user, version }) {
 
     ${group("display", "Display", `
       ${row("Appearance", "Follow your device, or always use light or dark.", seg("theme", [["system", "Device"], ["light", "Light"], ["dark", "Dark"]], "Appearance", theme))}
+      <div id="plugin-theme-row"></div>
       ${row("Format", "Your shelf as CDs in jewel cases, or as records in their sleeves.",
         seg("shelfFormat", [["cd", "CD"], ["vinyl", "Vinyl"]], "Format"))}
       ${row("Spinning disc", "The CD (or record) turns on Now Playing while music plays.", sw("spinDisc", "Spinning disc"))}`, { scope: DEVICE })}
@@ -1313,10 +1314,27 @@ export async function settingsView(el, player, { user, version }) {
   page.apply();
   desktopSettings(el.querySelector("#desktop-settings"), page);
   mountMyPlugins(el.querySelector("#plugins-settings"), row).then(() => page.apply());
+  pluginThemeChoice(el.querySelector("#plugin-theme-row")).then(() => page.apply());
   // #/settings?g=apps opens at that group (the Android app links to its connected apps)
   const g = new URLSearchParams(location.hash.split("?")[1] || "").get("g");
   if (g) requestAnimationFrame(() => el.querySelector(`.set-link[data-goto="${CSS.escape(g)}"]`)?.click());
   return () => page.stop();
+}
+
+/** Display → Theme: Shelf's own colours or a theme plugin's (only shown when there are some). */
+async function pluginThemeChoice(box) {
+  if (!box) return;
+  const themes = await api.pluginThemes().catch(() => []);
+  if (!themes.length) return;
+  const now = store.get("pluginThemeData", null)?.plugin ?? "";
+  box.innerHTML = row("Theme", "Colours from a theme plugin, for this device.", `
+    <select class="select" id="plugin-theme-pick" aria-label="Theme">
+      <option value="">Shelf</option>
+      ${themes.map((t) => `<option value="${esc(t.plugin)}"${t.plugin === now ? " selected" : ""}>${esc(t.name)}</option>`).join("")}
+    </select>`);
+  box.querySelector("#plugin-theme-pick").addEventListener("change", (e) => {
+    applyPluginTheme(themes.find((t) => t.plugin === e.target.value) || null);
+  });
 }
 
 /** The Windows and Linux app's own settings: whether it opens when you sign in to the computer,

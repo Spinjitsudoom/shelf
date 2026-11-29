@@ -3,7 +3,7 @@
 // pages, shown inside the app at #/plugin/<id>/<page>.
 
 import { api } from "./api.js";
-import { caseHtml, esc, fallbackColor, playlistCover, plural, toast } from "./util.js";
+import { caseHtml, esc, fallbackColor, playlistCover, plural, store, toast } from "./util.js";
 import { albumCard, artistHref, personDisc } from "./views.js";
 
 // ---------- what plugins add to Home and search ----------
@@ -154,6 +154,7 @@ export async function mountMyPlugins(box, row) {
         const got = await api.setMyPlugin(p.id, { on: !p.on });
         list = list.map((x) => (x.id === p.id ? got : x));
         draw();
+        refreshPluginActions();
         toast(got.on ? `${got.name} is on for you` : `${got.name} is off`);
       } else if (e.target.closest("[data-plugin-save]")) {
         const got = await api.setMyPlugin(p.id, { values: readPluginForm(item, p.settings) });
@@ -224,4 +225,66 @@ export function pluginPageView(el, id, page) {
       <iframe class="plugin-frame" src="/plugins/${encodeURIComponent(id)}/${page.split("/").map(encodeURIComponent).join("/")}"
         title="${esc(id)}" referrerpolicy="same-origin"></iframe>
     </div>`;
+}
+
+// ---------- menu actions ----------
+
+const KINDS = ["song", "album", "playlist", "artist"];
+const actions = Object.fromEntries(KINDS.map((k) => [k, []]));
+
+/** Ask which plugin entries this person's menus have (at sign-in, every minute, and after Settings changes). */
+export async function refreshPluginActions() {
+  await Promise.all(KINDS.map(async (k) => { actions[k] = await api.pluginActions(k).catch(() => []); }));
+}
+
+/** The plugin entries for a menu: `target` is {id} (song, album, playlist) or {name} (artist). */
+export function pluginMenuItems(kind, target, player) {
+  const list = actions[kind] ?? [];
+  if (!list.length) return [];
+  return ["sep", ...list.map((a) => ({
+    label: a.label, icon: "i-sparkle",
+    run: async () => {
+      try {
+        const r = await api.runPluginAction(a.plugin, a.action, { on: kind, ...target });
+        if (r.message) toast(r.message);
+        if (r.songs?.length) player.playList(r.songs, 0, { context: { label: a.label, href: location.hash } });
+        if (r.page) location.hash = `#/plugin/${encodeURIComponent(a.plugin)}/${r.page}`;
+      } catch (err) { toast(err.message); }
+    },
+  }))];
+}
+
+// ---------- themes (chosen per device) ----------
+
+const VARS = { tray: "--tray", sleeve: "--sleeve", ink: "--ink", ink2: "--ink-2", rule: "--rule", accent: "--cobalt", accent_ink: "--cobalt-ink" };
+const block = (set) => Object.entries(set || {}).filter(([k]) => VARS[k]).map(([k, v]) => `${VARS[k]}: ${v};`).join(" ");
+
+/** Use a plugin's theme on this device (null: Shelf's own colours). Kept, so it applies at once next time. */
+export function applyPluginTheme(theme) {
+  document.getElementById("plugin-theme")?.remove();
+  document.getElementById("plugin-theme-css")?.remove();
+  store.set("pluginThemeData", theme || null);
+  if (!theme) return;
+  const style = document.createElement("style");
+  style.id = "plugin-theme";
+  style.textContent = `:root { ${block(theme.light)} }
+    @media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) { ${block(theme.dark)} } }
+    :root[data-theme="dark"] { ${block(theme.dark)} }`;
+  document.head.append(style);
+  if (theme.css) {
+    const link = document.createElement("link");
+    link.id = "plugin-theme-css";
+    link.rel = "stylesheet";
+    link.href = theme.css.replace(/^\//, "");
+    document.head.append(link);
+  }
+}
+
+/** At start: the kept theme straight away, then brought up to date (or dropped, if its plugin went off). */
+export async function startPluginTheme() {
+  const kept = store.get("pluginThemeData", null);
+  if (!kept) return;
+  applyPluginTheme(kept);
+  const all = await api.pluginThemes().catch(() => null);
+  if (all) applyPluginTheme(all.find((t) => t.plugin === kept.plugin) || null);
 }

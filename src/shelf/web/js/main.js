@@ -20,7 +20,7 @@ import { manageKeys } from "./apikeys.js";
 import { maybeShowWhatsNew, showWhatsNew } from "./whatsnew.js";
 import { clearNative, mountNative } from "./native.js";
 import { mountSearchDrop } from "./searchdrop.js";
-import { pluginPageView } from "./plugins.js";
+import { applyPluginTheme, pluginMenuItems, pluginPageView, refreshPluginActions, startPluginTheme } from "./plugins.js";
 import { mountSleep } from "./sleep.js";
 import { mountDJ } from "./dj.js";
 import { follow as followHost } from "./party.js";
@@ -63,6 +63,7 @@ function applyTheme(theme, resync = true) {
   if (resync) syncPlayer(); // album accent colors depend on light/dark
 }
 applyTheme(store.get("theme", "system"), false);
+applyPluginTheme(store.get("pluginThemeData", null)); // a plugin's colours, before anything is drawn
 
 const applyDisplay = () => {
   document.body.classList.toggle("no-spin", !settings.get("spinDisc"));
@@ -1078,6 +1079,7 @@ function playlistMenu(id, at) {
       { label: "Edit details", icon: "i-edit", run: () => editPlaylist(id).catch((e) => toast(e.message)) },
       { label: "Add to queue", icon: "i-plus", run: () => { if (ctx.tracks.length) player.addToQueue(ctx.tracks); } },
       ...(session.user?.shareLinks ? [{ label: "Share link", icon: "i-link", run: () => shareLink("playlist", id, ctx.context?.playlistId === id ? ctx.context.label : "this playlist") }] : []),
+      ...pluginMenuItems("playlist", { id }, player),
       "sep",
       { label: "Delete playlist", icon: "i-trash", run: () => deletePlaylist(id).catch((e) => toast(e.message)) },
     ],
@@ -1175,6 +1177,7 @@ function albumMenu(card, at) {
       "sep",
       { label: "Go to album", icon: "i-album-go", run: () => { location.hash = `#/album/${id}`; } },
       ...artistItems(artists),
+      ...pluginMenuItems("album", { id }, player),
     ],
   });
 }
@@ -1192,6 +1195,7 @@ function artistMenu(name, following, item, at) {
         run: () => api.followArtist(name, !following)
           .then(() => toast(following ? `${name} is out of your library` : `${name} is in your library now`))
           .catch((e) => toast(e.message)) },
+      ...pluginMenuItems("artist", { name }, player),
     ],
   });
 }
@@ -1221,6 +1225,7 @@ function trackMenu(i, at) {
       "sep",
       ...(onAlbumPage ? [] : [{ label: "Go to album", icon: "i-album-go", run: () => { location.hash = `#/album/${t.albumId}`; } }]),
       ...artistItems(trackArtists(t)),
+      ...(t.kind === "episode" ? [] : pluginMenuItems("song", { id: t.id }, player)),
     ],
   });
 }
@@ -2180,6 +2185,9 @@ async function showApp() {
   mountShell();
   if (!embedded) player.start();
   mountNative(player);
+  refreshPluginActions();
+  setInterval(() => { if (!document.hidden) refreshPluginActions(); }, 60_000);
+  startPluginTheme();
   if (!sleepMounted) {
     if (!session.features) session.features = (await api.session().catch(() => ({}))).features ?? {};
     features.dj = !!session.features.dj; // the DJ is on the shelf unless an admin turns it on
