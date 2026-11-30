@@ -1,0 +1,77 @@
+// GitHub as the store's app: the app's JWT (RS256 via WebCrypto), installation tokens, and a
+// small REST helper. Tokens never go into error messages.
+
+import { b64url } from './session.js';
+
+export const API = 'https://api.github.com';
+export const USER_AGENT = 'shelf-plugin-store';
+
+export class GhError extends Error {
+  constructor(method, path, status) {
+    super(`GitHub ${method} ${path.split('?')[0]}: ${status}`);
+    this.status = status;
+  }
+}
+
+const enc = new TextEncoder();
+
+function derLength(n) {
+  if (n < 128) return [n];
+  const out = [];
+  for (; n > 0; n >>= 8) out.unshift(n & 0xff);
+  return [0x80 | out.length, ...out];
+}
+
+// GitHub hands out PKCS#1 ("BEGIN RSA PRIVATE KEY"); WebCrypto takes PKCS#8. Wrap it if needed.
+function pkcs8(pem) {
+  const text = String(pem).replace(/\\n/g, '\n');
+  const der = Uint8Array.from(atob(text.replace(/-----[^-]+-----/g, '').replace(/\s+/g, '')), c => c.charCodeAt(0));
+  if (!/BEGIN RSA PRIVATE KEY/.test(text)) return der;
+  const rsaAlg = [0x30, 0x0d, 0x06, 0x09, 0x2a, 0x86, 0x48, 0x86, 0xf7, 0x0d, 0x01, 0x01, 0x01, 0x05, 0x00];
+  const inner = [0x02, 0x01, 0x00, ...rsaAlg, 0x04, ...derLength(der.length), ...der];
+  return Uint8Array.from([0x30, ...derLength(inner.length), ...inner]);
+}
+
+export async function appJwt(env) {
+  const key = await crypto.subtle.importKey('pkcs8', pkcs8(env.APP_PRIVATE_KEY),
+    { name: 'RSASSA-PKCS1-v1_5', hash: 'SHA-256' }, false, ['sign']);
+  const now = Math.floor(Date.now() / 1000);
+  const part = obj => b64url(enc.encode(JSON.stringify(obj)));
+  const unsigned = `${part({ alg: 'RS256', typ: 'JWT' })}.${part({ iat: now - 60, exp: now + 540, iss: String(env.APP_ID) })}`;
+  const sig = new Uint8Array(await crypto.subtle.sign('RSASSA-PKCS1-v1_5', key, enc.encode(unsigned)));
+  return `${unsigned}.${b64url(sig)}`;
+}
+
+// A token acting as the app on one repository ("owner/name") it's installed on.
+export async function installationToken(env, repo) {
+  const jwt = await appJwt(env);
+  const { id } = await gh(jwt, 'GET', `/repos/${repo}/installation`);
+  const { token } = await gh(jwt, 'POST', `/app/installations/${id}/access_tokens`);
+  return token;
+}
+
+// One GitHub REST call. Resolves to the decoded JSON (null for an empty answer); throws GhError
+// with the status when GitHub says no.
+export async function gh(token, method, path, body) {
+  const headers = {
+    Accept: 'application/vnd.github+json',
+    'X-GitHub-Api-Version': '2022-11-28',
+    'User-Agent': USER_AGENT,
+  };
+  if (token) headers.Authorization = `Bearer ${token}`;
+  if (body !== undefined) headers['Content-Type'] = 'application/json';
+  const res = await fetch(API + path, { method, headers, body: body === undefined ? undefined : JSON.stringify(body) });
+  if (!res.ok) throw new GhError(method, path, res.status);
+  const text = await res.text();
+  return text ? JSON.parse(text) : null;
+}
+
+// A public file of the store's main branch (owners.json, index.json, tags.json), or `fallback`
+// when it isn't there yet.
+export async function storeFile(env, name, fallback) {
+  const res = await fetch(`https://raw.githubusercontent.com/${env.STORE_REPO}/main/${name}`,
+    { headers: { 'User-Agent': USER_AGENT } });
+  if (res.status === 404) return fallback;
+  if (!res.ok) throw new GhError('GET', `raw/${name}`, res.status);
+  return res.json();
+}
