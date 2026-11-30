@@ -63,17 +63,21 @@ def _version_key(v: str):
     return tuple(int(p) if p.isdigit() else 0 for p in str(v).split("."))
 
 
-def _web(url) -> str:
-    """An address on the web (http or https), else "": index.json is someone else's text, and its
-    pictures go into pages as they are."""
-    return url if isinstance(url, str) and re.match(r"^https?://[^\s\"'<>]+$", url) else ""
+WEB = re.compile(r"https://[^\s\"'<>]+")
+
+
+def web_address(url) -> str:
+    """An https address, else "". Pictures and links from index.json (someone else's text) and
+    plugin.toml go into pages as they are: no javascript: or data:, and no plain http (mixed
+    content on an https Shelf, cleartext on Android)."""
+    return url if isinstance(url, str) and WEB.fullmatch(url) else ""
 
 
 def _tags(raw) -> list[str]:
     """The valid tags, once each, at most five (a newer store may list tags this Shelf can't read)."""
     out: list[str] = []
     for t in raw if isinstance(raw, list) else []:
-        if isinstance(t, str) and manifests.TAG.match(t) and t not in out:
+        if isinstance(t, str) and manifests.TAG.fullmatch(t) and t not in out:
             out.append(t)
     return out[:manifests.TAGS_MAX]
 
@@ -108,8 +112,8 @@ def parse_index(raw: bytes | str) -> list[dict]:
         versions.sort(key=lambda v: _version_key(v["version"]), reverse=True)
         out.append({"id": p["id"], "name": str(p.get("name") or p["id"]), "author": str(p.get("author") or ""),
                     "summary": str(p.get("summary") or ""), "what_it_uses": str(p.get("what_it_uses") or ""),
-                    "homepage": str(p.get("homepage") or ""), "icon": _web(p.get("icon")), "tags": _tags(p.get("tags")),
-                    "author_avatar": _web(p.get("author_avatar")), "versions": versions})
+                    "homepage": web_address(p.get("homepage")), "icon": web_address(p.get("icon")), "tags": _tags(p.get("tags")),
+                    "author_avatar": web_address(p.get("author_avatar")), "versions": versions})
     return sorted(out, key=lambda p: p["name"].casefold())
 
 

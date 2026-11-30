@@ -34,7 +34,7 @@ from .plugins.jobs import Scheduler as PluginJobs
 from .plugins.library import DbLibrary
 from .plugins import TOOLKIT as PLUGIN_TOOLKIT, manifest as plugin_manifests
 from .plugins.state import State as PluginState
-from .plugins.store import Store as PluginStore, StoreError as PluginStoreError
+from .plugins.store import Store as PluginStore, StoreError as PluginStoreError, web_address
 from .proxyauth import ProxyAuth
 from .connect import Hub, same_origin
 from . import __version__
@@ -4477,7 +4477,7 @@ def create_app(cfg: Config, start_scanner: bool = True) -> FastAPI:
         icon = (f"/api/plugin-icons/{item.id}?v={urllib.parse.quote(m.version if m else '')}" if _icon_file(item)
                 else listed["icon"] if listed else "")
         return {"id": item.id, "name": item.name, "version": m.version if m else "", "author": m.author if m else "",
-                "summary": m.summary if m else "", "whatItUses": m.what_it_uses if m else "", "homepage": m.homepage if m else "",
+                "summary": m.summary if m else "", "whatItUses": m.what_it_uses if m else "", "homepage": web_address(m.homepage) if m else "",
                 "personal": bool(item.plugin.personal) if item.plugin else bool(m and m.settings),
                 "icon": icon, "tags": list(m.tags) if m else [], "error": item.error}
 

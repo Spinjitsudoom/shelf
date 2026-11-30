@@ -1,4 +1,5 @@
 from textwrap import dedent
+import pytest
 import shutil
 from pathlib import Path
 
@@ -148,3 +149,22 @@ def test_plugin_icon_route(client):
     client.put("/api/admin/plugins/song-of-the-day", json={"on": False})
     assert sam.get("/api/plugin-icons/song-of-the-day").status_code == 404
     assert client.get("/api/plugin-icons/song-of-the-day").status_code == 200  # the admin still sees it in Admin
+
+
+@pytest.mark.parametrize("homepage", ["javascript:alert(1)", "data:text/html,<b>x</b>", "http://example.test", "https://example.test\\n"])
+def test_odd_homepages_are_not_passed_on(client, homepage):
+    """A plugin's homepage becomes a link in Admin: only an https address is passed on."""
+    setup(client)
+    toml = client.app.state.cfg.data_dir / "plugins-dev" / "chat" / "plugin.toml"
+    toml.write_text(TOML.replace('what_it_uses = "The songs you play."', f'what_it_uses = "The songs you play."\nhomepage = "{homepage}"'))
+    client.post("/api/admin/plugins/reload")
+    [p] = client.get("/api/admin/plugins").json()["plugins"]
+    assert p["error"] is None and p["homepage"] == ""
+
+
+def test_https_homepage_is_passed_on(client):
+    setup(client)
+    toml = client.app.state.cfg.data_dir / "plugins-dev" / "chat" / "plugin.toml"
+    toml.write_text(TOML.replace('what_it_uses = "The songs you play."', 'what_it_uses = "The songs you play."\nhomepage = "https://example.test/chat"'))
+    client.post("/api/admin/plugins/reload")
+    assert client.get("/api/admin/plugins").json()["plugins"][0]["homepage"] == "https://example.test/chat"

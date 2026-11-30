@@ -306,16 +306,27 @@ def test_old_index_without_new_fields_still_lists():
     assert p["icon"] == "" and p["tags"] == [] and p["author_avatar"] == ""
 
 
-@pytest.mark.parametrize("icon", ["javascript:alert(1)", "data:image/png;base64,AAAA", "/etc/passwd", 5, None, ["https://x/i.png"]])
+ODD_ADDRESSES = ["javascript:alert(1)", "data:image/png;base64,AAAA", "/etc/passwd", 5, None, ["https://x/i.png"],
+                 "http://x/i.png", "https://x/i.png\n", "JavaScript:alert(1)"]
+
+
+@pytest.mark.parametrize("icon", ODD_ADDRESSES)
 def test_odd_icons_are_left_out(icon):
-    [p] = stores.parse_index(index_with(icon=icon, author_avatar=icon))
-    assert p["icon"] == "" and p["author_avatar"] == ""
+    """Pictures and links only from https addresses: no plain http (mixed content, cleartext on
+    Android), no javascript: or data:, nothing after the address."""
+    [p] = stores.parse_index(index_with(icon=icon, author_avatar=icon, homepage=icon))
+    assert p["icon"] == "" and p["author_avatar"] == "" and p["homepage"] == ""
+
+
+def test_https_homepage_is_kept():
+    [p] = stores.parse_index(index_with(homepage="https://example.test/hello"))
+    assert p["homepage"] == "https://example.test/hello"
 
 
 def test_odd_tags_are_left_out():
     [p] = stores.parse_index(index_with(tags="home"))
     assert p["tags"] == []
-    [p] = stores.parse_index(index_with(tags=["a", 5, None, "a", "b", "c", "d", "e", "f", "x" * 21]))
+    [p] = stores.parse_index(index_with(tags=["home\n", "a", 5, None, "a", "b", "c", "d", "e", "f", "x" * 21]))
     assert p["tags"] == ["a", "b", "c", "d", "e"]  # valid ones only, once each, at most 5
 
 
