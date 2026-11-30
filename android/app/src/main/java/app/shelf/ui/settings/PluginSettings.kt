@@ -123,7 +123,7 @@ private fun PluginEntry(p: PluginInfo, address: (String) -> String, onSwitch: (B
             Spacer(Modifier.width(12.dp))
             if (p.personal) Switch(p.on, onSwitch, modifier = Modifier.testTag("plugin-on-${p.id}"),
                 colors = SwitchDefaults.colors(checkedTrackColor = Shelf.colors.cobalt, checkedThumbColor = Shelf.colors.cobaltInk))
-            else Tag("On for everyone")
+            else Tag(if (p.theme) "Pick it in Display" else "On for everyone")  // a theme does nothing until it's picked
         }
         if (p.on && p.settings.isNotEmpty()) PluginForm(p, onSave)
         if (p.on && p.pages.isNotEmpty()) Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(top = 8.dp)) {

@@ -4479,7 +4479,8 @@ def create_app(cfg: Config, start_scanner: bool = True) -> FastAPI:
         return {"id": item.id, "name": item.name, "version": m.version if m else "", "author": m.author if m else "",
                 "summary": m.summary if m else "", "whatItUses": m.what_it_uses if m else "", "homepage": web_address(m.homepage) if m else "",
                 "personal": bool(item.plugin.personal) if item.plugin else bool(m and m.settings),
-                "icon": icon, "tags": list(m.tags) if m else [], "error": item.error}
+                "icon": icon, "tags": list(m.tags) if m else [], "error": item.error,
+                "theme": item.theme is not None}
 
     def _person_item(item, user_id: int) -> dict:
         on, values = plugin_host.state.person(item.id, user_id)

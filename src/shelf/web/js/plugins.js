@@ -155,7 +155,7 @@ export async function mountMyPlugins(box, row) {
       <div class="plugin-item" data-plugin="${esc(p.id)}">
         ${pluginRow(p, `${esc(p.name)}`, `${esc(p.summary)}${p.whatItUses ? `<br><span class="plugin-uses">It uses: ${esc(p.whatItUses)}</span>` : ""}`,
           p.personal ? `<button class="switch" type="button" role="switch" data-plugin-on aria-checked="${p.on}" aria-label="Use ${esc(p.name)}"></button>`
-            : `<span class="tag">On for everyone</span>`)}
+            : p.theme ? `<a class="btn btn-small" href="#/settings?g=display">Pick it in Display</a>` : `<span class="tag">On for everyone</span>`)}
         ${p.on && p.settings.length ? `<div class="plugin-form">${pluginForm(p.settings, p.values, p.set)}
           <div class="plugin-actions"><button class="btn btn-primary" type="button" data-plugin-save>Save</button></div></div>` : ""}
         ${p.on && p.pages.length ? `<p class="plugin-pages">${p.pages.map((pg) => `<a class="btn btn-small" href="#/plugin/${encodeURIComponent(p.id)}/${encodeURIComponent(pg)}">${esc(pg.replace(/\.html$/, "").replace(/^index$/, "Open"))}</a>`).join("")}</p>` : ""}
@@ -187,6 +187,14 @@ export async function mountMyPlugins(box, row) {
 // ---------- Admin → Plugins ----------
 
 const when = (ts) => new Date(ts * 1000).toLocaleString(undefined, { day: "numeric", month: "short", hour: "numeric", minute: "2-digit" });
+
+/** Who a plugin on this server is for, in Admin: people who turned it on, a theme to pick, or everyone. */
+const whoUses = (p) => p.personal ? `${plural(p.people, "person").replace("persons", "people")} turned it on`
+  : p.theme ? "People pick it in Settings → Display" : "On for everyone once it’s on";
+
+/** What happens after installing it. */
+const nextStep = (p) => p.personal ? "People turn it on in Settings → Plugins."
+  : p.theme ? "People pick it in Settings → Display." : "It’s on for everyone now.";
 
 export function mountAdminPlugins(box, row, dialog) {
   let data = null;
@@ -233,7 +241,7 @@ export function mountAdminPlugins(box, row, dialog) {
         <div class="plugin-item" data-plugin="${esc(p.id)}">
           ${pluginRow(p, `${esc(p.name)} <span class="tag tag-quiet">${esc(p.version)}${p.source === "dev" ? " · developer" : ""}</span>`,
             `${esc(p.summary)}${p.error ? `<br><b class="plugin-error">Couldn’t load: ${esc(p.error)}</b>` : ""}${p.offReason ? `<br><b class="plugin-error">${esc(p.offReason)}</b>` : ""}
-             <br><span class="plugin-uses">${p.personal ? `${plural(p.people, "person").replace("persons", "people")} turned it on` : "On for everyone once it’s on"}${p.whatItUses ? ` · It uses: ${esc(p.whatItUses)}` : ""}</span>`,
+             <br><span class="plugin-uses">${whoUses(p)}${p.whatItUses ? ` · It uses: ${esc(p.whatItUses)}` : ""}</span>`,
             p.error ? "" : `<button class="switch" type="button" role="switch" data-plugin-server aria-checked="${p.serverOn}" aria-label="${esc(p.name)} on this server"></button>`)}
           ${p.source === "store" ? `<p class="plugin-pages">
             ${p.update ? `<button class="btn btn-small btn-primary" type="button" data-store-install="${esc(p.id)}">Update to ${esc(p.update)}</button>` : ""}
@@ -257,7 +265,8 @@ export function mountAdminPlugins(box, row, dialog) {
     });
     if (!done) return;
     data = done;
-    toast(updating ? `${p?.name ?? id} is up to date` : `${p?.name ?? id} is installed. People turn it on in Settings → Plugins.`);
+    const got = done.plugins?.find((x) => x.id === id);
+    toast(updating ? `${p?.name ?? id} is up to date` : `${p?.name ?? id} is installed. ${got ? nextStep(got) : ""}`);
     refreshPluginActions();
     await loadStore();
   };
@@ -347,7 +356,10 @@ export function pluginMenuItems(kind, target, player) {
 // ---------- themes (chosen per device) ----------
 
 const VARS = { tray: "--tray", sleeve: "--sleeve", ink: "--ink", ink2: "--ink-2", rule: "--rule", accent: "--cobalt", accent_ink: "--cobalt-ink" };
-const block = (set) => Object.entries(set || {}).filter(([k]) => VARS[k]).map(([k, v]) => `${VARS[k]}: ${v};`).join(" ");
+// The strip behind the panels (--base: top bar, gaps, player) follows the theme's page colour,
+// a shade darker as Shelf's own is, so a theme never sits in Shelf's grey frame.
+const block = (set) => Object.entries(set || {}).filter(([k]) => VARS[k]).map(([k, v]) => `${VARS[k]}: ${v};`).join(" ")
+  + (set?.tray ? ` --base: color-mix(in srgb, ${set.tray} 88%, #000);` : "");
 
 /** Use a plugin's theme on this device (null: Shelf's own colours). Kept, so it applies at once next time. */
 export function applyPluginTheme(theme) {

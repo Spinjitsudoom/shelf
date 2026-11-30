@@ -135,6 +135,10 @@ def test_themes_from_plugins_on_for_the_server(client):
     assert (t["plugin"], t["name"], t["css"]) == ("sunset", "Sunset", "/plugins/sunset/theme.css")
     assert t["dark"]["accent"] == "#ff7a45"
     assert "letter-spacing" in client.get("/plugins/sunset/theme.css").text
+    [admin_item] = client.get("/api/admin/plugins").json()["plugins"]
+    assert admin_item["theme"] is True  # Admin says people pick it in Display
+    [mine] = client.get("/api/plugins").json()
+    assert mine["theme"] is True and mine["personal"] is False  # Settings: "Pick it in Display"
     host.state.set_server("sunset", on=False)
     assert client.get("/api/plugin-themes").json() == []
     assert client.get("/plugins/sunset/theme.css").status_code == 404

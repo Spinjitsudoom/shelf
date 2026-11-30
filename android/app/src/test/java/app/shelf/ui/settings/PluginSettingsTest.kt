@@ -84,4 +84,12 @@ class PluginSettingsTest {
         assertEquals("12", (values["days"] as JsonPrimitive).content.removeSuffix(".0"))
         assertTrue("an untouched secret isn't sent back", (values["url"] as JsonPrimitive).content.isEmpty())
     }
+
+    @Test fun aThemeSaysWhereToPickIt() {
+        val midnight = PluginInfo("midnight", "Midnight theme", personal = false, theme = true)
+        val lyrics = PluginInfo("lyrics-ovh", "Lyrics", personal = false)
+        rule.setContent { ShelfTheme { PluginSettings(load = { listOf(midnight, lyrics) }, save = { _, _, _ -> error("no") }, onPage = { _, _ -> }) } }
+        rule.waitUntil(3000) { rule.onAllNodes(hasText("Pick it in Display")).fetchSemanticsNodes().isNotEmpty() }
+        rule.onNode(hasText("On for everyone")).assertExists()
+    }
 }

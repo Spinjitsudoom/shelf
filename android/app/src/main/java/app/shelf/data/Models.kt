@@ -136,7 +136,8 @@ data class MixDetail(
                                     val settings: List<PluginField> = emptyList(),
                                     val values: Map<String, kotlinx.serialization.json.JsonElement> = emptyMap(),
                                     val set: Map<String, Boolean> = emptyMap(), val pages: List<String> = emptyList(), val error: String? = null,
-                                    val icon: String? = null, val tags: List<String> = emptyList())
+                                    val icon: String? = null, val tags: List<String> = emptyList(),
+                                    val theme: Boolean = false)  // a theme: picked in Display, not switched on here
 
 /** An entry a plugin adds to a menu. */
 @Serializable data class PluginAction(val plugin: String, val action: String, val label: String)
