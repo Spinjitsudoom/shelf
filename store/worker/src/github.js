@@ -7,9 +7,26 @@ export const API = 'https://api.github.com';
 export const USER_AGENT = 'shelf-plugin-store';
 
 export class GhError extends Error {
-  constructor(method, path, status) {
-    super(`GitHub ${method} ${path.split('?')[0]}: ${status}`);
+  // `detail`: GitHub's own reason (its message and errors), for the Worker's log.
+  constructor(method, path, status, detail = '') {
+    super(`GitHub ${method} ${path.split('?')[0]}: ${status}${detail ? ` ${detail}` : ''}`);
     this.status = status;
+  }
+}
+
+// GitHub's reason from an error answer, short: {"message", "errors"} as one line.
+async function reason(res) {
+  try {
+    const text = (await res.text()).slice(0, 2000);
+    try {
+      const j = JSON.parse(text);
+      return [j.message, ...(Array.isArray(j.errors) ? j.errors.map(e => e?.message || [e?.field, e?.code].filter(Boolean).join(' ')) : [])]
+        .filter(Boolean).join('; ').slice(0, 300);
+    } catch {
+      return text.replace(/\s+/g, ' ').slice(0, 300);
+    }
+  } catch {
+    return '';
   }
 }
 
@@ -75,7 +92,7 @@ export async function gh(token, method, path, body) {
   if (token) headers.Authorization = `Bearer ${token}`;
   if (body !== undefined) headers['Content-Type'] = 'application/json';
   const res = await fetch(API + path, { method, headers, body: body === undefined ? undefined : JSON.stringify(body) });
-  if (!res.ok) throw new GhError(method, path, res.status);
+  if (!res.ok) throw new GhError(method, path, res.status, await reason(res));
   const text = await res.text();
   return text ? JSON.parse(text) : null;
 }

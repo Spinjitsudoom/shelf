@@ -4,6 +4,11 @@ name = "shelf-plugin-store"
 main = "src/index.js"
 compatibility_date = "2026-11-01"
 
+# Keep the Worker's logs (its console.error lines say why a send failed): Workers & Pages →
+# shelf-plugin-store → Logs.
+[observability]
+enabled = true
+
 [vars]
 STORE_REPO = "Spinjitsudoom/shelf-plugins"
 INBOX_REPO = "shelf-plugin-inbox/shelf-plugins"

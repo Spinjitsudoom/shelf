@@ -349,3 +349,12 @@ test('a failed sync followed by a failed branch write says the inbox is out of d
   useFetch(fake2);
   await assert.rejects(submit(env, 'marlow-dev', makeBody()), e => !(e instanceof SubmitError) && e.status === 403);
 });
+
+test('the pull request does not ask GitHub to let maintainers edit the inbox branch', async () => {
+  // The inbox is an organisation's fork: the store's token cannot grant edits on it, and
+  // GitHub refuses the pull request ("Fork collab can't be granted…") if it is asked to.
+  const fake = fakeFetch(routes({})); useFetch(fake);
+  await submit(env, 'marlow-dev', makeBody());
+  const pull = fake.calls.find(c => c.method === 'POST' && c.path.endsWith('/pulls'));
+  assert.equal(pull.body.maintainer_can_modify, false);
+});

@@ -173,6 +173,10 @@ export async function submit(env, login, body) {
     ? await gh(storeToken, 'PATCH', `/repos/${store}/pulls/${existing.number}`, { title, body: text })
     : await gh(storeToken, 'POST', `/repos/${store}/pulls`, {
       title, head: `${inbox.split('/')[0]}:${branch}`, base: 'main', body: text,
+      // GitHub's default (true) asks to let the store's maintainers push to the inbox's
+      // branch; the inbox is an organisation's fork, so it refuses: "Fork collab can't be
+      // granted by someone without permission". The service updates the branch itself.
+      maintainer_can_modify: false,
     });
   try {
     await gh(storeToken, 'POST', `/repos/${store}/issues/${pr.number}/labels`, { labels: [listed ? 'update' : 'new plugin'] });

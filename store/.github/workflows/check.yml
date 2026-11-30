@@ -32,7 +32,7 @@ jobs:
       - name: Install Shelf (for its toolkit and checker)
         run: |
           git clone --depth 1 https://github.com/Spinjitsudoom/shelf.git "$RUNNER_TEMP/shelf"
-          uv venv "$RUNNER_TEMP/venv" --python 3.12
+          uv venv "$RUNNER_TEMP/venv" --python 3.14   # Shelf 2.0 needs 3.14 or later
           uv pip install --python "$RUNNER_TEMP/venv" "$RUNNER_TEMP/shelf" pytest
 
       - name: Check the changed plugins
