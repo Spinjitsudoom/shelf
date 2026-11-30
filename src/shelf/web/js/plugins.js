@@ -361,7 +361,9 @@ const byline = (p) => `<span class="store-by">${p.authorAvatar ? `<img src="${es
 export async function storeView(el, { id = null, dialog, admin }) {
   let filter = { words: "", tag: "", show: "all" };
   const load = async (fresh = false) => {
-    shopCache = await api.storeList(fresh).catch((e) => ({ plugins: [], error: e.message, mayInstall: false }));
+    shopCache = await api.storeList(fresh).catch((e) => ({ plugins: [], mayInstall: false,
+      // a server older than this page has no store for everyone yet
+      error: e.status === 404 ? "This server is running an older Shelf than this page: restart or update it to use the plugin store." : e.message }));
     shopAt = Date.now();
   };
   if (!shopCache || Date.now() - shopAt > 60_000) {
