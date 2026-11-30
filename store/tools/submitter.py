@@ -19,12 +19,14 @@ SUBMITTED_BY = re.compile(r"<!--\s*submitted-by:\s*([A-Za-z0-9-]+)\s*-->")
 
 
 def who_sent(pr: dict) -> str:
-    """The sender: the `submitted-by` line when the store's app opened the pull request, else its author."""
+    """The sender: the `submitted-by` line when the store's app opened the pull request, else its author.
+
+    A bot with no such line is unknown: returns "".
+    """
     login = pr["user"]["login"]
     if login.endswith("[bot]"):
         found = SUBMITTED_BY.search(pr.get("body") or "")
-        if found:
-            return found.group(1)
+        return found.group(1) if found else ""
     return login
 
 

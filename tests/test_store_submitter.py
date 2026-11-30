@@ -14,8 +14,8 @@ def test_who_sent():
     assert submitter.who_sent({"user": {"login": "tapedeck"}, "body": "<!-- submitted-by: marlow-dev -->"}) == "tapedeck"
 
 
-def test_a_bot_without_the_line_falls_back_to_the_bot():
-    assert submitter.who_sent({"user": {"login": "x[bot]"}, "body": None}) == "x[bot]"
+def test_a_bot_without_the_line_is_unknown():
+    assert submitter.who_sent({"user": {"login": "x[bot]"}, "body": None}) == ""
 
 
 def test_pairs_for_the_plugin_folders_a_pull_request_changed():

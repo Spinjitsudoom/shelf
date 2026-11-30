@@ -43,3 +43,19 @@ jobs:
           cat report.md >> "$GITHUB_STEP_SUMMARY"
           cat report.md
           exit $status
+
+      - name: Who sent it, who owns it, new tags
+        env:
+          PR_AUTHOR: ${{ github.event.pull_request.user.login }}
+          PR_BODY: ${{ github.event.pull_request.body }}
+          BASE_REF: ${{ github.base_ref }}
+        run: |
+          ids=$(git diff --name-only "origin/$BASE_REF...HEAD" -- plugins | cut -d/ -f2 | sort -u \
+            | while read -r id; do [ -d "plugins/$id" ] && echo "$id"; done)
+          if [ -z "$ids" ]; then echo "No plugin folders changed"; exit 0; fi
+          set +e
+          python3 tools/review.py $ids > review.md
+          status=$?
+          cat review.md >> "$GITHUB_STEP_SUMMARY"
+          cat review.md
+          exit $status

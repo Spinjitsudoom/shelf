@@ -110,3 +110,8 @@ def test_a_missing_icon_is_refused(repo):
     (repo / "plugins" / "song-of-the-day" / "icon.png").unlink()
     with pytest.raises(publish.PublishError, match="song-of-the-day: needs icon.png"):
         publish.publish(repo, BASE, today=DAY)
+
+
+def test_an_empty_submitter_means_the_store_owner(repo):
+    publish.publish(repo, BASE, today=DAY, submitters={"song-of-the-day": ""})
+    assert json.loads((repo / "owners.json").read_text()) == {"song-of-the-day": "Spinjitsudoom"}

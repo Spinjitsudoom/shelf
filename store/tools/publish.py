@@ -113,7 +113,7 @@ def publish(root: Path, base_url: str, today: str | None = None, submitters: dic
         icon_name = f"{m['id']}-{m['version']}.png"
         shutil.copyfile(folder / "icon.png", root / "icons" / icon_name)
         entry["icon"] = f"{base}/icons/{icon_name}"
-        owners.setdefault(m["id"], submitters.get(m["id"], store_owner))
+        owners.setdefault(m["id"], submitters.get(m["id"]) or store_owner)
         entry["versions"].append({"version": m["version"], "toolkit": m["toolkit"], "url": f"{base}/zips/{name}",
                                   "sha256": sha, "size": len(data), "published": today})
         new.append(f"{m['id']} {m['version']}")
@@ -136,7 +136,7 @@ if __name__ == "__main__":
     args = ap.parse_args()
     try:
         done = publish(Path(args.root), args.base_url,
-                       submitters=dict(s.split("=", 1) for s in args.submitter if "=" in s), store_owner=args.store_owner)
+                       submitters=dict(s.split("=", 1) for s in args.submitter if "=" in s and s.split("=", 1)[1]), store_owner=args.store_owner)
     except PublishError as e:
         print(f"::error::{e}")
         sys.exit(1)
