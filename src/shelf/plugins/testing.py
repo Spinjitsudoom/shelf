@@ -124,10 +124,11 @@ class FakeLibrary:
 
 
 class FakeActions:
-    """Records what a plugin did for the person: ctx.done.messages, .playlists, .added, .liked."""
+    """Records what a plugin did for the person: ctx.done.messages, .playlists, .added, .liked, .overlays."""
 
     def __init__(self):
         self.messages: list[str] = []
+        self.overlays: list[str] = []
         self.playlists: list[dict] = []
         self.added: list[tuple[int, list[int]]] = []
         self.liked: list[int] = []
@@ -146,6 +147,9 @@ class FakeActions:
 
     def message(self, user_id, text):
         self.messages.append(text)
+
+    def overlay(self, user_id, plugin, page):
+        self.overlays.append(page)
 
 
 class FakeHttp:

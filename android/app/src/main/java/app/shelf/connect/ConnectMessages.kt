@@ -50,6 +50,8 @@ sealed interface Incoming {
     data object Release : Incoming
     data object Duplicate : Incoming
     data class Notice(val text: String) : Incoming
+    /** A plugin's overlay page to play over the app (toolkit 1.2: something started playing here). */
+    data class Overlay(val plugin: String, val page: String) : Incoming
 }
 
 private fun JsonObject.str(k: String) = (this[k] as? JsonPrimitive)?.contentOrNull
@@ -96,6 +98,11 @@ fun parseIncoming(text: String): Incoming? {
         "release" -> Incoming.Release
         "duplicate" -> Incoming.Duplicate
         "notice" -> Incoming.Notice(o.str("text") ?: "")
+        "overlay" -> {
+            val plugin = o.str("plugin")?.takeIf { it.isNotBlank() }
+            val page = o.str("page")?.takeIf { it.isNotBlank() && ".." !in it }
+            if (plugin != null && page != null) Incoming.Overlay(plugin, page) else null
+        }
         else -> null
     }
 }

@@ -77,10 +77,15 @@ def same_origin(ws: WebSocket) -> bool:
 
 
 class Hub:
-    def __init__(self, on_change=None) -> None:
+    OVERLAY_GAP = 60.0  # seconds between plugin overlays sent by themselves (cues)
+
+    def __init__(self, on_change=None, on_play=None) -> None:
         # on_change(event, track, device name): "playing" when a song starts (or starts again),
         # "paused" when it stops; for webhooks (webhooks.py).
+        # on_play(track, device name, context): with each "playing", where it plays from (plugin cues).
         self.on_change = on_change
+        self.on_play = on_play
+        self._overlay_at = float("-inf")
         self._was: tuple | None = None
         self.devices: dict[str, Device] = {}
         self.active: str | None = None
@@ -107,6 +112,17 @@ class Hub:
     async def notice_all(self, text: str) -> None:
         """A message on every one of this person's open apps (plugins' ctx.actions.message)."""
         await self._broadcast({"type": "notice", "text": text})
+
+    async def overlay(self, plugin: str, page: str) -> bool:
+        """A plugin's overlay page, played over the app on the device that's playing (at most one
+        every OVERLAY_GAP seconds). The app shows it only if Shelf is on its screen. Whether it was sent."""
+        target = self.devices.get(self.active) if self.active else None
+        now = time.monotonic()
+        if target is None or now - self._overlay_at < self.OVERLAY_GAP:
+            return False
+        self._overlay_at = now
+        await self._send(target, {"type": "overlay", "plugin": plugin, "page": page})
+        return True
 
     async def _broadcast(self, msg: dict, skip: str | None = None) -> None:
         await asyncio.gather(*(self._send(d, msg) for d in list(self.devices.values()) if d.id != skip))
@@ -154,6 +170,11 @@ class Hub:
         was, self._was = self._was, now
         if now[1]:
             self.on_change("playing", track, dev.name)
+            if self.on_play is not None:
+                try:
+                    self.on_play(track, dev.name, state.get("context"))
+                except Exception:
+                    log.exception("Telling the plugins what started")
         elif was and was[1]:
             self.on_change("paused", track, dev.name)
 

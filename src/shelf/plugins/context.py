@@ -51,6 +51,7 @@ class Actions(Protocol):
     def add_to_playlist(self, user_id: int, playlist_id: int, song_ids: list[int]) -> dict: ...
     def like(self, user_id: int, song_id: int) -> None: ...
     def message(self, user_id: int, text: str) -> None: ...
+    def overlay(self, user_id: int, plugin: str, page: str) -> None: ...
 
 
 class Store:
@@ -156,8 +157,8 @@ class _PersonLibrary:
 
 
 class _PersonActions:
-    def __init__(self, actions: Actions | None, user_id: int | None):
-        self._actions, self._user = actions, user_id
+    def __init__(self, actions: Actions | None, user_id: int | None, plugin: str = ""):
+        self._actions, self._user, self._plugin = actions, user_id, plugin
 
     def _need(self):
         if self._actions is None or self._user is None:
@@ -183,6 +184,15 @@ class _PersonActions:
         self._need()
         self._actions.message(self._user, str(text)[:500])
 
+    def overlay(self, page: str) -> None:
+        """One of the plugin's pages, played over the app on the device this person is playing on,
+        if Shelf is on its screen (toolkit 1.2). Taps go through it; it ends with
+        parent.postMessage("shelf:overlay-done", "*"). Shelf plays at most one a minute."""
+        if not isinstance(page, str) or ".." in page:
+            raise ValueError("An overlay is one of the plugin's own pages")
+        self._need()
+        self._actions.overlay(self._user, self._plugin, page.lstrip("/") or "index.html")
+
 
 class Context:
     """What a hook gets: ctx.user ({"id", "name"} or None in server parts), ctx.settings,
@@ -200,7 +210,7 @@ class Context:
         self.shared_store = Store(state, plugin, 0)
         self.files = files
         self.library = _PersonLibrary(library, uid)
-        self.actions = _PersonActions(actions, uid)
+        self.actions = _PersonActions(actions, uid, plugin)
         self.http = Http()
         self.log = Log(state, plugin)
         self.now = time.time()

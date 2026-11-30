@@ -69,6 +69,11 @@ class ConnectClient(
     /** Messages for this person's apps (a plugin's ctx.actions.message), each shown once, as it comes:
      *  one that arrives while nothing is showing them is dropped, never shown later. */
     val notices: kotlinx.coroutines.flow.SharedFlow<String> = _notices
+    private val _overlays = kotlinx.coroutines.flow.MutableSharedFlow<Incoming.Overlay>(extraBufferCapacity = 2,
+        onBufferOverflow = kotlinx.coroutines.channels.BufferOverflow.DROP_OLDEST)
+    /** Plugin overlays sent on cue (something started playing on this phone), as they come: the app
+     *  plays one only while it's on screen, and one that comes while nothing collects is dropped. */
+    val overlays: kotlinx.coroutines.flow.SharedFlow<Incoming.Overlay> = _overlays
     override val ui: StateFlow<ConnectUi> = _ui
     var listener: ConnectListener? = null
 
@@ -162,6 +167,7 @@ class ConnectClient(
                 listener?.onNotice(msg.text)
                 _notices.tryEmit(msg.text)  // shown by the app (plugins' messages)
             }
+            is Incoming.Overlay -> _overlays.tryEmit(msg)  // played by the app, if it's on screen
         }
     }
 

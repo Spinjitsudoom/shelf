@@ -156,6 +156,13 @@ fun AppNav(container: AppContainer, signedOut: SignedOutHandler, player: PlayerC
     }
     val pluginMenus = app.shelf.ui.common.PluginMenus(pluginActions, ::runPluginAction, refresh = { pluginTick++ })
     LaunchedEffect(Unit) { container.connect.notices.collect { say(it) } }
+    // A plugin's overlay on cue (something started playing on this phone): only while the app is on screen.
+    val lifecycle = androidx.lifecycle.compose.LocalLifecycleOwner.current.lifecycle
+    LaunchedEffect(Unit) {
+        container.connect.overlays.collect { o ->
+            if (lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED)) overlay = Routes.pluginFile(o.plugin, o.page)
+        }
+    }
     // A plugin theme kept on this phone: its server's current colours, or dropped once its plugin is gone.
     LaunchedEffect(api) {
         if (api == null || container.settings.settings.value.pluginTheme == null) return@LaunchedEffect

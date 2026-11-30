@@ -6,9 +6,9 @@ plugins {
     alias(libs.plugins.kotlin.serialization)
 }
 
-// Releases pass -PversionName=2.1.0 -PversionCode=20100 (versionCode = major*10000 + minor*100 + patch).
-val shelfVersionName = (findProperty("versionName") as String?) ?: "2.1.0"
-val shelfVersionCode = ((findProperty("versionCode") as String?) ?: "20100").toInt()
+// Releases pass -PversionName=2.1.1 -PversionCode=20101 (versionCode = major*10000 + minor*100 + patch).
+val shelfVersionName = (findProperty("versionName") as String?) ?: "2.1.1"
+val shelfVersionCode = ((findProperty("versionCode") as String?) ?: "20101").toInt()
 
 // -Ppreview builds "Shelf Preview" (app.shelf.preview), which installs beside the released app for trying changes.
 val preview = providers.gradleProperty("preview").isPresent

@@ -3923,9 +3923,23 @@ def create_app(cfg: Config, start_scanner: bool = True) -> FastAPI:
             return
         hub = hubs.get(user.id)
         if hub is None:
-            hub = hubs[user.id] = Hub(on_change=lambda event, track, device, u=user.id: hooks.emit(
-                event, {"track": webhooks.track_json(track), "device": device}, u))
+            hub = hubs[user.id] = make_hub(user.id)
         await hub.serve(ws)
+
+    plugin_cues = plugin_seams.Cues()
+
+    def make_hub(user_id: int) -> Hub:
+        """A person's Connect hub: what plays tells the webhooks, and plugins when something starts."""
+        def on_play(track, device, context):
+            started = plugin_cues.playing(user_id, (track or {}).get("id"), context)
+            if started is not None:  # looking things up is the database's work: off the event loop
+                asyncio.get_running_loop().run_in_executor(
+                    None, plugin_events.play_started, user_id, started, context, track, device)
+        return Hub(on_change=lambda event, track, device: hooks.emit(
+                       event, {"track": webhooks.track_json(track), "device": device}, user_id),
+                   on_play=on_play)
+
+    app.state.make_hub = make_hub
 
     def _id_list(text: str) -> list[int]:
         return [int(x) for x in text.split(",") if x.strip().isdigit()]
@@ -4317,6 +4331,11 @@ def create_app(cfg: Config, start_scanner: bool = True) -> FastAPI:
             hub, loop = hubs.get(user_id), getattr(app.state, "loop", None)
             if hub is not None and loop is not None:  # nobody has Shelf open: nothing to show it on
                 asyncio.run_coroutine_threadsafe(hub.notice_all(text), loop)
+
+        def overlay(self, user_id: int, plugin: str, page: str) -> None:
+            hub, loop = hubs.get(user_id), getattr(app.state, "loop", None)
+            if hub is not None and loop is not None:
+                asyncio.run_coroutine_threadsafe(hub.overlay(plugin, page), loop)
 
     def _plugins_dev() -> bool:
         with db() as conn:

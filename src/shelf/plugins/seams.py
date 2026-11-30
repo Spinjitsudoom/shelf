@@ -11,6 +11,8 @@ from __future__ import annotations
 import logging
 import queue
 import threading
+import time
+import urllib.parse
 from concurrent.futures import ThreadPoolExecutor
 
 from .host import Host
@@ -98,8 +100,70 @@ class Events:
             except Exception:
                 log.exception("Delivering an event to %s", key)
 
+    def play_started(self, user_id: int, started: dict, context: dict | None, track: dict | None, device: str) -> None:
+        """play.started, for an album, playlist or artist that just started (see Cues): with the
+        item as the apps get it, or nothing when this person may not see it."""
+        kind, value = next(iter(started.items()))
+        if kind == "album":
+            item = self.library.album(value, tracks=False)
+        elif kind == "playlist":
+            item = self.library.playlist_for(user_id, value)
+        else:
+            item = {"name": value}
+        song = self.library.song((track or {}).get("id"))
+        if item is None or song is None:
+            return
+        label = str((context or {}).get("label") or "")[:200]
+        self.send("play.started", {"from": started, "label": label, "item": item, "song": song, "device": device}, user_id)
+
     def on_job(self, key: str, hook) -> None:
         """Run a job that waits for an event (the scheduler, jobs.py, sets this)."""
+
+
+# ---------- cues: when something starts playing ----------
+
+def played_from(context) -> dict | None:
+    """What the music is playing from, from the apps' context ({"label", "href"}): {"album": id},
+    {"playlist": id} or {"artist": name}, or None for anything else (a mix, search, radio…)."""
+    href = context.get("href") if isinstance(context, dict) else None
+    if not isinstance(href, str) or not href.startswith("#/"):
+        return None
+    kind, _, rest = href[2:].split("?", 1)[0].partition("/")
+    if kind in ("album", "playlist"):
+        return {kind: int(rest)} if rest.isdigit() else None
+    if kind == "artist":
+        name = urllib.parse.unquote(rest).strip()
+        return {"artist": name} if name and "/" not in rest else None
+    return None
+
+
+class Cues:
+    """Decides when an album, playlist or artist *starts* (play.started), from the songs the
+    playing device starts: when the music comes from something else than the last song did, or
+    when a new song of the same thing starts after QUIET seconds of nothing new playing. The
+    next song of a playlist, or the same song resumed, isn't a start."""
+
+    QUIET = 600
+
+    def __init__(self, clock=time.monotonic):
+        self._clock = clock
+        self._last: dict[int, tuple] = {}   # user id -> (href, track id, when)
+        self._lock = threading.Lock()
+
+    def playing(self, user_id: int, track_id, context) -> dict | None:
+        href = context.get("href") if isinstance(context, dict) else None
+        now = self._clock()
+        with self._lock:
+            before = self._last.get(user_id)
+            self._last[user_id] = (href, track_id, now)
+        started = played_from(context)
+        if started is None:
+            return None
+        if before is None or before[0] != href:
+            return started
+        if track_id != before[1] and now - before[2] > self.QUIET:
+            return started
+        return None
 
 
 # ---------- what plugins hand back, checked ----------

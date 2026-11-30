@@ -1,5 +1,13 @@
 [
   {
+    "version": "2.1.1",
+    "date": "2026-11-30",
+    "new": [
+      {"title": "Plugin effects on cue", "text": "A plugin can now play its moment by itself when an album, playlist or artist starts, however you started it. The Flip Side uses this: give a playlist its own effect, and the storm rolls in whenever that playlist starts. It plays on the device that’s playing, only while Shelf is on screen, and plugins ask before doing it."}
+    ],
+    "fixed": []
+  },
+  {
     "version": "2.1.0",
     "date": "2026-11-30",
     "new": [

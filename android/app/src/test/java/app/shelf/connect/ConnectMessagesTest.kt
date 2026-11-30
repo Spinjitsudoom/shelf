@@ -32,6 +32,9 @@ class ConnectMessagesTest {
         assertEquals(Incoming.Release, parseIncoming("""{"type":"release"}"""))
         assertEquals(Incoming.Duplicate, parseIncoming("""{"type":"duplicate"}"""))
         assertEquals(Incoming.Notice("Hi"), parseIncoming("""{"type":"notice","text":"Hi"}"""))
+        assertEquals(Incoming.Overlay("flip-side", "overlay.html"), parseIncoming("""{"type":"overlay","plugin":"flip-side","page":"overlay.html"}"""))
+        assertNull(parseIncoming("""{"type":"overlay","plugin":"x","page":"../admin"}"""))
+        assertNull(parseIncoming("""{"type":"overlay","page":"o.html"}"""))
         assertNull(parseIncoming("""{"type":"something new"}"""))
         assertNull(parseIncoming("not json"))
     }

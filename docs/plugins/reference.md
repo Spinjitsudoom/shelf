@@ -1,4 +1,4 @@
-# Shelf plugin toolkit 1.1: reference
+# Shelf plugin toolkit 1.2: reference
 
 Generated from the toolkit's code by `python -m shelf.plugins.reference`; the guide
 (guide.md) explains how the pieces fit together.
@@ -38,6 +38,9 @@ A plugin's hooks. Make one at the top of plugin.py: `plugin = Plugin()`.
 Run when something happens: song.played, song.started, song.paused, song.skipped,
 song.liked, playlist.changed, user.signed_in (for each person who turned the plugin
 on), or library.scanned (once, for the server). The function gets (ctx, data).
+Since toolkit 1.2, play.started: an album, playlist or artist starts playing, with
+data {"from": {"album": id} | {"playlist": id} | {"artist": name}, "label", "item" (the
+album, playlist or {"name"} as the apps get it), "song", "device"}.
 
 ### `@plugin.home_row(title: 'str')`
 
@@ -82,7 +85,7 @@ Once for the server, or with per_person=True once for each person who turned it 
 
 ### Events
 
-For each person who turned the plugin on: `song.played`, `song.started`, `song.paused`, `song.skipped`, `song.liked`, `playlist.changed`, `user.signed_in`.
+For each person who turned the plugin on: `song.played`, `song.started`, `play.started`, `song.paused`, `song.skipped`, `song.liked`, `playlist.changed`, `user.signed_in`.
 
 For the server: `library.scanned`.
 
@@ -175,6 +178,12 @@ A new playlist of this person's, with these songs.
 #### `ctx.actions.message(text: 'str')`
 
 A short message on this person's open Shelf apps (no phone notification).
+
+#### `ctx.actions.overlay(page: 'str')`
+
+One of the plugin's pages, played over the app on the device this person is playing on,
+if Shelf is on its screen (toolkit 1.2). Taps go through it; it ends with
+parent.postMessage("shelf:overlay-done", "*"). Shelf plays at most one a minute.
 
 ### `ctx.store` and `ctx.shared_store`
 

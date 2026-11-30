@@ -28,9 +28,9 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass, field
 
-TOOLKIT = "1.1"
+TOOLKIT = "1.2"
 
-PERSONAL_EVENTS = ("song.played", "song.started", "song.paused", "song.skipped", "song.liked", "playlist.changed", "user.signed_in")
+PERSONAL_EVENTS = ("song.played", "song.started", "play.started", "song.paused", "song.skipped", "song.liked", "playlist.changed", "user.signed_in")
 SERVER_EVENTS = ("library.scanned",)
 METHODS = ("GET", "POST", "PUT", "PATCH", "DELETE")
 LINKS = ("album", "artist", "playlist", "song", "page", "route")
@@ -80,7 +80,10 @@ class Plugin:
     def on(self, event: str):
         """Run when something happens: song.played, song.started, song.paused, song.skipped,
         song.liked, playlist.changed, user.signed_in (for each person who turned the plugin
-        on), or library.scanned (once, for the server). The function gets (ctx, data)."""
+        on), or library.scanned (once, for the server). The function gets (ctx, data).
+        Since toolkit 1.2, play.started: an album, playlist or artist starts playing, with
+        data {"from": {"album": id} | {"playlist": id} | {"artist": name}, "label", "item" (the
+        album, playlist or {"name"} as the apps get it), "song", "device"}."""
         if event not in PERSONAL_EVENTS + SERVER_EVENTS:
             raise ValueError(f"There's no event {event!r}: use one of {', '.join(PERSONAL_EVENTS + SERVER_EVENTS)}")
         return lambda fn: self._add("event", event, fn)

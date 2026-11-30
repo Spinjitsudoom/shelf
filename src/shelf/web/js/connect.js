@@ -11,6 +11,7 @@
 
 import { settings } from "./settings.js";
 import { toast } from "./util.js";
+import { showOverlay } from "./overlay.js";
 
 const ID_KEY = "shelf-device-id";
 
@@ -209,6 +210,14 @@ export class Controller extends EventTarget {
         break;
       case "notice":
         toast(msg.text);
+        break;
+      case "overlay":
+        // A plugin's overlay on cue (something started playing here). Only while Shelf is on
+        // screen: a hidden tab skips it rather than saving it for later.
+        if (document.visibilityState === "visible" && typeof msg.plugin === "string"
+            && typeof msg.page === "string" && !msg.page.includes("..")) {
+          showOverlay(`/plugins/${encodeURIComponent(msg.plugin)}/${msg.page.split("/").map(encodeURIComponent).join("/")}`);
+        }
         break;
     }
   }

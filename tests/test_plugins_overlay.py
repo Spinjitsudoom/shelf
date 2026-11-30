@@ -1,5 +1,6 @@
 """Toolkit 1.1: a menu entry can answer with an overlay page and a screen to open underneath."""
 import shelf.plugins
+import shelf.plugins.manifest
 from shelf.plugins import seams
 
 
@@ -35,5 +36,5 @@ def test_open_kinds():
         assert answer({"open": bad}) == {}, bad
 
 
-def test_toolkit_is_1_1():
-    assert shelf.plugins.TOOLKIT == "1.1"
+def test_toolkit_has_overlays():
+    assert shelf.plugins.manifest.toolkit_fits(">=1.1", shelf.plugins.TOOLKIT)

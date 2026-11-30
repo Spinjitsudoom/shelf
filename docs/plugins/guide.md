@@ -205,6 +205,32 @@ def play(ctx, album):
 - Also send `page`. Apps from before toolkit 1.1 don't know overlays, so they open that page
   instead.
 
+### Overlays on cue (toolkit 1.2)
+
+An overlay can also play by itself when an album, playlist or artist starts playing, however it
+was started (its page, search, a queue, another device). Listen for `play.started` and call
+`ctx.actions.overlay`:
+
+```python
+@plugin.on("play.started")
+def started(ctx, data):
+    # data: {"from": {"playlist": 3}, "label": "Night drive", "item": {...the playlist...},
+    #        "song": {...}, "device": "Pixel 8"}
+    if data["from"].get("playlist") in ctx.store.get("chosen", []):
+        ctx.actions.overlay("overlay.html")
+```
+
+- `from` is `{"album": id}`, `{"playlist": id}` or `{"artist": "name"}`. `item` is that album,
+  playlist or `{"name": …}` as the apps get it. Nothing else (mixes, radio, search) is a start.
+- It fires when the music starts coming from something new, or when the same thing is played
+  again after ten quiet minutes. The next song of a playlist, or resuming, isn't a start.
+- The overlay plays on the device that's playing, only if Shelf is on its screen (otherwise
+  it's skipped, not saved for later). It isn't opened under an `open` screen: the person stays
+  where they are. Shelf plays at most one overlay a minute for each person.
+- **Ask first.** Overlays by themselves can surprise people, and flashing can hurt. Play them only
+  for things the person chose, and give them a setting to turn it off.
+- A plugin that listens for `play.started` needs toolkit 1.2: write `toolkit = ">=1.2, <2"`.
+
 ### Events
 
 ```python
@@ -270,7 +296,7 @@ Every hook gets `ctx`:
 - `ctx.library`: songs, albums, artists, search, and this person's plays, Favourites and
   playlists.
 - `ctx.actions`: make a playlist, add to one, like a song, send a message to the person's open
-  apps.
+  apps, play an overlay (toolkit 1.2).
 - `ctx.http`: a small web client with a time limit.
 - `ctx.log`: lines for the admin's log.
 - `ctx.files` is the plugin's own folder. `ctx.now` is the time. `ctx.random` gives random
@@ -351,6 +377,7 @@ goes in as a pull request.
 
 ## Toolkit versions
 
-This is toolkit **1.1**. It added overlays and `open` to menu entries. New hooks and fields
+This is toolkit **1.2**. 1.1 added overlays and `open` to menu entries; 1.2 added
+`play.started` and `ctx.actions.overlay`. New hooks and fields
 keep it at 1.x, so a plugin written for 1.0 keeps working. Anything changed or removed would make it 2.0, and Shelf only loads a plugin whose
 `toolkit` range includes its own version. Write `toolkit = ">=1.0, <2"`.

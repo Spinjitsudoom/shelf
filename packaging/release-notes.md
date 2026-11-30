@@ -1,8 +1,12 @@
-## Shelf 2.1.0: plugin overlays
+## Shelf 2.1.1: plugin effects on cue
+
+**A plugin's moment can now play by itself.** When an album, playlist or artist starts playing, however you started it, a plugin can play its overlay over Shelf without a menu tap. The Flip Side 0.3.0 uses this: give a playlist its own effect once, and the storm rolls in whenever that playlist starts. It plays on the device that's playing, only while Shelf is on screen, and never more than once a minute. As before, taps go straight through and its ✕ ends it. For plugin writers this is toolkit 1.2: the `play.started` event and `ctx.actions.overlay` (see "Overlays on cue" in the [plugin guide](https://github.com/Spinjitsudoom/shelf/blob/main/docs/plugins/guide.md)).
+
+## Also new since 2.0: plugin overlays (2.1.0)
 
 **Plugins can play a short moment over Shelf itself.** A plugin's menu entry can now open an album, playlist or artist and play a short moment over it: a storm, a reveal, a celebration. The moment then fades away and leaves Shelf's own screen. You can keep using Shelf while it plays, because taps and scrolling go straight through. Press its ✕ to end it early. This works in the web app, the desktop players, Shelf Lite and the Android app. For plugin writers, this is toolkit 1.1 (see "Overlays" in the [plugin guide](https://github.com/Spinjitsudoom/shelf/blob/main/docs/plugins/guide.md)). Plugins written for 1.0 keep working.
 
-## Also in 2.1.0: an important fix for the watch folder
+## Also since 2.0: an important fix for the watch folder (2.1.0)
 
 **If you use a watch folder, update.** Until now, the watch folder deleted a song when Shelf couldn't read its tags, or when the library already had a file with its name and size. And if the watch folder was (or was inside, or held) a music folder, it renamed each song and then deleted it as a "copy" of itself, emptying the folder within minutes. Now the watch folder never deletes anything: those songs stay where they are. A watch folder that overlaps a music folder is left alone (checked every time, not only when it's set). In Admin, make sure your watch folder is a folder of its own, outside your music folders.
 
