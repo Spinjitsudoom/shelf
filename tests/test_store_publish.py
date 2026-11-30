@@ -100,10 +100,49 @@ def test_publish_lists_icon_tags_and_owner(repo):
 def test_owner_is_kept_on_update_and_defaults_to_store_owner(repo):
     publish.publish(repo, BASE, today=DAY)  # no pull request: the store owner
     bump_version(repo, "song-of-the-day", "1.0.1")
-    publish.publish(repo, BASE, today=DAY, submitters={"song-of-the-day": "someone-else"})
+    publish.publish(repo, BASE, today=DAY, submitters={"song-of-the-day": "spinjitsudoom"})  # GitHub logins ignore case
     [e] = json.loads((repo / "index.json").read_text())["plugins"]
     assert e["author"] == "Spinjitsudoom" and e["official"] is True
     assert e["icon"].endswith("/icons/song-of-the-day-1.0.1.png")
+    assert json.loads((repo / "owners.json").read_text()) == {"song-of-the-day": "Spinjitsudoom"}
+
+
+def test_someone_elses_new_version_is_refused_not_given_to_the_owner(repo):
+    publish.publish(repo, BASE, today=DAY, submitters={"song-of-the-day": "Marlow-Dev"})
+    bump_version(repo, "song-of-the-day", "1.0.1")
+    with pytest.raises(publish.PublishError, match="song-of-the-day belongs to Marlow-Dev, but tapedeck sent 1.0.1"):
+        publish.publish(repo, BASE, today=DAY, submitters={"song-of-the-day": "tapedeck"})
+    assert json.loads((repo / "owners.json").read_text()) == {"song-of-the-day": "Marlow-Dev"}
+    assert [v["version"] for v in json.loads((repo / "index.json").read_text())["plugins"][0]["versions"]] == ["1.0.0"]
+    publish.publish(repo, BASE, today=DAY, submitters={"song-of-the-day": "marlow-dev"})
+    assert json.loads((repo / "owners.json").read_text()) == {"song-of-the-day": "Marlow-Dev"}  # kept as first written
+
+
+def test_tags_are_published_normalised(repo):
+    toml = repo / "plugins" / "song-of-the-day" / "plugin.toml"
+    toml.write_text(toml.read_text().replace('tags = ["home"]',
+                    'tags = ["Last FM", "  Home", "home", "last_fm", "a", "b", "c", "d", 7]'))
+    publish.publish(repo, BASE, today=DAY)
+    [e] = json.loads((repo / "index.json").read_text())["plugins"]
+    assert e["tags"] == ["last-fm", "home", "a", "b", "c"]
+
+
+def test_the_settings_it_asks_for_are_listed_by_label(repo):
+    toml = repo / "plugins" / "song-of-the-day" / "plugin.toml"
+    toml.write_text(toml.read_text() + '\n[[server_settings]]\nkey = "api_key"\nlabel = " API key "\ntype = "secret"\n')
+    publish.publish(repo, BASE, today=DAY)
+    [e] = json.loads((repo / "index.json").read_text())["plugins"]
+    assert e["settings"] == ["Don't pick songs I played in the last"]
+    assert e["server_settings"] == ["API key"]
+    (repo / "plugins" / "song-of-the-day").rename(repo / "plugins" / "x")
+    shutil.rmtree(repo / "plugins" / "x")
+    dest = repo / "plugins" / "plain"
+    dest.mkdir()
+    (dest / "plugin.toml").write_text('id = "plain"\nname = "P"\nversion = "1.0.0"\nauthor = "a"\ntoolkit = ">=1.0"\n')
+    (dest / "icon.png").write_bytes(png())
+    publish.publish(repo, BASE, today=DAY)
+    plain = next(p for p in json.loads((repo / "index.json").read_text())["plugins"] if p["id"] == "plain")
+    assert plain["settings"] == [] and plain["server_settings"] == []
 
 
 def test_a_missing_icon_is_refused(repo):
@@ -112,6 +151,7 @@ def test_a_missing_icon_is_refused(repo):
         publish.publish(repo, BASE, today=DAY)
 
 
-def test_an_empty_submitter_means_the_store_owner(repo):
-    publish.publish(repo, BASE, today=DAY, submitters={"song-of-the-day": ""})
-    assert json.loads((repo / "owners.json").read_text()) == {"song-of-the-day": "Spinjitsudoom"}
+def test_a_pull_request_whose_sender_is_unknown_is_refused(repo):
+    with pytest.raises(publish.PublishError, match="song-of-the-day: can't tell who sent it"):
+        publish.publish(repo, BASE, today=DAY, submitters={"song-of-the-day": ""})
+    assert not (repo / "owners.json").exists()

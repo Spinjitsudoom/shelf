@@ -71,3 +71,16 @@ def test_the_pull_requests_manifests_are_read_from_a_data_folder(store, tmp_path
     plugin(data.parent / data.name, "old", "1.0.0")  # lands in data/plugins/old
     ok, md = review.review(store, ["old"], "marlow", plugins_dir=data / "plugins")
     assert not ok and "Version 1.0.0 of `old` is already published" in md
+
+
+def test_owner_and_sender_are_matched_without_regard_to_case(store):
+    plugin(store, "old", "1.1.0", tags=["vinyl"])
+    ok, md = review.review(store, ["old"], "MARLOW")
+    assert ok and "Sent by @MARLOW (owner of `old`)" in md
+
+
+def test_tags_are_reported_as_they_will_be_published(store):
+    plugin(store, "fresh", tags=["Last FM", "  Lyrics", "lyrics", "last_fm", "a", "b", "c", "d"])
+    ok, md = review.review(store, ["fresh"], "tapedeck")
+    assert ok and "- Tags: last-fm, lyrics, a, b, c\n" in md
+    assert "New tag: last-fm" in md and "New tag: lyrics" not in md and "Last FM" not in md and "New tag: d" not in md

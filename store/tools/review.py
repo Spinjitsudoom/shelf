@@ -23,11 +23,12 @@ from pathlib import Path
 STORE_OWNER = "Spinjitsudoom"
 
 
-def _who_sent():
-    spec = importlib.util.spec_from_file_location("store_submitter", Path(__file__).with_name("submitter.py"))
+def _sibling(name: str):
+    """Another of the store's tools, from this same folder (the base branch's, never the pull request's)."""
+    spec = importlib.util.spec_from_file_location(f"store_{name}", Path(__file__).with_name(f"{name}.py"))
     mod = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(mod)
-    return mod.who_sent
+    return mod
 
 
 def _json(path: Path, default):
@@ -42,6 +43,7 @@ def review(root: Path, changed_ids: list[str], sender: str, store_owner: str = S
     for p in listed.values():
         known_tags.update(p.get("tags", []))
     plugins_dir = plugins_dir or root / "plugins"
+    normal_tags = _sibling("publish").normal_tags
     ok = True
     lines = []
     if not sender:
@@ -50,7 +52,7 @@ def review(root: Path, changed_ids: list[str], sender: str, store_owner: str = S
         owner = owners.get(pid) or (store_owner if pid in listed else None)
         if owner is None:
             lines.append(f"- Sent by @{sender} (new plugin: {sender} will own `{pid}`)")
-        elif owner == sender:
+        elif owner.lower() == sender.lower():  # GitHub logins ignore case
             lines.append(f"- Sent by @{sender} (owner of `{pid}`)")
         else:
             ok = False
@@ -63,7 +65,7 @@ def review(root: Path, changed_ids: list[str], sender: str, store_owner: str = S
         if version and any(v.get("version") == version for v in listed.get(pid, {}).get("versions", [])):
             ok = False
             lines.append(f"- Version {version} of `{pid}` is already published: change `version` in plugin.toml")
-        tags = [t for t in m.get("tags", []) if isinstance(t, str)]
+        tags = normal_tags(m.get("tags"))  # as they'll be published
         if tags:
             lines.append(f"- Tags: {', '.join(tags)}")
             lines += [f"  - New tag: {t}" for t in tags if t not in known_tags]
@@ -71,7 +73,7 @@ def review(root: Path, changed_ids: list[str], sender: str, store_owner: str = S
 
 
 if __name__ == "__main__":
-    who_sent = _who_sent()
+    who_sent = _sibling("submitter").who_sent
     sender = who_sent({"user": {"login": os.environ.get("PR_AUTHOR", "")}, "body": os.environ.get("PR_BODY", "")})
     args = sys.argv[1:]
     plugins = None

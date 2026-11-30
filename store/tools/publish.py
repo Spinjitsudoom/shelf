@@ -27,6 +27,7 @@ from pathlib import Path
 ID = re.compile(r"^[a-z0-9][a-z0-9-]{0,62}$")
 VERSION = re.compile(r"^\d+(\.\d+){0,2}$")
 SKIP_DIRS = {"__pycache__", "tests", ".git", ".github"}
+TAGS_MAX = 5
 
 
 class PublishError(Exception):
@@ -45,6 +46,30 @@ def files_of(folder: Path) -> list[Path]:
             continue
         out.append(p)
     return out
+
+
+def normal_tags(raw) -> list[str]:
+    """plugin.toml's tags as the store keeps them, the way Shelf reads them (shelf.plugins.manifest.normal_tag):
+    lowercase, trimmed, runs of spaces and underscores as one dash; duplicates and non-words dropped, at most 5."""
+    out = []
+    for t in raw if isinstance(raw, list) else []:
+        if not isinstance(t, str):
+            continue
+        t = re.sub(r"[ _]+", "-", t.strip().lower())
+        if t and t not in out:
+            out.append(t)
+    return out[:TAGS_MAX]
+
+
+def labels(raw) -> list[str]:
+    """The labels of a [[settings]] or [[server_settings]] list, for the store page's details."""
+    return [f["label"].strip() for f in raw if isinstance(f, dict) and isinstance(f.get("label"), str)
+            and f["label"].strip()] if isinstance(raw, list) else []
+
+
+def same_login(a: str, b: str) -> bool:
+    """GitHub logins ignore case."""
+    return a.lower() == b.lower()
 
 
 def build_zip(folder: Path) -> bytes:
@@ -79,8 +104,10 @@ def publish(root: Path, base_url: str, today: str | None = None, submitters: dic
             store_owner: str = "Spinjitsudoom") -> list[str]:
     """Bring zips/, icons/, owners.json and index.json up to date with plugins/. Returns what was newly published.
 
-    submitters maps a plugin id to the login that sent it (from the merged pull request). The first
-    sender owns an id for good; with no pull request the store owner does.
+    submitters maps a plugin id to the login that sent it (from the merged pull request; "" when
+    there was a pull request but its sender can't be told, which is refused). The first sender
+    owns an id for good, kept as first written; with no pull request the store owner does. A new
+    version sent by anyone but the id's owner is refused.
     """
     today = today or dt.date.today().isoformat()
     index_path = root / "index.json"
@@ -102,24 +129,34 @@ def publish(root: Path, base_url: str, today: str | None = None, submitters: dic
         entry = listed.setdefault(m["id"], {"id": m["id"], "versions": []})
         entry.update(name=m["name"], author=m["author"], summary=m.get("summary", ""),
                      what_it_uses=m.get("what_it_uses", ""), homepage=m.get("homepage", ""),
-                     tags=list(m.get("tags", [])))
+                     tags=normal_tags(m.get("tags")), settings=labels(m.get("settings")),
+                     server_settings=labels(m.get("server_settings")))
         have = next((v for v in entry["versions"] if v["version"] == m["version"]), None)
         if have:
             if have["sha256"] != sha:
                 raise PublishError(f"{m['id']} {m['version']} is already published with other files: change its version in plugin.toml")
             continue
+        if m["id"] in submitters:
+            sender = submitters[m["id"]]
+            if not sender:
+                raise PublishError(f"{m['id']}: can't tell who sent it (the pull request has no known sender); "
+                                   "set its owner in owners.json by hand, then run Publish again")
+            owner = owners.get(m["id"])
+            if owner and not same_login(owner, sender):
+                raise PublishError(f"{m['id']} belongs to {owner}, but {sender} sent {m['version']}: "
+                                   "only its owner can send new versions (or change owners.json by hand)")
         (root / "zips" / name).write_bytes(data)
         (root / "icons").mkdir(exist_ok=True)
         icon_name = f"{m['id']}-{m['version']}.png"
         shutil.copyfile(folder / "icon.png", root / "icons" / icon_name)
         entry["icon"] = f"{base}/icons/{icon_name}"
-        owners.setdefault(m["id"], submitters.get(m["id"]) or store_owner)
+        owners.setdefault(m["id"], submitters.get(m["id"], store_owner))
         entry["versions"].append({"version": m["version"], "toolkit": m["toolkit"], "url": f"{base}/zips/{name}",
                                   "sha256": sha, "size": len(data), "published": today})
         new.append(f"{m['id']} {m['version']}")
     for pid, entry in listed.items():
         login = owners.get(pid, store_owner)
-        entry.update(author=login, author_avatar=f"https://github.com/{login}.png", official=login == store_owner)
+        entry.update(author=login, author_avatar=f"https://github.com/{login}.png", official=same_login(login, store_owner))
     owners_path.write_text(json.dumps(dict(sorted(owners.items())), indent=2) + "\n")
     index["plugins"] = sorted(listed.values(), key=lambda p: p["id"])
     index_path.write_text(json.dumps(index, indent=2, ensure_ascii=False) + "\n")
@@ -136,7 +173,7 @@ if __name__ == "__main__":
     args = ap.parse_args()
     try:
         done = publish(Path(args.root), args.base_url,
-                       submitters=dict(s.split("=", 1) for s in args.submitter if "=" in s and s.split("=", 1)[1]), store_owner=args.store_owner)
+                       submitters=dict(s.split("=", 1) for s in args.submitter if "=" in s), store_owner=args.store_owner)
     except PublishError as e:
         print(f"::error::{e}")
         sys.exit(1)
