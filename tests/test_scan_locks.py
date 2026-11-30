@@ -10,6 +10,7 @@ from shelf.db import init_db
 
 
 def test_others_can_write_while_a_scan_reads_tags(tmp_path, library, monkeypatch):
+    """No lock is held while a file is read, however long one file takes (5-11 s on a slow share)."""
     cfg = Config(music_dirs=[library], data_dir=tmp_path / "data", password="x", online_lyrics=False,
                  music_videos=False, artist_info=False, analyze_tempo=False)
     cfg.data_dir.mkdir(parents=True)
@@ -30,7 +31,6 @@ def test_others_can_write_while_a_scan_reads_tags(tmp_path, library, monkeypatch
         return real(path)
 
     monkeypatch.setattr(scanner, "read_tags", slow_tags)
-    monkeypatch.setattr(scanner, "HOLD_WRITES", 0)  # save after every song here, so the probe always gets in
     result = scanner.scan(cfg)
     assert result.added == 4
     assert blocked == []

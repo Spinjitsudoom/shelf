@@ -76,11 +76,34 @@ def _walk(roots: list[Path]):
                     yield p, st.st_mtime, st.st_size
 
 
-# A scan saves what it has at least this often (seconds), as well as every 200 songs. Between
-# saves it holds the database's write lock, and reading tags off a network share can take a
-# second a song: nothing else could write (a like, a setting, installing a plugin) and those
-# failed with "database is locked" after waiting 30 s.
+# A scan reads songs' tags with no lock held, and writes what it read in one quick step at
+# least this often (seconds), or every 200 songs. Reading a file off a network share can take
+# several seconds: while a write was open nothing else could write (a like, a setting,
+# installing a plugin), and those failed with "database is locked" after waiting 30 s.
 HOLD_WRITES = 0.5
+
+
+def _write_track(conn: sqlite3.Connection, values: dict) -> None:
+    """Insert a song, or update it keeping what's still true of unchanged audio."""
+    cols = ", ".join(values)
+    marks = ", ".join(f":{k}" for k in values)
+    # Loudness from tags wins; otherwise keep an earlier measurement if the audio is unchanged.
+    same = "tracks.mtime = excluded.mtime AND tracks.size = excluded.size"
+    special = {
+        "lufs": f"CASE WHEN excluded.loud_checked = 1 THEN excluded.lufs WHEN {same} THEN tracks.lufs END",
+        "peak": f"CASE WHEN excluded.loud_checked = 1 THEN excluded.peak WHEN {same} THEN tracks.peak END",
+        "loud_checked": f"CASE WHEN excluded.loud_checked = 1 THEN 1 WHEN {same} THEN tracks.loud_checked ELSE 0 END",
+        # tempo and key are measured later; keep them while the audio is unchanged
+        "bpm": f"CASE WHEN {same} THEN tracks.bpm END",
+        "musical_key": f"CASE WHEN {same} THEN tracks.musical_key END",
+        "rhythm_checked": f"CASE WHEN {same} THEN tracks.rhythm_checked ELSE 0 END",
+        "cutoff": f"CASE WHEN {same} THEN tracks.cutoff END",
+        "cutoff_checked": f"CASE WHEN {same} THEN tracks.cutoff_checked ELSE 0 END",
+        "fp": f"CASE WHEN {same} THEN tracks.fp END",
+        "fp_checked": f"CASE WHEN {same} THEN tracks.fp_checked ELSE 0 END",
+    }
+    updates = ", ".join(f"{k} = {special.get(k, f'excluded.{k}')}" for k in values if k not in ("path", "added_at"))
+    conn.execute(f"INSERT INTO tracks ({cols}) VALUES ({marks}) ON CONFLICT(path) DO UPDATE SET {updates}", values)
 
 
 def scan(cfg: Config, progress=None) -> ScanResult:
@@ -101,8 +124,19 @@ def scan(cfg: Config, progress=None) -> ScanResult:
         full_rescan = get_meta(conn, "scan_version") != SCAN_VERSION
         seen: set[str] = set()
         now = time.time()
-        batch = 0
-        writing_since = None  # when this batch's first song was written (the write lock is held from then)
+        pending: list[dict] = []   # read, not yet written
+        reading_since = time.monotonic()
+
+        def flush() -> None:
+            nonlocal reading_since
+            for values in pending:
+                _write_track(conn, values)
+            conn.commit()  # the write lock is held only for these writes
+            pending.clear()
+            reading_since = time.monotonic()
+            if progress:
+                progress(result.added + result.updated)
+
         for path, mtime, size in _walk(live_roots):
             key = str(path)
             seen.add(key)
@@ -116,7 +150,7 @@ def scan(cfg: Config, progress=None) -> ScanResult:
             disc_no = info.disc_no
             if disc_no is None and _DISC_DIR.match(path.parent.name.strip()):
                 disc_no = int(re.search(r"\d+", path.parent.name).group())
-            values = dict(
+            pending.append(dict(
                 path=key, mtime=mtime, size=size, title=info.title, artist=info.artist,
                 album_artist=info.album_artist, album=info.album or album_dir(path).name,
                 album_key=album_key(path, info.album), track_no=info.track_no,
@@ -127,43 +161,15 @@ def scan(cfg: Config, progress=None) -> ScanResult:
                 has_art=int(info.has_art), bpm=None, musical_key=None, rhythm_checked=0, cutoff=None, cutoff_checked=0,
                 fp=None, fp_checked=0, extra=json.dumps(info.extra) if info.extra else None,
                 added_at=now,
-            )
-            cols = ", ".join(values)
-            marks = ", ".join(f":{k}" for k in values)
-            # Loudness from tags wins; otherwise keep an earlier measurement if the audio is unchanged.
-            same = "tracks.mtime = excluded.mtime AND tracks.size = excluded.size"
-            special = {
-                "lufs": f"CASE WHEN excluded.loud_checked = 1 THEN excluded.lufs WHEN {same} THEN tracks.lufs END",
-                "peak": f"CASE WHEN excluded.loud_checked = 1 THEN excluded.peak WHEN {same} THEN tracks.peak END",
-                "loud_checked": f"CASE WHEN excluded.loud_checked = 1 THEN 1 WHEN {same} THEN tracks.loud_checked ELSE 0 END",
-                # tempo and key are measured later; keep them while the audio is unchanged
-                "bpm": f"CASE WHEN {same} THEN tracks.bpm END",
-                "musical_key": f"CASE WHEN {same} THEN tracks.musical_key END",
-                "rhythm_checked": f"CASE WHEN {same} THEN tracks.rhythm_checked ELSE 0 END",
-                "cutoff": f"CASE WHEN {same} THEN tracks.cutoff END",
-                "cutoff_checked": f"CASE WHEN {same} THEN tracks.cutoff_checked ELSE 0 END",
-                "fp": f"CASE WHEN {same} THEN tracks.fp END",
-                "fp_checked": f"CASE WHEN {same} THEN tracks.fp_checked ELSE 0 END",
-            }
-            updates = ", ".join(
-                f"{k} = {special.get(k, f'excluded.{k}')}" for k in values if k not in ("path", "added_at")
-            )
-            conn.execute(
-                f"INSERT INTO tracks ({cols}) VALUES ({marks}) "
-                f"ON CONFLICT(path) DO UPDATE SET {updates}",
-                values,
-            )
+            ))
             if prev:
                 result.updated += 1
             else:
                 result.added += 1
-            batch += 1
-            writing_since = writing_since or time.monotonic()
-            if batch % 200 == 0 or time.monotonic() - writing_since >= HOLD_WRITES:
-                conn.commit()
-                writing_since = None
-                if progress and batch % 200 == 0:
-                    progress(result.added + result.updated)
+            if len(pending) >= 200 or time.monotonic() - reading_since >= HOLD_WRITES:
+                flush()
+        if pending:
+            flush()
 
         # Remove tracks that vanished, but only under folders that are actually mounted,
         # so an unplugged drive doesn't wipe its part of the library. Tracks outside every
