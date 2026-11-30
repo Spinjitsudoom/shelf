@@ -243,21 +243,24 @@ loginctl enable-linger "$USER"   # keep running when you're logged out
   embedded in the files.
 - If a music folder is missing (an unplugged drive), its tracks are kept, not deleted.
 
-## Plugins (coming soon)
+## Plugins
 
-Shelf is getting plugins: code that runs on your server and adds features, from new Home rows,
-lyrics and cover sources and Autoplay ideas to themes and, later, other music services.
+Plugins add features to Shelf: new Home rows, entries in song, album and playlist menus, lyrics
+and cover sources, Autoplay ideas, colour themes and pages of their own. They run on your server
+and work in every app, the native Android app included, with nothing extra to install on a phone.
 
-- **Each person installs their own.** Anyone can install plugins from the store for themselves
-  (the server keeps one copy of each), from any app, Android included, with nothing extra to
-  install on the phone. Plugins that change things for everyone are an admin's to install.
-- **A reviewed store.** Developers submit plugins to the Shelf plugin store; each one is tested and
-  checked for malicious code before it's listed, and Shelf only installs the exact files that
-  were approved.
-- **For developers:** a documented toolkit, a template, example plugins and a developer mode for
-  trying a plugin on your own server while you build it.
-
-Settings and the admin dashboard already have a Plugins section that will light up when it lands.
+- **Each person installs their own** from the plugin store page (Settings → Plugins → Open the
+  plugin store) and sets them up in Settings → Plugins. The server keeps one copy of each
+  plugin, however many people have it; when the last person removes one, its files go.
+- **Plugins that change things for everyone** (lyrics, covers) are installed by an admin, who
+  can also turn off installing for everyone else (Admin → Plugins).
+- **A reviewed store.** Every plugin in the [Shelf plugin store](https://github.com/Spinjitsudoom/shelf-plugins)
+  was read and tested before it was listed, and Shelf only installs the exact files that were
+  approved (checked by their SHA-256).
+- **For developers:** the [guide](docs/plugins/guide.md), the [toolkit reference](docs/plugins/reference.md),
+  a [starter plugin](plugins/template/my-plugin) and [examples](plugins/examples), plus a
+  developer mode that loads plugins from your server's `plugins-dev` folder and reloads them as
+  you edit. `python -m shelf.plugins.check` checks a plugin the way the store will.
 
 ## Settings
 

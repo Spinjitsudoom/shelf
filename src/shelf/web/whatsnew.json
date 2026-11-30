@@ -1,5 +1,21 @@
 [
   {
+    "version": "2.0.0",
+    "date": "2026-11-30",
+    "new": [
+      {"title": "Plugins", "text": "Plugins add new things to Shelf: rows on Home, entries in song, album and playlist menus, lyrics sources, colour themes and more. They run on your server and work in every app, Android included, with nothing extra to install on your phone."},
+      {"title": "The plugin store", "text": "Find plugins in the new plugin store (Settings → Plugins → Open the plugin store). Every one was read and tested before it was listed. Install the ones you want: they’re yours, on every device, and you set them up in Settings → Plugins."},
+      {"title": "Themes", "text": "A theme plugin recolours Shelf, in light and dark. Install one from the store, then pick it in Settings → Display, on each device."},
+      {"title": "Plugins on your server", "text": "Admin → Plugins shows the plugins on this server, their settings and logs. People can install plugins for themselves (you can turn that off), the server keeps one copy of each, and plugins that change things for everyone, like lyrics sources, are yours to install. Updates can install by themselves.", "admin": true},
+      {"title": "Write your own", "text": "Developer mode loads plugins from the plugins-dev folder and reloads them as you edit. The guide, a starter plugin and four examples are in Shelf’s repository, and the store takes submissions.", "admin": true}
+    ],
+    "fixed": [
+      "Songs you play on Android without a connection now count: they’re sent with their time once you’re back online.",
+      "While Shelf scans a music folder on a network drive, likes, settings and everything else save straight away instead of waiting, or failing with “database is locked”.",
+      "Plugin messages on Android show once, as they arrive."
+    ]
+  },
+  {
     "version": "1.0.13",
     "date": "2026-11-30",
     "new": [

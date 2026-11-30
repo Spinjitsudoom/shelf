@@ -2,7 +2,7 @@
 
 import logging
 
-__version__ = "1.0.13"
+__version__ = "2.0.0"
 
 
 def main() -> None:
