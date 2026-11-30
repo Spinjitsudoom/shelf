@@ -5,6 +5,7 @@ author = "Shelf"
 toolkit = ">=1.0, <2"
 summary = "Looks up lyrics on lyrics.ovh for songs Shelf has none for. On for everyone once the admin turns it on."
 what_it_uses = "The artist and title of songs without lyrics, sent to lyrics.ovh."
+tags = ["lyrics"]
 
 [[server_settings]]
 key = "online"

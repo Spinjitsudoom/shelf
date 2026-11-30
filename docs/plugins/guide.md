@@ -59,6 +59,7 @@ toolkit = ">=1.0, <2"             # the toolkit versions it works with
 summary = "A song from your shelf you haven't heard in a while, on Home."
 what_it_uses = "The songs you've played lately, to pick one you haven't."
 homepage = "https://github.com/you/song-of-the-day"
+tags = ["home"]                   # one to five, see "Tags" below
 
 [[settings]]                      # each person's own settings
 key = "skip_recent_days"
@@ -297,12 +298,26 @@ It fails when plugin.toml is wrong, the plugin doesn't load or its tests fail. I
 things a reviewer will look at closely: running programs, raw network connections, files outside
 its folder, and libraries Shelf doesn't carry.
 
+## Its image
+
+Put an `icon.png` in the plugin's folder, next to `plugin.toml`. It's the picture people see in
+the store and in Admin. It must be a PNG, square, at least 256×256 (512×512 is a good size) and
+no bigger than 500 KB. The check fails without it.
+
+## Tags
+
+Add `tags` to `plugin.toml`: one to five, each made of lowercase letters, digits and dashes,
+starting with a letter or digit and at most 20 characters (`home`, `last-fm`). People filter
+the store by them. Pick existing ones on the store's form, or make your own; a new tag is
+approved together with the plugin.
+
 ## Sending it to the store
 
-See the store's [README](../../store/README.md). In short: open a pull request adding
-`plugins/<your-id>/` to the store repository. The check runs on it, the owner reads the code,
-and once it's merged the store builds the zip and lists it. For an update, change `version` and
-open another pull request; a published version never changes.
+Use the form at <https://spinjitsudoom.github.io/my-portfolio/plugins.html> first: sign in with
+GitHub, drop your plugin's folder on it and send. A pull request is the second way (see the
+store's [README](../../store/README.md)): add `plugins/<your-id>/` to the store repository. Either
+way the check runs, the owner reads the code, and once it's accepted the store builds the zip and
+lists it. For an update, change `version` and send it again; a published version never changes.
 
 ## Toolkit versions
 

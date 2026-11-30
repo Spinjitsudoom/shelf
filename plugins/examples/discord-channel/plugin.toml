@@ -5,6 +5,7 @@ author = "Shelf"
 toolkit = ">=1.0, <2"
 summary = "Posts each song you play to a Discord channel of yours."
 what_it_uses = "The title, artist and album of each song you play, sent to the Discord webhook you give it."
+tags = ["sharing", "discord"]
 
 [[settings]]
 key = "webhook_url"

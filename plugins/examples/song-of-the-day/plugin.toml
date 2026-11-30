@@ -5,6 +5,7 @@ author = "Shelf"
 toolkit = ">=1.0, <2"
 summary = "A song from your shelf you haven't heard in a while, on Home. A new one every day."
 what_it_uses = "The songs you've played lately, to pick one you haven't."
+tags = ["home"]
 
 [[settings]]
 key = "skip_recent_days"

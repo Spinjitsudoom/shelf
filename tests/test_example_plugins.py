@@ -51,3 +51,12 @@ def test_the_template_works_in_shelf(client):
     assert "Songs to come back to" in client.get("/plugins/my-plugin/index.html").text
     me = client.get("/api/plugins").json()[0]
     assert me["pages"] == ["index.html"] and me["settings"][0]["key"] == "how_many"
+
+
+def test_every_example_and_the_template_has_an_image_and_tags():
+    from shelf.plugins import manifest
+    folders = [*EXAMPLES.iterdir(), EXAMPLES.parent / "template" / "my-plugin"]
+    assert len(folders) == 5
+    for folder in folders:
+        assert manifest.icon_problem(folder) is None, (folder.name, manifest.icon_problem(folder))
+        assert manifest.read(folder).tags, folder.name

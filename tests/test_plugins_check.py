@@ -28,8 +28,7 @@ def plugin(tmp_path, code, id="checked", tests=None):
 def test_the_examples_pass():
     for folder in [ROOT / "plugins" / "examples" / n for n in ("song-of-the-day", "discord-channel", "lyrics-ovh", "midnight")] + [ROOT / "plugins" / "template" / "my-plugin"]:
         r = check.check(folder, run_tests=False)
-        # Task 2 adds the examples' icon.png and tags; until then those two failures are expected.
-        assert not [f for f in r.failures if "icon.png" not in f and "tags" not in f], r.markdown()
+        assert r.ok, r.markdown()
         assert not [n for n in r.notes if "imports" in n or "calls" in n], r.markdown()
 
 

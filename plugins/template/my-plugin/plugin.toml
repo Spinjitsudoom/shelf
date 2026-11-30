@@ -7,6 +7,7 @@ toolkit = ">=1.0, <2"
 summary = "Your most played songs this week on Home, and a list of songs you mark to come back to."
 # Shown before anyone installs or turns it on: say plainly what it reads and where anything goes.
 what_it_uses = "The songs you've played this week. Nothing leaves your server."
+tags = ["home"]
 homepage = ""
 
 # Each person's own settings (Settings → Plugins, on every app).
