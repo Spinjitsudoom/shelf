@@ -648,7 +648,7 @@ def create_app(cfg: Config, start_scanner: bool = True) -> FastAPI:
         return Path(p) if p else None
 
     watcher = watch.Watcher(_watch_dir, lambda: cfg.music_dirs[0] if cfg.music_dirs else None,
-                            on_filed=lambda n: scanner.trigger())
+                            on_filed=lambda n: scanner.trigger(), music=lambda: list(cfg.music_dirs))
     def _backup_dir() -> Path:
         with session(cfg.db_path) as conn:
             p = get_meta(conn, "backup_dir")
