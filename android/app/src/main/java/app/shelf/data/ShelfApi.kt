@@ -232,6 +232,9 @@ class ShelfApi(private val base: HttpUrl, private val tokenProvider: () -> Strin
     override fun coverUrl(albumId: Int, version: String?, size: Int): String? =
         version?.let { url("api/albums/$albumId/cover?size=$size&v=$it").toString() }
 
+    /** A server-relative address ("/plugins/x/art.png") made whole; images from it carry the sign-in (AppContainer). */
+    fun address(path: String): String = url(path.trimStart('/')).toString()
+
     fun streamUrl(trackId: Int, quality: String): String = url("api/tracks/$trackId/stream?q=$quality").toString()
 
     /** Follow (on) or unfollow an artist: followed artists and their albums make up the Library. */

@@ -35,6 +35,8 @@ class Config:
     analyze_tempo: bool = True
     # Ask GitHub every six hours whether a newer Shelf is out (the admin dashboard says so).
     check_updates: bool = True
+    # Where the Shelf plugin store's list is (plugins/store.py); file:// works too, for testing.
+    plugin_store_url: str = "https://raw.githubusercontent.com/Spinjitsudoom/shelf-plugins/main/index.json"
     # Sign in through a reverse proxy (Authelia, Authentik...): the header it puts the person's
     # name in, and the addresses of the proxy, the only ones believed (see proxyauth.py).
     proxy_user_header: str = ""
@@ -90,6 +92,7 @@ def load_config(path: Path | None = None) -> Config:
     online = env.get("SHELF_ONLINE_LYRICS")
     cfg.analyze_tempo = bool(raw.get("analyze_tempo", True))
     cfg.check_updates = bool(raw.get("check_updates", True))
+    cfg.plugin_store_url = env.get("SHELF_PLUGIN_STORE", raw.get("plugin_store_url", cfg.plugin_store_url))
     cfg.proxy_user_header = env.get("SHELF_PROXY_USER_HEADER", raw.get("proxy_user_header", ""))
     trusted = env.get("SHELF_PROXY_TRUSTED")
     cfg.proxy_trusted = [t for t in (trusted.split(",") if trusted else raw.get("proxy_trusted", [])) if str(t).strip()]

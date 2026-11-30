@@ -41,7 +41,8 @@ class PluginLinks(
  * `cover(albumId, version, size)` gives a cover's address.
  */
 @Composable
-fun PluginRow(row: HomeRow, cover: (Int, String?, Int) -> String?, links: PluginLinks, onUsed: () -> Unit = {}) {
+fun PluginRow(row: HomeRow, cover: (Int, String?, Int) -> String?, links: PluginLinks, onUsed: () -> Unit = {},
+              address: (String) -> String = { it }) {
     val plugin = row.plugin ?: return
     val title = row.title ?: return
     Column {
@@ -72,7 +73,7 @@ fun PluginRow(row: HomeRow, cover: (Int, String?, Int) -> String?, links: Plugin
                 }
             }
             row.cards.isNotEmpty() -> Shelf(row.cards) { c ->
-                CoverCard(c.title, c.subtitle.ifBlank { null }, onClick = { onUsed(); follow(plugin, title, c, links) }) { CardArt(c) }
+                CoverCard(c.title, c.subtitle.ifBlank { null }, onClick = { onUsed(); follow(plugin, title, c, links) }) { CardArt(c, address) }
             }
         }
     }
@@ -91,12 +92,12 @@ private fun follow(plugin: String, title: String, c: PluginCard, links: PluginLi
     }
 }
 
-/** A card's picture, or its first letter on a colour of its own. */
+/** A card's picture (one on the server, "/plugins/…", made whole by `address`), or its first letter on a colour of its own. */
 @Composable
-private fun CardArt(c: PluginCard) {
+private fun CardArt(c: PluginCard, address: (String) -> String) {
     val shape = RoundedCornerShape(8.dp)
     Box(Modifier.fillMaxSize().clip(shape).background(albumColor(null, c.title)), contentAlignment = Alignment.Center) {
         Text(c.title.take(1).uppercase(), style = MaterialTheme.typography.displaySmall, color = Color.White)
-        if (!c.image.isNullOrBlank()) AsyncImage(c.image, null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
+        if (!c.image.isNullOrBlank()) AsyncImage(if (c.image.startsWith("/")) address(c.image) else c.image, null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
     }
 }

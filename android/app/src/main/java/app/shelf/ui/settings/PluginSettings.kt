@@ -51,7 +51,7 @@ import kotlinx.serialization.json.jsonPrimitive
  * Settings → Plugins: the plugins on for this server, each with this person's own switch and a
  * native settings form drawn from the plugin's fields (text, secret, number, switch, choice,
  * multiline). Secrets never come back from the server: a saved one shows as "Saved: type to
- * change it", and leaving it empty keeps it. No plugins (or an older server): "Coming soon".
+ * change it", and leaving it empty keeps it. No plugins (or an older server): a word on where they come from.
  */
 @Composable
 fun PluginSettings(load: suspend () -> List<PluginInfo>, save: suspend (id: String, on: Boolean?, values: Map<String, JsonElement>?) -> PluginInfo,
@@ -68,11 +68,8 @@ fun PluginSettings(load: suspend () -> List<PluginInfo>, save: suspend (id: Stri
     }
     if (items.isEmpty()) {
         Column(Modifier.padding(horizontal = 20.dp, vertical = 10.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text("Plugins", style = MaterialTheme.typography.titleMedium, color = Shelf.colors.ink, modifier = Modifier.weight(1f))
-                Tag("Coming soon")
-            }
-            Text("Add new features to Shelf: plugins run on your server, your admin installs them from the Shelf plugin store, and you turn on and set up the ones you want, here too.",
+            Text("No plugins yet", style = MaterialTheme.typography.titleMedium, color = Shelf.colors.ink)
+            Text("Plugins add new things to Shelf. Your admin installs them from the Shelf plugin store (Admin → Plugins), then you turn on and set up the ones you want, here too.",
                 style = MaterialTheme.typography.bodySmall, color = Shelf.colors.ink2)
         }
         return
@@ -127,8 +124,11 @@ private fun PluginEntry(p: PluginInfo, onSwitch: (Boolean) -> Unit, onSave: (Map
 @OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
 @Composable
 private fun PluginForm(p: PluginInfo, onSave: (Map<String, JsonElement>) -> Unit) {
-    // What's in each field now, as text (switches as "true"/"false").
-    val text = remember(p) {
+    // What's in each field now, as text (switches as "true"/"false"); saveable, so scrolling
+    // Settings far enough to drop this item doesn't lose what was typed.
+    val text = androidx.compose.runtime.saveable.rememberSaveable(p, saver = androidx.compose.runtime.saveable.mapSaver(
+        save = { it.toMap() },
+        restore = { saved -> mutableStateMapOf<String, String>().apply { saved.forEach { (k, v) -> put(k, v as String) } } })) {
         mutableStateMapOf<String, String>().apply {
             p.settings.forEach { f ->
                 val v = p.values[f.key] ?: f.default

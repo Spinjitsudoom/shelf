@@ -1,0 +1,35 @@
+# After the owner merges a reviewed plugin: build its zip from the merged source, take its
+# SHA-256 and list it in index.json, which every Shelf server reads.
+name: Publish
+
+on:
+  push:
+    branches: [main]
+    paths: ["plugins/**"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: publish
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Build zips and index.json
+        run: python tools/publish.py --base-url "https://raw.githubusercontent.com/${{ github.repository }}/main"
+      - name: Commit them
+        run: |
+          git add zips index.json
+          if git diff --cached --quiet; then echo "Nothing new"; exit 0; fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git commit -m "Publish plugins"
+          git push

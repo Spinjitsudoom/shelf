@@ -1,0 +1,211 @@
+"""Check a plugin before it goes to the store (and while writing one):
+
+    python -m shelf.plugins.check path/to/my-plugin
+
+The store's pull-request workflow runs this and posts the report, so the owner's review starts
+from it. It fails (exit 1) when the plugin can't be used: plugin.toml is wrong, the folder isn't
+named after the id, it doesn't load, or its own tests fail. Everything else is a note for the
+reviewer, not a verdict: things a plugin may well need (running programs, reading files
+outside its folder, raw network connections) but that deserve a careful look.
+"""
+
+from __future__ import annotations
+
+import ast
+import subprocess
+import sys
+import traceback
+from dataclasses import dataclass, field
+from pathlib import Path
+
+from . import TOOLKIT, Plugin, manifest as manifests
+
+# What a plugin can import besides the standard library and its own files: what Shelf carries
+# (the Windows server has nothing else; see the design's Constraints).
+BUNDLED = {"fastapi", "starlette", "pydantic", "anyio", "numpy", "PIL", "mutagen", "certifi", "yt_dlp"}
+
+RISKY_MODULES = {
+    "subprocess": "runs other programs",
+    "socket": "opens raw network connections (ctx.http is the usual way)",
+    "ctypes": "calls native code",
+    "pickle": "loads pickled data, which can run code",
+    "marshal": "loads Python bytecode",
+    "multiprocessing": "starts processes",
+    "importlib": "imports modules chosen at run time",
+}
+RISKY_CALLS = {
+    "eval": "runs text as code", "exec": "runs text as code", "compile": "compiles text into code",
+    "__import__": "imports a module chosen at run time",
+    "os.system": "runs a shell command", "os.popen": "runs a shell command",
+    "os.remove": "deletes files", "os.unlink": "deletes files", "os.rmdir": "deletes folders",
+    "shutil.rmtree": "deletes folders", "os.kill": "stops other processes",
+}
+RISKY_PREFIXES = {"os.exec": "replaces Shelf with another program", "os.spawn": "runs other programs"}
+
+
+@dataclass
+class Report:
+    folder: Path
+    name: str = ""
+    version: str = ""
+    failures: list[str] = field(default_factory=list)   # it can't go in the store like this
+    notes: list[str] = field(default_factory=list)      # for the reviewer to look at
+    passed: list[str] = field(default_factory=list)
+
+    @property
+    def ok(self) -> bool:
+        return not self.failures
+
+    def markdown(self) -> str:
+        title = f"{self.name} {self.version}".strip() or self.folder.name
+        lines = [f"## {title}", ""]
+        lines += [f"- ✅ {p}" for p in self.passed]
+        lines += [f"- ❌ {f}" for f in self.failures]
+        lines += ["", "### For the reviewer", ""]
+        lines += [f"- {n}" for n in self.notes] or ["- Nothing stood out."]
+        lines += ["", "These notes are pointers, not a verdict: read the code itself before approving."]
+        return "\n".join(lines) + "\n"
+
+
+def _own_modules(folder: Path) -> set[str]:
+    """Names the plugin can import from its own folder or vendor/."""
+    names = set()
+    for base in (folder, folder / "vendor"):
+        if base.is_dir():
+            for p in base.iterdir():
+                if p.suffix == ".py":
+                    names.add(p.stem)
+                elif p.is_dir() and ((p / "__init__.py").exists() or any(p.glob("*.py"))):
+                    names.add(p.name)
+    return names
+
+
+def _dotted(node: ast.AST) -> str:
+    if isinstance(node, ast.Name):
+        return node.id
+    if isinstance(node, ast.Attribute):
+        inner = _dotted(node.value)
+        return f"{inner}.{node.attr}" if inner else ""
+    return ""
+
+
+def scan_code(folder: Path) -> list[str]:
+    """Notes on what the plugin's own Python files (not vendor/ or tests/) import and call."""
+    folder = Path(folder)
+    own = _own_modules(folder)
+    notes = []
+    for path in sorted(folder.rglob("*.py")):
+        rel = path.relative_to(folder)
+        if rel.parts[0] in ("vendor", "tests") or "__pycache__" in rel.parts:
+            continue
+        try:
+            tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(rel))
+        except SyntaxError as e:
+            notes.append(f"`{rel}:{e.lineno}`: doesn't parse ({e.msg})")
+            continue
+        aliases: dict[str, str] = {}
+        for node in ast.walk(tree):
+            where = f"`{rel}:{getattr(node, 'lineno', 0)}`"
+            mods = []
+            if isinstance(node, ast.Import):
+                mods = [a.name for a in node.names]
+                aliases.update({(a.asname or a.name.split(".")[0]): (a.name if a.asname else a.name.split(".")[0]) for a in node.names})
+            elif isinstance(node, ast.ImportFrom) and node.level == 0 and node.module:
+                mods = [node.module]
+                aliases.update({(a.asname or a.name): f"{node.module}.{a.name}" for a in node.names})
+            for mod in mods:
+                top = mod.split(".")[0]
+                if mod == "shelf.plugins" or mod.startswith("shelf.plugins."):
+                    continue
+                if top == "shelf":
+                    notes.append(f"{where}: imports `{mod}`, Shelf's insides rather than the toolkit; it may break with any Shelf update")
+                elif top in RISKY_MODULES:
+                    notes.append(f"{where}: imports `{mod}`, which {RISKY_MODULES[top]}")
+                elif top not in sys.stdlib_module_names and top not in BUNDLED and top not in own:
+                    notes.append(f"{where}: imports `{mod}`, which Shelf doesn't carry; it must be in the plugin's vendor/ folder")
+            if isinstance(node, ast.Call):
+                name = _dotted(node.func)
+                first = name.split(".")[0]
+                if first in aliases:  # `from os import system` / `import shutil as sh`
+                    name = aliases[first] + name[len(first):]
+                why = RISKY_CALLS.get(name) or next((w for p, w in RISKY_PREFIXES.items() if name.startswith(p)), None)
+                if why:
+                    notes.append(f"{where}: calls `{name}()`, which {why}")
+                elif name in ("open", "Path", "pathlib.Path", "io.open") and node.args:
+                    arg = node.args[0]
+                    if isinstance(arg, ast.Constant) and isinstance(arg.value, str) and (arg.value.startswith(("/", "~", "\\")) or ":" in arg.value[:3]):
+                        notes.append(f"{where}: uses the path `{arg.value}`, outside the plugin's folder")
+    return notes
+
+
+def check(folder: Path, run_tests: bool = True) -> Report:
+    folder = Path(folder).resolve()
+    r = Report(folder)
+    try:
+        m = manifests.read(folder)
+    except manifests.ManifestError as e:
+        r.failures.append(f"plugin.toml: {e}")
+        return r
+    r.name, r.version = m.name, m.version
+    r.passed.append("plugin.toml reads")
+    if folder.name != m.id:
+        r.failures.append(f"The folder must be named after the plugin's id: `{m.id}`")
+    if not manifests.toolkit_fits(m.toolkit, TOOLKIT):
+        r.failures.append(f"It needs toolkit {m.toolkit}; this Shelf has {TOOLKIT}")
+    if not m.summary.strip():
+        r.notes.append("plugin.toml has no `summary`: the store shows it under the name")
+    if not m.what_it_uses.strip():
+        r.notes.append("plugin.toml has no `what_it_uses`: people see it before installing and turning it on")
+
+    # It loads, as Shelf would load it.
+    name = "shelf_plugin_check_" + m.id.replace("-", "_")
+    vendor = folder / "vendor"
+    if vendor.is_dir():
+        sys.path.append(str(vendor))
+    try:
+        import importlib.util
+        spec = importlib.util.spec_from_file_location(name, folder / "plugin.py", submodule_search_locations=[str(folder)])
+        if spec is None or spec.loader is None:
+            raise ImportError("There's no plugin.py")
+        module = importlib.util.module_from_spec(spec)
+        sys.modules[name] = module
+        spec.loader.exec_module(module)
+        plugin = getattr(module, "plugin", None)
+        if not isinstance(plugin, Plugin):
+            raise ImportError("plugin.py needs `plugin = Plugin()` (from shelf.plugins import Plugin)")
+        kinds = sorted({h.kind for h in plugin.hooks})
+        r.passed.append(f"It loads ({', '.join(kinds) or 'no hooks'})")
+    except BaseException as e:
+        r.failures.append("It doesn't load: " + "".join(traceback.format_exception_only(type(e), e)).strip())
+    finally:
+        for mod in [k for k in sys.modules if k == name or k.startswith(name + ".")]:
+            sys.modules.pop(mod, None)
+
+    # Its own tests.
+    tests = folder / "tests"
+    if not tests.is_dir() or not any(tests.glob("test_*.py")):
+        r.notes.append("It has no tests (tests/test_*.py)")
+    elif run_tests:
+        done = subprocess.run([sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider", str(tests)],
+                              cwd=folder, capture_output=True, text=True, timeout=600)
+        if done.returncode == 0:
+            r.passed.append("Its tests pass: " + (done.stdout.strip().splitlines() or ["ok"])[-1])
+        else:
+            r.failures.append("Its tests fail:\n\n```\n" + "\n".join((done.stdout + done.stderr).strip().splitlines()[-30:]) + "\n```")
+
+    r.notes += scan_code(folder)
+    return r
+
+
+def main(argv: list[str]) -> int:
+    folders = [a for a in argv if not a.startswith("--")]
+    if not folders:
+        print(__doc__)
+        return 2
+    reports = [check(Path(f), run_tests="--no-tests" not in argv) for f in folders]
+    print("\n".join(r.markdown() for r in reports))
+    return 0 if all(r.ok for r in reports) else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

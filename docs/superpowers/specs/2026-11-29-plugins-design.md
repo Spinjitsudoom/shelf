@@ -1,7 +1,8 @@
 # Shelf plugins — design
 
-Agreed with the owner on 2026-11-29. Status: design; the apps show "Plugins — Coming soon"
-(1.0.13).
+Agreed with the owner on 2026-11-29. Status: stages 1–3 built on main (2026-11-30; the store
+repository itself waits for the owner's OK); stage 4 to come. Released apps (1.0.13) still show
+"Plugins — Coming soon".
 
 ## Why
 

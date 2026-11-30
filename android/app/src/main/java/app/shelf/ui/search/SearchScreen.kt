@@ -231,7 +231,7 @@ fun SearchScreen(api: ShelfApi, onPlay: (List<Track>, Int, PlayContext) -> Unit,
                     // What plugins found (their own sections), after Shelf's own.
                     if (all) itemsIndexed(res.pluginSections, key = { i, it -> "ps:$i:${it.plugin}:${it.title}" }) { _, sec -> // two may share a title
                         val links = pluginLinks ?: app.shelf.ui.common.PluginLinks(onPlay, onAlbum, onArtist, onPlaylist, { _, _ -> }, { _, _ -> })
-                        app.shelf.ui.common.PluginRow(sec.asRow(), { id, v, size -> api.coverUrl(id, v, size) }, links, onUsed = { remember(query) })
+                        app.shelf.ui.common.PluginRow(sec.asRow(), { id, v, size -> api.coverUrl(id, v, size) }, links, onUsed = { remember(query) }, address = api::address)
                     }
                     if (shows("podcasts") && toFollow.isNotEmpty()) item { SectionTitle("Podcasts to follow") }
                     if (shows("podcasts")) items(toFollow, key = { "f" + it.feedUrl }) { p ->

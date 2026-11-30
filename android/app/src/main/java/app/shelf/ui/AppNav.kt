@@ -264,7 +264,8 @@ fun AppNav(container: AppContainer, signedOut: SignedOutHandler, player: PlayerC
                     onRowUsed = api?.let { a -> { row: String ->
                         if (!container.settings.settings.value.privateSession) scope.launch { runCatching { a.homeUsed(row) } }
                     } },
-                    pluginRow = { row, used -> app.shelf.ui.common.PluginRow(row, source::coverUrl, pluginLinks, onUsed = used) })
+                    pluginRow = { row, used -> app.shelf.ui.common.PluginRow(row, source::coverUrl, pluginLinks, onUsed = used,
+                        address = { path -> api?.address(path) ?: path }) })
             }
             composable(Routes.SEARCH) {
                 app.shelf.ui.search.SearchScreen(container.api!!, onPlay, openAlbum, openArtist, onShow = { nav.navigate(Routes.podcast(it)) }, say = say,

@@ -379,4 +379,9 @@ class ShelfApiTest {
         try { api.runPluginAction("p", "a", "song", id = 1); throw AssertionError("no error") }
         catch (e: ShelfError.Server) { assertEquals("The server’s answer didn’t make sense", e.message) }
     }
+
+    @Test fun serverRelativeAddresses() {
+        assert(api.address("/plugins/x/art.png").endsWith("/plugins/x/art.png"))
+        assert(api.address("plugins/x/art.png") == api.address("/plugins/x/art.png"))
+    }
 }

@@ -100,7 +100,8 @@ class Host:
         store = self.data_dir / "plugins"
         if store.is_dir():
             for pdir in sorted(store.iterdir()):
-                versions = [v for v in pdir.iterdir() if v.is_dir() and (v / "plugin.toml").is_file()] if pdir.is_dir() else []
+                # (a folder starting with "." is an install still unpacking: store.py)
+                versions = [v for v in pdir.iterdir() if v.is_dir() and not v.name.startswith(".") and (v / "plugin.toml").is_file()] if pdir.is_dir() else []
                 if versions:
                     found[pdir.name] = (max(versions, key=lambda v: _version_key(v.name)), "store")
         dev = self.data_dir / "plugins-dev"

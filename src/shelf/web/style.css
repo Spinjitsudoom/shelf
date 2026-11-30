@@ -2704,7 +2704,13 @@ input.range.balance::-moz-range-progress { background: transparent; }
 .plugin-form { margin: -6px 0 12px; padding: 4px 16px; border-radius: 10px; background: color-mix(in srgb, var(--ink) 4%, transparent); }
 .plugin-form .setting:last-of-type { border-bottom: 0; }
 .plugin-actions, .plugin-pages, .plugin-admin-head { display: flex; gap: 8px; padding: 8px 0 12px; }
-.plugin-admin-head { justify-content: flex-end; }
+.plugin-admin-head { justify-content: space-between; align-items: center; margin-top: 10px; }
+.plugin-store { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 10px; padding: 4px 0 14px; }
+.plugin-store-item { display: flex; flex-direction: column; justify-content: space-between; gap: 10px; padding: 12px 14px; border-radius: 10px;
+  background: color-mix(in srgb, var(--ink) 4%, transparent); }
+.plugin-store-text small { display: block; color: var(--ink-2); font-size: 12px; margin-top: 2px; }
+.plugin-store-text p { margin: 6px 0 0; font-size: 14px; }
+.plugin-store-do { display: flex; justify-content: flex-end; }
 .plugin-number { display: inline-flex; align-items: center; gap: 8px; }
 .plugin-number .text-input { width: 110px; }
 .plugin-form textarea.text-input { width: min(420px, 100%); min-height: 90px; resize: vertical; }

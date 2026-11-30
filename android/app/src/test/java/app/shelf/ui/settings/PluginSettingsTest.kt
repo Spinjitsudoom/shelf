@@ -31,9 +31,14 @@ class PluginSettingsTest {
             PluginField("loud", "Say the album", "switch"),
         ), values = mapOf("url" to JsonPrimitive(""), "days" to JsonPrimitive(30), "loud" to JsonPrimitive(false)), set = mapOf("url" to true))
 
-    @Test fun nothingInstalledSaysComingSoon() {
+    @Test fun nothingInstalledSaysSo() {
         rule.setContent { ShelfTheme { PluginSettings(load = { emptyList() }, save = { _, _, _ -> error("no") }, onPage = { _, _ -> }) } }
-        rule.waitUntil(3000) { rule.onAllNodes(hasText("Coming soon")).fetchSemanticsNodes().isNotEmpty() }
+        rule.waitUntil(3000) { rule.onAllNodes(hasText("No plugins yet")).fetchSemanticsNodes().isNotEmpty() }
+    }
+
+    @Test fun aFailedLoadSaysSo() {
+        rule.setContent { ShelfTheme { PluginSettings(load = { throw app.shelf.data.ShelfError.Offline() }, save = { _, _, _ -> error("no") }, onPage = { _, _ -> }) } }
+        rule.waitUntil(3000) { rule.onAllNodes(hasText("Couldn’t load plugins", substring = true)).fetchSemanticsNodes().isNotEmpty() }
     }
 
     @Test fun turnOnAndSave() {

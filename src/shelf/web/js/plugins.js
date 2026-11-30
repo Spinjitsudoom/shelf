@@ -131,7 +131,7 @@ function wireSwitches(el) {
 export async function mountMyPlugins(box, row) {
   if (!box) return;
   let list = await api.plugins().catch(() => []);
-  const comingSoon = row(`Plugins <span class="tag">Coming soon</span>`, "Add new features to Shelf: plugins run on your server, your admin installs them from the Shelf plugin store, and you turn on and set up the ones you want, on every device.", "");
+  const comingSoon = row("Plugins", "No plugins on this server yet. Plugins add new things to Shelf: your admin installs them from the Shelf plugin store (Admin → Plugins), then you turn on and set up the ones you want, on every device.", "");
   const draw = () => {
     box.innerHTML = !list.length ? comingSoon : list.map((p) => `
       <div class="plugin-item" data-plugin="${esc(p.id)}">
@@ -170,21 +170,52 @@ export async function mountMyPlugins(box, row) {
 
 const when = (ts) => new Date(ts * 1000).toLocaleString(undefined, { day: "numeric", month: "short", hour: "numeric", minute: "2-digit" });
 
-export function mountAdminPlugins(box, row) {
+export function mountAdminPlugins(box, row, dialog) {
   let data = null;
+  let shop = null; // the store's list: {plugins, error, checkedAt}
+  const storeHtml = () => {
+    if (!shop) return `<p class="people-note">Looking at the plugin store…</p>`;
+    const button = (p) => {
+      if (p.developer) return `<span class="tag tag-quiet">Your developer copy</span>`;
+      if (!p.fits) return `<span class="tag tag-quiet" title="It needs toolkit ${esc(p.needs)}">Needs a newer Shelf</span>`;
+      if (p.update) return `<button class="btn btn-small btn-primary" type="button" data-store-install="${esc(p.id)}">Update to ${esc(p.version)}</button>`;
+      if (p.installed) return `<span class="tag tag-quiet">Installed</span>`;
+      return `<button class="btn btn-small btn-primary" type="button" data-store-install="${esc(p.id)}">Install</button>`;
+    };
+    return `
+      ${shop.error ? `<p class="plugin-error">${esc(shop.error)}</p>` : ""}
+      ${!shop.plugins.length && !shop.error ? `<p class="people-note">No plugins in the store yet.</p>` : ""}
+      <div class="plugin-store">${shop.plugins.map((p) => `
+        <div class="plugin-store-item">
+          <div class="plugin-store-text">
+            <b>${esc(p.name)}</b> <span class="tag tag-quiet">${esc(p.version)}</span>
+            <small>${p.author ? `by ${esc(p.author)}` : ""}${p.homepage ? ` · <a href="${esc(p.homepage)}" target="_blank" rel="noopener">More</a>` : ""}</small>
+            <p>${esc(p.summary)}</p>
+            ${p.whatItUses ? `<p class="plugin-uses">It uses: ${esc(p.whatItUses)}</p>` : ""}
+          </div>
+          <div class="plugin-store-do">${button(p)}</div>
+        </div>`).join("")}</div>`;
+  };
   const draw = () => {
     if (!data) { box.innerHTML = `<p class="people-note">Loading…</p>`; return; }
     box.innerHTML = `
-      ${row(`Plugin store <span class="tag">Coming soon</span>`, "Install plugins from the Shelf plugin store, where every plugin is reviewed before it’s listed. Each person on this server then turns on and sets up the ones they want.", "")}
+      ${row("Plugin store", "Every plugin here was reviewed before it was listed. Installing one adds it to this server; each person then turns on and sets up the ones they want.",
+        `<button class="btn btn-small" type="button" data-store-fresh>Check again</button>`)}
+      ${storeHtml()}
+      ${row("Install plugin updates by themselves", "Shelf looks at the store every six hours. Otherwise updates wait here for you.",
+        `<button class="switch" type="button" role="switch" data-plugins-auto aria-checked="${data.autoUpdate}" aria-label="Install plugin updates by themselves"></button>`)}
       ${row("Developer mode", `Loads plugins from the <b>plugins-dev</b> folder in Shelf’s data folder, and reloads them when their files change. For building and trying your own plugins; they aren’t reviewed. Toolkit ${esc(data.toolkit)}.`,
         `<button class="switch" type="button" role="switch" data-plugins-dev aria-checked="${data.devMode}" aria-label="Developer mode"></button>`)}
-      ${data.plugins.length ? `<div class="plugin-admin-head"><button class="btn btn-small" type="button" data-plugins-reload>Reload plugins</button></div>` : ""}
+      ${data.plugins.length ? `<div class="plugin-admin-head"><b>On this server</b><button class="btn btn-small" type="button" data-plugins-reload>Reload plugins</button></div>` : ""}
       ${data.plugins.map((p) => `
         <div class="plugin-item" data-plugin="${esc(p.id)}">
           ${row(`${esc(p.name)} <span class="tag tag-quiet">${esc(p.version)}${p.source === "dev" ? " · developer" : ""}</span>`,
             `${esc(p.summary)}${p.error ? `<br><b class="plugin-error">Couldn’t load: ${esc(p.error)}</b>` : ""}${p.offReason ? `<br><b class="plugin-error">${esc(p.offReason)}</b>` : ""}
              <br><span class="plugin-uses">${p.personal ? `${plural(p.people, "person").replace("persons", "people")} turned it on` : "On for everyone once it’s on"}${p.whatItUses ? ` · It uses: ${esc(p.whatItUses)}` : ""}</span>`,
             p.error ? "" : `<button class="switch" type="button" role="switch" data-plugin-server aria-checked="${p.serverOn}" aria-label="${esc(p.name)} on this server"></button>`)}
+          ${p.source === "store" ? `<p class="plugin-pages">
+            ${p.update ? `<button class="btn btn-small btn-primary" type="button" data-store-install="${esc(p.id)}">Update to ${esc(p.update)}</button>` : ""}
+            <button class="btn btn-small" type="button" data-plugin-remove>Remove</button></p>` : ""}
           ${p.serverOn && p.serverSettings.length ? `<div class="plugin-form">${pluginForm(p.serverSettings, p.values, p.set)}
             <div class="plugin-actions"><button class="btn btn-primary" type="button" data-plugin-save>Save</button></div></div>` : ""}
           ${p.log.length ? `<details class="plugin-log"><summary>Log (${p.log.length})</summary><ul>${p.log.map((l) =>
@@ -192,17 +223,54 @@ export function mountAdminPlugins(box, row) {
         </div>`).join("")}`;
   };
   const load = async () => { data = await api.adminPlugins().catch(() => null) ?? data; draw(); };
+  const loadStore = async (fresh = false) => { shop = await api.pluginStore(fresh).catch((e) => ({ plugins: [], error: e.message })); draw(); };
+  const install = async (id) => {
+    const p = shop?.plugins.find((x) => x.id === id) ?? data.plugins.find((x) => x.id === id);
+    const updating = !!(p?.installed || p?.source === "store");
+    const done = await dialog({
+      title: updating ? `Update ${p?.name ?? id}?` : `Install ${p?.name ?? id}?`,
+      text: `${p?.whatItUses ? `It uses: ${p.whatItUses} ` : ""}Plugins run on this server with the same access as Shelf itself; every plugin in the store was reviewed before it was listed.`,
+      confirm: updating ? "Update" : "Install",
+      submit: () => api.installPlugin(id),
+    });
+    if (!done) return;
+    data = done;
+    toast(updating ? `${p?.name ?? id} is up to date` : `${p?.name ?? id} is installed. People turn it on in Settings → Plugins.`);
+    refreshPluginActions();
+    await loadStore();
+  };
+  const remove = async (p) => {
+    const v = await dialog({
+      title: `Remove ${p.name}?`,
+      text: "It stops for everyone on this server straight away.",
+      fields: [{ name: "data", label: "Also delete its settings and data", type: "checkbox", hint: "Otherwise they’re kept, in case you install it again." }],
+      confirm: "Remove", danger: true,
+      submit: async (v) => { data = await api.removePlugin(p.id, v.data); return v; },
+    });
+    if (!v) return;
+    draw();
+    toast(`Removed ${p.name}`);
+    refreshPluginActions();
+    loadStore();
+  };
   draw();
   load();
+  loadStore();
   wireSwitches(box);
   box.addEventListener("click", async (e) => {
     try {
+      if (e.target.closest("[data-store-fresh]")) { shop = null; draw(); await loadStore(true); await load(); return; }
+      const inst = e.target.closest("[data-store-install]");
+      if (inst) { await install(inst.dataset.storeInstall); return; }
+      if (e.target.closest("[data-plugins-auto]")) { data = await api.pluginsAutoUpdate(!data.autoUpdate); draw(); return; }
       if (e.target.closest("[data-plugins-dev]")) { data = await api.pluginsDevMode(!data.devMode); draw(); return; }
       if (e.target.closest("[data-plugins-reload]")) { data = await api.pluginsReload(); draw(); toast("Plugins reloaded"); return; }
       const item = e.target.closest("[data-plugin]");
       if (!item) return;
       const p = data.plugins.find((x) => x.id === item.dataset.plugin);
-      if (e.target.closest("[data-plugin-server]")) {
+      if (e.target.closest("[data-plugin-remove]")) {
+        await remove(p);
+      } else if (e.target.closest("[data-plugin-server]")) {
         const got = await api.setAdminPlugin(p.id, { on: !p.serverOn });
         data.plugins = data.plugins.map((x) => (x.id === p.id ? got : x));
         draw();

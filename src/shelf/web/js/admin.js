@@ -415,7 +415,7 @@ export async function adminView(el, session, { dialog }) {
   // Plugins: their own box, loaded once and kept across redraws.
   const pluginsBox = document.createElement("section");
   pluginsBox.className = "plugins-box";
-  mountAdminPlugins(pluginsBox, row);
+  mountAdminPlugins(pluginsBox, row, dialog);
   const hooksBox = document.createElement("section");
   hooksBox.className = "hooks-box";
   mountWebhooks(hooksBox);

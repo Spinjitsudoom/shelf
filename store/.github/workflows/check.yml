@@ -1,0 +1,45 @@
+# Checks a plugin pull request before the owner reviews it. Runs the plugin's code without
+# secrets (pull_request, not pull_request_target), and writes its report to the run's summary.
+name: Check plugin
+
+on:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Only plugin folders change
+        run: |
+          outside=$(git diff --name-only "origin/${{ github.base_ref }}...HEAD" | grep -v '^plugins/' || true)
+          if [ -n "$outside" ]; then
+            echo "::error::A plugin pull request only changes plugins/<id>/. Also changed: $outside"
+            exit 1
+          fi
+
+      - uses: astral-sh/setup-uv@v6
+
+      - name: Install Shelf (for its toolkit and checker)
+        run: |
+          git clone --depth 1 https://github.com/Spinjitsudoom/shelf.git "$RUNNER_TEMP/shelf"
+          uv venv "$RUNNER_TEMP/venv" --python 3.12
+          uv pip install --python "$RUNNER_TEMP/venv" "$RUNNER_TEMP/shelf" pytest
+
+      - name: Check the changed plugins
+        run: |
+          folders=$(git diff --name-only "origin/${{ github.base_ref }}...HEAD" -- plugins | cut -d/ -f2 | sort -u \
+            | while read -r id; do [ -d "plugins/$id" ] && echo "plugins/$id"; done)
+          if [ -z "$folders" ]; then echo "No plugin folders changed"; exit 0; fi
+          set +e
+          "$RUNNER_TEMP/venv/bin/python" -m shelf.plugins.check $folders > report.md
+          status=$?
+          cat report.md >> "$GITHUB_STEP_SUMMARY"
+          cat report.md
+          exit $status

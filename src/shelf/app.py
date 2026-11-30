@@ -34,6 +34,7 @@ from .plugins.jobs import Scheduler as PluginJobs
 from .plugins.library import DbLibrary
 from .plugins import TOOLKIT as PLUGIN_TOOLKIT, manifest as plugin_manifests
 from .plugins.state import State as PluginState
+from .plugins.store import Store as PluginStore, StoreError as PluginStoreError
 from .proxyauth import ProxyAuth
 from .connect import Hub, same_origin
 from . import __version__
@@ -4378,6 +4379,19 @@ def create_app(cfg: Config, start_scanner: bool = True) -> FastAPI:
     if start_scanner:
         plugin_jobs.start()
 
+    def _meta_get(key: str):
+        with db() as conn:
+            return get_meta(conn, key)
+
+    def _meta_set(key: str, value: str) -> None:
+        with db() as conn:
+            set_meta(conn, key, value)
+
+    # The plugin store (plugins/store.py): checked every six hours, with Shelf's own update checks.
+    plugin_store = app.state.plugin_store = PluginStore(cfg.data_dir, plugin_host, cfg.plugin_store_url, _meta_get, _meta_set)
+    if start_scanner and cfg.check_updates:
+        plugin_store.start()
+
     def _plugin_for(pid: str, user_id: int, personal: bool):
         """The loaded plugin, if this person may use it: 404 when it isn't on, 403 when they haven't turned it on."""
         item = plugin_host.get(pid)
@@ -4485,6 +4499,7 @@ def create_app(cfg: Config, start_scanner: bool = True) -> FastAPI:
         fields = item.manifest.server_settings if item.manifest else []
         shown, have = _masked(fields, plugin_host._clean(fields, values) | {k: v for k, v in values.items() if v})
         return _about(item) | {"source": item.source, "serverOn": on, "offReason": reason,
+                               "update": plugin_store.updates(ask=False).get(item.id) if item.source == "store" else None,
                                "serverParts": bool(item.plugin and item.plugin.server_parts),
                                "serverSettings": [f.json() for f in fields], "values": shown, "set": have,
                                "people": len(plugin_host.state.people_on(item.id)), "pages": _pages(item),
@@ -4493,7 +4508,44 @@ def create_app(cfg: Config, start_scanner: bool = True) -> FastAPI:
     @app.get("/api/admin/plugins")
     def admin_plugins():
         admin_only()
-        return {"devMode": _plugins_dev(), "toolkit": PLUGIN_TOOLKIT, "plugins": [_admin_item(p) for p in plugin_host.plugins()]}
+        return {"devMode": _plugins_dev(), "toolkit": PLUGIN_TOOLKIT, "autoUpdate": plugin_store.auto(),
+                "plugins": [_admin_item(p) for p in plugin_host.plugins()]}
+
+    @app.get("/api/admin/plugins/store")
+    def admin_plugin_store(fresh: bool = False):
+        """What the store offers, and what of it is here (kept 10 minutes; `fresh` asks again)."""
+        admin_only()
+        try:
+            listing = plugin_store.listing(fresh)
+        except PluginStoreError:
+            listing = []
+        return {"plugins": listing, "error": plugin_store.error, "checkedAt": plugin_store.checked_at}
+
+    @app.post("/api/admin/plugins/store/{pid}/install")
+    def admin_plugin_install(pid: str):
+        """Install a plugin from the store, or update it to the store's newest version for this Shelf."""
+        admin_only()
+        try:
+            version = plugin_store.install(pid)
+        except PluginStoreError as e:
+            raise HTTPException(400, str(e))
+        return {"installed": version, **admin_plugins()}
+
+    @app.put("/api/admin/plugins/store/auto-update")
+    def admin_plugin_auto(body: DevMode):
+        admin_only()
+        plugin_store.set_auto(body.on)
+        return admin_plugins()
+
+    @app.delete("/api/admin/plugins/{pid}")
+    def admin_plugin_remove(pid: str, data: bool = False):
+        """Remove a store plugin; `data` also deletes its settings, storage and log."""
+        admin_only()
+        try:
+            plugin_store.remove(pid, data=data)
+        except PluginStoreError as e:
+            raise HTTPException(400, str(e))
+        return admin_plugins()
 
     @app.put("/api/admin/plugins/dev-mode")
     def admin_plugins_dev(body: DevMode):
