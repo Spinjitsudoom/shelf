@@ -1,0 +1,12 @@
+# The store's submission service. Secrets (wrangler secret put): APP_ID, APP_PRIVATE_KEY
+# (the GitHub App's key as PKCS#8 PEM), CLIENT_ID, CLIENT_SECRET, SESSION_KEY.
+name = "shelf-plugin-store"
+main = "src/index.js"
+compatibility_date = "2026-11-01"
+
+[vars]
+STORE_REPO = "Spinjitsudoom/shelf-plugins"
+INBOX_REPO = "shelf-plugin-inbox/shelf-plugins"
+SITE_ORIGIN = "https://spinjitsudoom.github.io"
+SITE_PAGE = "https://spinjitsudoom.github.io/my-portfolio/plugins.html"
+APP_SLUG = "shelf-plugin-store"

@@ -1,0 +1,13 @@
+{
+  "name": "shelf-plugin-store",
+  "private": true,
+  "type": "module",
+  "description": "The store's submission service: GitHub sign-in, the form's pull requests, the queue and the tag list.",
+  "scripts": {
+    "test": "node --test test/",
+    "deploy": "wrangler deploy"
+  },
+  "devDependencies": {
+    "wrangler": "^4.0.0"
+  }
+}
