@@ -1,5 +1,7 @@
 package app.shelf.connect
 
+import kotlinx.coroutines.async
+import kotlinx.coroutines.flow.first
 import mockwebserver3.MockResponse
 import mockwebserver3.MockWebServer
 import okhttp3.OkHttpClient
@@ -125,7 +127,22 @@ class ConnectClientTest {
         val h = hub()
         client.start(); h.next(); h.say(welcomeFor(savedId!!))
         waitFor { client.ui.value.connected }
+        val got = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.Default)
+            .async(start = kotlinx.coroutines.CoroutineStart.UNDISPATCHED) { client.notices.first() }
         h.say("""{"type":"notice","text":"Shared Hurt"}""")
-        waitFor { client.notice.value?.text == "Shared Hurt" }
+        assertEquals("Shared Hurt", kotlinx.coroutines.runBlocking { kotlinx.coroutines.withTimeout(5_000) { got.await() } })
+    }
+
+    /** A message that came while nothing was showing is not shown later (after a rotation, or reopening the app). */
+    @Test fun oldNoticesAreNotShownAgain() {
+        val h = hub()
+        client.start(); h.next(); h.say(welcomeFor(savedId!!))
+        waitFor { client.ui.value.connected }
+        h.say("""{"type":"notice","text":"Old news"}""")
+        Thread.sleep(300)
+        val got = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.Default)
+            .async(start = kotlinx.coroutines.CoroutineStart.UNDISPATCHED) { client.notices.first() }
+        h.say("""{"type":"notice","text":"New"}""")
+        assertEquals("New", kotlinx.coroutines.runBlocking { kotlinx.coroutines.withTimeout(5_000) { got.await() } })
     }
 }

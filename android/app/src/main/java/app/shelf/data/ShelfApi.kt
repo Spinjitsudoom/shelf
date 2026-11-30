@@ -6,6 +6,7 @@ import kotlinx.serialization.DeserializationStrategy
 import kotlinx.serialization.builtins.ListSerializer
 import kotlinx.serialization.builtins.serializer
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.jsonPrimitive
@@ -104,8 +105,22 @@ class ShelfApi(private val base: HttpUrl, private val tokenProvider: () -> Strin
     }
 
     /** A plugin's own address (a card's route link): its songs to play, or a message. */
-    suspend fun pluginRoute(plugin: String, path: String): PluginActionResult =
-        call(url("api/plugins").newBuilder().addPathSegment(plugin).addPathSegments(path.trimStart('/')).build(), PluginActionResult.serializer(), method = "GET")
+    suspend fun pluginRoute(plugin: String, path: String): PluginActionResult = routeAnswer(
+        call(url("api/plugins").newBuilder().addPathSegment(plugin).addPathSegments(path.trimStart('/')).build(), JsonElement.serializer(), method = "GET"))
+
+    /** A route answers whatever its plugin likes: a list of songs, {message, page, songs}, or something else (nothing to do). */
+    private fun routeAnswer(got: JsonElement): PluginActionResult = runCatching {
+        when (got) {
+            is kotlinx.serialization.json.JsonArray -> PluginActionResult(songs = json.decodeFromJsonElement(ListSerializer(Track.serializer()), got))
+            is JsonObject -> json.decodeFromJsonElement(PluginActionResult.serializer(), got)
+            else -> PluginActionResult()
+        }
+    }.getOrElse {
+        // Songs as ids, say: keep the message (or page) if there's one.
+        val o = got as? JsonObject
+        fun text(k: String) = (o?.get(k) as? kotlinx.serialization.json.JsonPrimitive)?.takeIf { it.isString }?.content
+        PluginActionResult(message = text("message"), page = text("page"))
+    }
 
     suspend fun pluginThemes(): List<PluginTheme> = orNone(emptyList()) { call("api/plugin-themes", ListSerializer(PluginTheme.serializer())) }
 
@@ -245,7 +260,8 @@ class ShelfApi(private val base: HttpUrl, private val tokenProvider: () -> Strin
             when {
                 it.code == 401 -> throw ShelfError.SignedOut()
                 !it.isSuccessful -> throw ShelfError.Server(it.code, detail(text) ?: "The server said no (${it.code})")
-                else -> json.decodeFromString(type, text)
+                else -> try { json.decodeFromString(type, text) }
+                    catch (e: IllegalArgumentException) { throw ShelfError.Server(it.code, "The server’s answer didn’t make sense") } // SerializationException is one
             }
         }
     }

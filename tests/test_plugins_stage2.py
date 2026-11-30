@@ -138,3 +138,44 @@ def test_themes_from_plugins_on_for_the_server(client):
     host.state.set_server("sunset", on=False)
     assert client.get("/api/plugin-themes").json() == []
     assert client.get("/plugins/sunset/theme.css").status_code == 404
+
+
+# ---------- answers the apps can always follow ----------
+
+from shelf.plugins import seams
+
+
+class NoLibrary:
+    def song(self, i):
+        return None
+
+
+def test_a_blank_page_means_the_plugins_index():
+    for page in ("", "/"):
+        assert seams.action_answer(NoLibrary(), {"page": page}) == {"page": "index.html"}
+        card = seams._card(NoLibrary(), {"title": "x", "link": {"page": page}})
+        assert card["link"] == {"page": "index.html"}
+    assert seams.action_answer(NoLibrary(), {"page": "/stats.html"}) == {"page": "stats.html"}
+    assert seams.action_answer(NoLibrary(), {"page": "../etc"}) == {}
+    assert seams._card(NoLibrary(), {"title": "x", "link": {"page": "../etc"}})["link"] is None
+
+
+TWINS = '''
+from shelf.plugins import Plugin, HomeRow
+plugin = Plugin()
+
+@plugin.home_row("Twins")
+def one(ctx):
+    return HomeRow(cards=[{"title": "a"}])
+
+@plugin.home_row("Twins")
+def two(ctx):
+    return HomeRow(cards=[{"title": "b"}])
+'''
+
+
+def test_rows_with_one_title_keep_their_own_keys(client):
+    login(client)
+    install(client, "twins", TWINS)
+    keys = [r["key"] for r in client.get("/api/home").json()["rows"] if r["kind"] == "plugin"]
+    assert sorted(keys) == ["plugin:twins:Twins", "plugin:twins:Twins:2"]

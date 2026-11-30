@@ -107,6 +107,7 @@ fun ArtistScreen(name: String, source: LibrarySource, onPlay: OnPlay, onAlbum: (
                             }, border = androidx.compose.foundation.BorderStroke(1.dp, if (following) Theme.colors.cobalt else Theme.colors.ink2)) {
                                 Text(if (following) "Following" else "Follow", color = if (following) Theme.colors.cobalt else Theme.colors.ink)
                             }
+                            app.shelf.ui.common.PluginActionsButton("artist", name = name)
                         }
                     }
                 }

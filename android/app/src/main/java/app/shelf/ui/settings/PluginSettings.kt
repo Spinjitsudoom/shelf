@@ -58,8 +58,14 @@ fun PluginSettings(load: suspend () -> List<PluginInfo>, save: suspend (id: Stri
                    onPage: (id: String, page: String) -> Unit, say: (String) -> Unit = {}) {
     var list by remember { mutableStateOf<List<PluginInfo>?>(null) }
     val scope = rememberCoroutineScope()
-    LaunchedEffect(Unit) { list = runCatching { load() }.getOrDefault(emptyList()) }
+    var failed by remember { mutableStateOf(false) }
+    LaunchedEffect(Unit) { list = runCatching { load() }.onFailure { failed = true }.getOrDefault(emptyList()) }
     val items = list ?: return
+    if (failed) {  // an older server answers "none" (ShelfApi.plugins), so this is a real failure
+        Text("Couldn’t load plugins. Check the connection and come back.", style = MaterialTheme.typography.bodySmall, color = Shelf.colors.ink2,
+            modifier = Modifier.padding(horizontal = 20.dp, vertical = 10.dp))
+        return
+    }
     if (items.isEmpty()) {
         Column(Modifier.padding(horizontal = 20.dp, vertical = 10.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -126,7 +132,8 @@ private fun PluginForm(p: PluginInfo, onSave: (Map<String, JsonElement>) -> Unit
         mutableStateMapOf<String, String>().apply {
             p.settings.forEach { f ->
                 val v = p.values[f.key] ?: f.default
-                put(f.key, if (f.type == "secret" || v == null || v is JsonNull) "" else v.jsonPrimitive.content)
+                put(f.key, if (f.type == "secret" || v == null || v is JsonNull) "" else v.jsonPrimitive.content.let { t ->
+                    if (f.type == "number") t.removeSuffix(".0") else t })  // 30.0 shows as 30; typing 1.05 stays 1.05
             }
         }
     }
@@ -164,7 +171,7 @@ private fun Field(f: PluginField, value: String, hasSecret: Boolean, onChange: (
                 }
             }
             "number" -> Row(verticalAlignment = Alignment.CenterVertically) {
-                OutlinedTextField(value.removeSuffix(".0"), onChange, singleLine = true, modifier = tag.width(120.dp),
+                OutlinedTextField(value, onChange, singleLine = true, modifier = tag.width(120.dp),
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number))
                 if (f.unit.isNotBlank()) Text("  ${f.unit}", color = Shelf.colors.ink2)
             }

@@ -125,8 +125,10 @@ fun SettingsScreen(container: AppContainer, appVersion: String, onChangeServer: 
             val themes by produceState(emptyList<app.shelf.data.PluginTheme>(), container.store.server) {
                 value = runCatching { container.api?.pluginThemes() }.getOrNull() ?: emptyList()
             }
-            if (themes.isNotEmpty()) Choice("Theme", "Colours from a theme plugin, for this phone.", s.pluginTheme?.plugin ?: "",
-                listOf("" to "Shelf") + themes.map { it.plugin to it.name }) { v -> set { st -> st.copy(pluginTheme = themes.find { it.plugin == v }) } }
+            // The kept one is offered even when the server's list didn't come (offline), so "Shelf" is always there to go back to.
+            val offered = themes + listOfNotNull(s.pluginTheme?.takeIf { k -> themes.none { it.plugin == k.plugin } })
+            if (offered.isNotEmpty()) Choice("Theme", "Colours from a theme plugin, for this phone.", s.pluginTheme?.plugin ?: "",
+                listOf("" to "Shelf") + offered.map { it.plugin to it.name }) { v -> set { st -> st.copy(pluginTheme = offered.find { it.plugin == v }) } }
         }
         item { Segmented("Shelf", s.format, listOf("cd" to "CDs", "vinyl" to "Vinyl")) { v -> set { it.copy(format = v) } } }
         item { Toggle("Spin the disc", "The CD or record turns on Now Playing while the music plays.", s.spinDisc) { v -> set { it.copy(spinDisc = v) } } }
@@ -135,7 +137,9 @@ fun SettingsScreen(container: AppContainer, appVersion: String, onChangeServer: 
         item { Section("Plugins") }
         item {
             val a = container.api
-            PluginSettings(load = { a?.plugins() ?: emptyList() }, save = { id, on, values -> a!!.setMyPlugin(id, on, values) },
+            val menus = app.shelf.ui.common.LocalPluginMenus.current
+            PluginSettings(load = { a?.plugins() ?: emptyList() },
+                save = { id, on, values -> a!!.setMyPlugin(id, on, values).also { if (on != null) menus.refresh() } },
                 onPage = onPluginPage, say = say)
         }
         item { Section("About") }

@@ -65,3 +65,10 @@ class SettingsStore(private val prefs: SharedPreferences) {
 
 /** The settings, for screens (CD or vinyl covers and so on). */
 val LocalSettings = staticCompositionLocalOf { Settings() }
+
+/**
+ * The kept plugin theme brought up to date with the server's list: its current colours, or none
+ * when its plugin is gone (or this is another server). No list (offline): keep what's kept.
+ */
+fun freshPluginTheme(kept: app.shelf.data.PluginTheme?, server: List<app.shelf.data.PluginTheme>?): app.shelf.data.PluginTheme? =
+    if (kept == null || server == null) kept else server.find { it.plugin == kept.plugin }

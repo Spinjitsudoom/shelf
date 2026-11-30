@@ -64,6 +64,7 @@ function applyTheme(theme, resync = true) {
 }
 applyTheme(store.get("theme", "system"), false);
 applyPluginTheme(store.get("pluginThemeData", null)); // a plugin's colours, before anything is drawn
+let pluginTimer = null; // checks for plugin menu entries now and then
 
 const applyDisplay = () => {
   document.body.classList.toggle("no-spin", !settings.get("spinDisc"));
@@ -2186,7 +2187,8 @@ async function showApp() {
   if (!embedded) player.start();
   mountNative(player);
   refreshPluginActions();
-  setInterval(() => { if (!document.hidden) refreshPluginActions(); }, 60_000);
+  // One timer for the page's life; it asks only while someone is signed in (Sign out keeps the page).
+  pluginTimer ??= setInterval(() => { if (!document.hidden && session.user && navigator.onLine) refreshPluginActions(); }, 60_000);
   startPluginTheme();
   if (!sleepMounted) {
     if (!session.features) session.features = (await api.session().catch(() => ({}))).features ?? {};

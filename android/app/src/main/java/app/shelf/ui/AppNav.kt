@@ -80,7 +80,7 @@ object Routes {
     fun artist(name: String) = "artist/${android.net.Uri.encode(name)}"
     fun playlist(id: Int) = "playlist/$id"
     fun profile(id: Int) = "user/$id"
-    fun pluginPage(id: String, page: String) = "web/plugin/${android.net.Uri.encode(id)}/${android.net.Uri.encode(page)}" // the web's address too (#/user/5), so "playing from" links work both ways
+    fun pluginPage(id: String, page: String) = "web/plugin/${android.net.Uri.encode(id)}/${android.net.Uri.encode(page.trimStart('/').ifBlank { "index.html" })}" // blank is its index
     fun mix(key: String) = "mix/${android.net.Uri.encode(key)}"
     fun trackRadio(id: Int) = "radio/track/$id"
     fun artistRadio(name: String) = "radio/artist/${android.net.Uri.encode(name)}"
@@ -117,16 +117,38 @@ fun AppNav(container: AppContainer, signedOut: SignedOutHandler, player: PlayerC
     var adding by remember { mutableStateOf<app.shelf.data.Track?>(null) }
     var playlists by remember { mutableStateOf<List<app.shelf.data.PlaylistSummary>?>(null) }
     val api = container.api
-    // Plugins: their song-menu entries (asked again every minute), and their messages as snackbars.
-    var songActions by remember { mutableStateOf(emptyList<app.shelf.data.PluginAction>()) }
-    LaunchedEffect(api) {
+    // Plugins: their menu entries for songs, albums, artists and playlists (asked again every minute,
+    // and straight after a plugin is turned on or off in Settings), and their messages as snackbars.
+    var pluginActions by remember { mutableStateOf(emptyMap<String, List<app.shelf.data.PluginAction>>()) }
+    var pluginTick by remember { androidx.compose.runtime.mutableIntStateOf(0) }
+    LaunchedEffect(api, pluginTick) {
         while (api != null) {
-            songActions = runCatching { api.pluginActions("song") }.getOrDefault(songActions)
+            pluginActions = listOf("song", "album", "artist", "playlist").associateWith { k ->
+                runCatching { api.pluginActions(k) }.getOrDefault(pluginActions[k].orEmpty()) }
             kotlinx.coroutines.delay(60_000)
         }
     }
-    val notice by container.connect.notice.collectAsStateWithLifecycle()
-    LaunchedEffect(notice) { notice?.let { say(it.text) } }
+    val songActions = pluginActions["song"].orEmpty()
+    /** Run a plugin's menu entry: say its message, play its songs, open its page. */
+    fun runPluginAction(act: app.shelf.data.PluginAction, on: String, id: Int?, name: String?) {
+        val a = api ?: return
+        scope.launch {
+            try {
+                val r = a.runPluginAction(act.plugin, act.action, on, id = id, name = name)
+                r.message?.let(say)
+                if (r.songs.isNotEmpty()) onPlay(r.songs, 0, app.shelf.playback.PlayContext(act.label, "home"))
+                r.page?.let { nowPlaying = false; nav.navigate(Routes.pluginPage(act.plugin, it)) }
+            } catch (e: app.shelf.data.ShelfError) { say(e.message ?: "The plugin didn't answer") }
+        }
+    }
+    val pluginMenus = app.shelf.ui.common.PluginMenus(pluginActions, ::runPluginAction, refresh = { pluginTick++ })
+    LaunchedEffect(Unit) { container.connect.notices.collect { say(it) } }
+    // A plugin theme kept on this phone: its server's current colours, or dropped once its plugin is gone.
+    LaunchedEffect(api) {
+        if (api == null || container.settings.settings.value.pluginTheme == null) return@LaunchedEffect
+        val list = try { api.pluginThemes() } catch (e: app.shelf.data.ShelfError) { null }
+        container.settings.update { it.copy(pluginTheme = app.shelf.settings.freshPluginTheme(it.pluginTheme, list)) }
+    }
     // Party mode, as a guest: follow the host's playing here (wherever in the app you are).
     val partyJoin by container.party.collectAsStateWithLifecycle()
     androidx.compose.runtime.LaunchedEffect(partyJoin, api) {
@@ -216,6 +238,7 @@ fun AppNav(container: AppContainer, signedOut: SignedOutHandler, player: PlayerC
             }
         },
     ) { inner ->
+        androidx.compose.runtime.CompositionLocalProvider(app.shelf.ui.common.LocalPluginMenus provides pluginMenus) {
         NavHost(nav, startDestination = Routes.HOME, modifier = Modifier.padding(inner)) {
             // A podcast's artwork is an "album" to the player: opening it opens the show.
             val openAlbum = { id: Int -> nav.navigate(if (id >= 1_000_000_000) Routes.podcast(id - 1_000_000_000) else Routes.album(id)) }
@@ -351,6 +374,7 @@ fun AppNav(container: AppContainer, signedOut: SignedOutHandler, player: PlayerC
                 app.shelf.ui.web.WebPageScreen(container.store.server ?: "", container.store.token, "?embed#/requests", back)
             }
         }
+        }
     }
     AnimatedVisibility(nowPlaying && player != null && playing.current != null,
         enter = slideInVertically { it }, exit = slideOutVertically { it }) {
@@ -386,16 +410,7 @@ fun AppNav(container: AppContainer, signedOut: SignedOutHandler, player: PlayerC
             t.artists.ifEmpty { listOf(t.artist) }.forEach { a ->
                 add(app.shelf.ui.common.MenuItem("Go to $a", R.drawable.ic_artists) { nowPlaying = false; nav.navigate(Routes.artist(a)) })
             }
-            if (api != null && !t.isEpisode) addAll(app.shelf.ui.common.pluginMenuItems(songActions) { act ->
-                scope.launch {
-                    try {
-                        val r = api.runPluginAction(act.plugin, act.action, "song", id = t.id)
-                        r.message?.let(say)
-                        if (r.songs.isNotEmpty()) onPlay(r.songs, 0, app.shelf.playback.PlayContext(act.label, "home"))
-                        r.page?.let { nowPlaying = false; nav.navigate(Routes.pluginPage(act.plugin, it)) }
-                    } catch (e: app.shelf.data.ShelfError) { say(e.message ?: "The plugin didn't answer") }
-                }
-            })
+            if (api != null && !t.isEpisode) addAll(app.shelf.ui.common.pluginMenuItems(songActions) { act -> runPluginAction(act, "song", t.id, null) })
         }
         app.shelf.ui.common.SongMenu(t, source.coverUrl(t.albumId, t.cover, 160), items) { menu = null }
     }

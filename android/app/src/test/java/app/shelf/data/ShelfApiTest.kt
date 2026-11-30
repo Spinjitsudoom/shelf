@@ -360,4 +360,23 @@ class ShelfApiTest {
         assertEquals(emptyList<PluginAction>(), api.pluginActions("song"))
         assertEquals(emptyList<PluginTheme>(), api.pluginThemes())
     }
+
+    /** A plugin's route can answer a bare list of songs, an object, or something else entirely: none of them crash. */
+    @Test fun pluginRouteAnswersOfAnyShape() = runTest {
+        json("""[{"id":7,"title":"Hurt","artist":"Johnny Cash","albumId":3}]""")
+        assertEquals(7, api.pluginRoute("p", "go").songs.single().id)
+        json("""{"message":"Hi","songs":[7,8]}""")
+        assertEquals("Hi", api.pluginRoute("p", "go").message)
+        json("""{"songs":[{"id":9,"title":"Snuff","artist":"Slipknot","albumId":4}]}""")
+        assertEquals(9, api.pluginRoute("p", "go").songs.single().id)
+        json(""""just text"""")
+        assertEquals(PluginActionResult(), api.pluginRoute("p", "go"))
+    }
+
+    /** An answer that doesn't fit is an error the screens already handle, not a crash. */
+    @Test fun nonsenseAnswersAreShelfErrors() = runTest {
+        json("""{"message":["not","text"]}""")
+        try { api.runPluginAction("p", "a", "song", id = 1); throw AssertionError("no error") }
+        catch (e: ShelfError.Server) { assertEquals("The server’s answer didn’t make sense", e.message) }
+    }
 }

@@ -117,6 +117,13 @@ def _ids(items) -> list:
     return [i.get("id") if isinstance(i, dict) else i for i in items]
 
 
+def _page(v) -> str | None:
+    """One of the plugin's own pages: no way out of its folder, and blank (or "/") is its index."""
+    if not isinstance(v, str) or ".." in v:
+        return None
+    return v.lstrip("/") or "index.html"
+
+
 def _card(library, c) -> dict | None:
     """A card made safe for the apps: text where text goes, a picture address or nothing, a link Shelf knows."""
     if not isinstance(c, dict) or c.get("title") in (None, ""):
@@ -125,6 +132,8 @@ def _card(library, c) -> dict | None:
     if not (isinstance(link, dict) and len(link) == 1 and next(iter(link)) in LINK_KINDS
             and isinstance(next(iter(link.values())), LINK_KINDS[next(iter(link))])):
         link = None
+    if link and "page" in link:
+        link = {"page": _page(link["page"])} if _page(link["page"]) else None
     image = c.get("image") if isinstance(c.get("image"), str) and c["image"].startswith(("https://", "http://", "/")) else None
     out = {"title": _text(c["title"]), "subtitle": _text(c.get("subtitle")), "image": image, "link": link}
     if link and "song" in link:  # a card that plays a song carries the song, ready to play
@@ -178,7 +187,10 @@ def home_rows(host: Host, library, user_id: int) -> list[dict]:
     for n, ((item, hook), answer) in enumerate(zip(hooks, answers)):
         got = _checked(host, item.id, hook, library, user_id, answer)
         if got:
-            rows.append({"key": f"plugin:{item.id}:{hook.name}", "kind": "plugin", "plugin": item.id, "title": hook.name, **got})
+            key, k = f"plugin:{item.id}:{hook.name}", 2
+            while any(r["key"] == key for r in rows):  # two rows with one title: each still its own key
+                key, k = f"plugin:{item.id}:{hook.name}:{k}", k + 1
+            rows.append({"key": key, "kind": "plugin", "plugin": item.id, "title": hook.name, **got})
     return rows
 
 
@@ -269,8 +281,8 @@ def action_answer(library, answer) -> dict:
     out = {}
     if answer.get("message"):
         out["message"] = _text(answer["message"], 500)
-    if isinstance(answer.get("page"), str) and ".." not in answer["page"]:
-        out["page"] = answer["page"].lstrip("/")
+    if _page(answer.get("page")):
+        out["page"] = _page(answer["page"])
     if isinstance(answer.get("songs"), (list, tuple)):
         out["songs"] = [s for s in (library.song(i) for i in _ids(answer["songs"])[:500]) if s]
     return out

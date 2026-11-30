@@ -18,6 +18,8 @@ import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.compositionLocalOf
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.painterResource
@@ -67,6 +69,35 @@ fun SongMenu(track: Track, coverUrl: String?, items: List<MenuItem>, onDismiss: 
                 }
             }
             Spacer(Modifier.height(4.dp))
+        }
+    }
+}
+
+/** Plugins' menu entries by kind (song, album, artist, playlist), and how to run one; AppNav provides it. */
+class PluginMenus(val actions: Map<String, List<app.shelf.data.PluginAction>> = emptyMap(),
+                  val run: (app.shelf.data.PluginAction, on: String, id: Int?, name: String?) -> Unit = { _, _, _, _ -> },
+                  val refresh: () -> Unit = {})  // ask for the entries again (a plugin was just turned on or off)
+
+val LocalPluginMenus = compositionLocalOf { PluginMenus() }
+
+/**
+ * A page's plugin entries (an album's, artist's or playlist's), behind one button beside its others,
+ * like the web's menus. Nothing when no plugin offers any.
+ */
+@Composable
+fun PluginActionsButton(on: String, id: Int? = null, name: String? = null) {
+    val menus = LocalPluginMenus.current
+    val list = menus.actions[on].orEmpty()
+    if (list.isEmpty()) return
+    var open by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(false) }
+    androidx.compose.foundation.layout.Box {
+        androidx.compose.material3.OutlinedIconButton(onClick = { open = true }) {
+            Icon(painterResource(R.drawable.ic_sparkle), "Plugins", tint = Shelf.colors.ink)
+        }
+        androidx.compose.material3.DropdownMenu(open, { open = false }, containerColor = Shelf.colors.sleeve) {
+            list.forEach { a ->
+                androidx.compose.material3.DropdownMenuItem({ Text(a.label) }, { open = false; menus.run(a, on, id, name) })
+            }
         }
     }
 }

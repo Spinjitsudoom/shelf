@@ -44,4 +44,13 @@ class SettingsStoreTest {
         assertEquals("original", Settings().dataQuality)
         assertEquals("original", Settings().downloadQuality)
     }
+
+    @Test fun pluginThemeFollowsTheServer() {
+        val old = app.shelf.data.PluginTheme("sunset", "Sunset", dark = mapOf("tray" to "#201018"))
+        val new = old.copy(dark = mapOf("tray" to "#301020"))
+        org.junit.Assert.assertEquals(new, freshPluginTheme(old, listOf(new)))          // new colours
+        org.junit.Assert.assertNull(freshPluginTheme(old, emptyList()))                 // its plugin went off
+        org.junit.Assert.assertEquals(old, freshPluginTheme(old, null))                 // offline: kept
+        org.junit.Assert.assertNull(freshPluginTheme(null, listOf(new)))                // none chosen stays none
+    }
 }

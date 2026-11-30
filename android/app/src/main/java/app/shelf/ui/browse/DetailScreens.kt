@@ -51,6 +51,7 @@ fun AlbumScreen(id: Int, source: LibrarySource, onPlay: OnPlay, onArtist: (Strin
                 app.shelf.ui.common.DownloadButton(app.shelf.downloads.Downloadable("album", a.id, a.title, a.artist, a.color,
                     listOf(app.shelf.data.CoverRef(a.id, a.cover)), a.tracks))
                 app.shelf.ui.common.ShareLinkButton("album", a.id, a.title, a.artist)
+                app.shelf.ui.common.PluginActionsButton("album", id = a.id)
             },
         )
     }
@@ -103,6 +104,7 @@ fun PlaylistScreen(id: Int, source: LibrarySource, onPlay: OnPlay, onBack: () ->
             actions = {
                 app.shelf.ui.common.DownloadButton(app.shelf.downloads.Downloadable("playlist", p.id, p.name, p.description ?: "", null, p.covers, p.tracks))
                 app.shelf.ui.common.ShareLinkButton("playlist", p.id, p.name, null)
+                app.shelf.ui.common.PluginActionsButton("playlist", id = p.id)
                 if (editable) androidx.compose.foundation.layout.Box {
                     androidx.compose.material3.OutlinedIconButton(onClick = { menu = true }) {
                         androidx.compose.material3.Icon(androidx.compose.ui.res.painterResource(app.shelf.R.drawable.ic_edit), "Edit playlist", tint = Shelf.colors.ink)
