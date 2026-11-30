@@ -193,7 +193,8 @@ def play(ctx, album):
 - `open` is the screen underneath: `{"album": id}`, `{"playlist": id}` or `{"artist": "name"}`.
 - `overlay` is one of your pages, shown over the whole app, player included.
 - Give the overlay page a transparent background (`html, body { background: transparent }`).
-  Whatever you don't draw on shows Shelf's screen.
+  Whatever you don't draw on shows Shelf's screen. Don't set `color-scheme` on it: browsers
+  give a page with a different colour scheme from the app an opaque background.
 - Taps, clicks and scrolling go **through** the overlay to Shelf's screen, so people can press
   Play or scroll while it plays. That means an overlay can't have buttons. Anything people
   should tap belongs on a normal page.

@@ -5,6 +5,7 @@
 import { api } from "./api.js";
 import { caseHtml, esc, fallbackColor, playlistCover, plural, store, toast } from "./util.js";
 import { albumCard, artistHref, personDisc } from "./views.js";
+import { showOverlay } from "./overlay.js";
 
 // ---------- what plugins add to Home and search ----------
 
@@ -543,7 +544,12 @@ export function pluginMenuItems(kind, target, player) {
         const r = await api.runPluginAction(a.plugin, a.action, { on: kind, ...target });
         if (r.message) toast(r.message);
         if (r.songs?.length) player.playList(r.songs, 0, { context: { label: a.label, href: location.hash } });
-        if (r.page) location.hash = `#/plugin/${encodeURIComponent(a.plugin)}/${r.page}`;
+        const open = r.open && (r.open.album != null ? `#/album/${r.open.album}`
+          : r.open.playlist != null ? `#/playlist/${r.open.playlist}`
+          : r.open.artist ? artistHref(r.open.artist) : null);
+        if (open && location.hash !== open) location.hash = open;
+        if (r.overlay) showOverlay(`/plugins/${encodeURIComponent(a.plugin)}/${r.overlay.split("/").map(encodeURIComponent).join("/")}`);
+        else if (r.page) location.hash = `#/plugin/${encodeURIComponent(a.plugin)}/${r.page}`;
       } catch (err) { toast(err.message); }
     },
   }))];
