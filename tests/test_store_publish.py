@@ -165,3 +165,39 @@ def test_an_unknown_sender_is_published_under_the_owner_set_by_hand(repo):
     [e] = json.loads((repo / "index.json").read_text())["plugins"]
     assert e["author"] == "Marlow-Dev" and e["official"] is False
     assert json.loads((repo / "owners.json").read_text()) == {"song-of-the-day": "Marlow-Dev"}
+
+
+def _recompress(path, level):
+    """The same files, compressed the way another computer's zlib might (zlib and zlib-ng differ)."""
+    import zipfile, io
+    with zipfile.ZipFile(path) as z:
+        files = [(i, z.read(i)) for i in z.infolist()]
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED, compresslevel=level) as out:
+        for info, data in files:
+            out.writestr(info, data, compresslevel=level)
+    path.write_bytes(buf.getvalue())
+    return hashlib.sha256(buf.getvalue()).hexdigest()
+
+
+def test_a_zip_built_elsewhere_is_still_the_same_version(repo):
+    """GitHub's run rebuilt a zip made on a Fedora computer and got other bytes: same files, so nothing to do."""
+    publish.publish(repo, BASE, today=DAY)
+    zip_path = repo / "zips" / "song-of-the-day-1.0.0.zip"
+    sha = _recompress(zip_path, 1)
+    index = json.loads((repo / "index.json").read_text())
+    index["plugins"][0]["versions"][0].update(sha256=sha, size=zip_path.stat().st_size)
+    (repo / "index.json").write_text(json.dumps(index))
+    assert publish.publish(repo, BASE, today=DAY) == []
+    assert zip_path.read_bytes() and hashlib.sha256(zip_path.read_bytes()).hexdigest() == sha  # the published one stays
+    # Changed files are still refused, whatever the compression.
+    (repo / "plugins" / "song-of-the-day" / "plugin.py").write_text("# changed\n")
+    with pytest.raises(publish.PublishError, match="change its version"):
+        publish.publish(repo, BASE, today=DAY)
+
+
+def test_a_tampered_published_zip_is_refused(repo):
+    publish.publish(repo, BASE, today=DAY)
+    _recompress(repo / "zips" / "song-of-the-day-1.0.0.zip", 1)  # its hash no longer matches the listing
+    with pytest.raises(publish.PublishError, match="isn't what index.json lists"):
+        publish.publish(repo, BASE, today=DAY)

@@ -4,10 +4,12 @@
 
 Runs on main after the owner merges a pull request (.github/workflows/publish.yml), so every
 zip is built from exactly the code that was reviewed. For each plugins/<id>/ it builds
-zips/<id>-<version>.zip (the same bytes every time: files in order, fixed dates, no
+zips/<id>-<version>.zip (files in order, fixed dates and modes, no
 __pycache__, tests or dotfiles), takes its SHA-256 and lists it in index.json. Versions
 already published stay listed; a published version is never rebuilt with different files
-(change the version in plugin.toml instead).
+(change the version in plugin.toml instead). A version counts as unchanged when its files are
+the same, even if this computer compresses them into other zip bytes than the one that
+published it.
 """
 
 from __future__ import annotations
@@ -83,6 +85,16 @@ def build_zip(folder: Path) -> bytes:
     return buf.getvalue()
 
 
+def same_files(zip_path: Path, folder: Path) -> bool:
+    """Whether a published zip holds exactly the files the plugin's folder would go out with now."""
+    try:
+        with zipfile.ZipFile(zip_path) as z:
+            inside = {i.filename: z.read(i) for i in z.infolist() if not i.is_dir()}
+    except (OSError, zipfile.BadZipFile):
+        return False
+    return inside == {p.relative_to(folder).as_posix(): p.read_bytes() for p in files_of(folder)}
+
+
 def manifest(folder: Path) -> dict:
     try:
         m = tomllib.loads((folder / "plugin.toml").read_text(encoding="utf-8"))
@@ -134,7 +146,13 @@ def publish(root: Path, base_url: str, today: str | None = None, submitters: dic
                      server_settings=labels(m.get("server_settings")))
         have = next((v for v in entry["versions"] if v["version"] == m["version"]), None)
         if have:
-            if have["sha256"] != sha:
+            published = root / "zips" / name
+            if published.is_file() and hashlib.sha256(published.read_bytes()).hexdigest() != have["sha256"]:
+                raise PublishError(f"zips/{name} isn't what index.json lists for it (sha256 {have['sha256']}): "
+                                   "put the published zip back")
+            # The same files are the same version, even when this computer's zlib compresses them
+            # into other bytes than the one that published it did (zlib and zlib-ng differ).
+            if have["sha256"] != sha and not same_files(published, folder):
                 raise PublishError(f"{m['id']} {m['version']} is already published with other files: change its version in plugin.toml")
             continue
         if m["id"] in submitters:
