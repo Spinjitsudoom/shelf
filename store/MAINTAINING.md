@@ -14,6 +14,17 @@ they must match exactly:
 | `Check plugin` | `.github/workflows/check.yml` | `pull_request` | Loads the changed plugins with Shelf's checker and runs their tests. Runs the pull request's code, with no secrets and a read-only token. |
 | `Sender and ownership` | `.github/workflows/review.yml` | `pull_request_target` | Who sent it, who owns the id, new tags, a version already published, and that nothing outside `plugins/<id>/` changes. Always the base branch's workflow and `tools/`, so a pull request can't change it; the pull request's files are only read as data. |
 
+**Check that "Sender and ownership" is the real one.** A required check is matched by its
+name, and a fork's pull request can add a workflow of its own (on `pull_request`) with a job
+named "Sender and ownership" that simply passes. review.yml still runs and fails such a pull
+request (it changes `.github/`), but a passing check of the same name can sit beside it. So
+before merging, open the passing "Sender and ownership" check's details and make sure it ran
+from `.github/workflows/review.yml` (the "Sender and ownership" workflow), and never merge a pull
+request that has a failing check of that name, or that changes anything outside `plugins/`.
+In the ruleset (below), if GitHub offers it for this account, pin the required check to the
+GitHub Actions app, or require the review.yml workflow itself ("Require workflows to pass")
+rather than only a check name. (Task 7 confirms how GitHub treats this.)
+
 ## Protecting main: a ruleset
 
 Settings → Rules → Rulesets → New ruleset → New branch ruleset:
@@ -22,8 +33,9 @@ Settings → Rules → Rulesets → New ruleset → New branch ruleset:
 2. Rules:
    - **Restrict deletions** and **Block force pushes**.
    - **Require a pull request before merging** (0 approvals is fine: you are the reviewer).
-   - **Require status checks to pass**: add `Check plugin` and `Sender and ownership` (both
-     from GitHub Actions).
+   - **Require status checks to pass**: add `Check plugin` and `Sender and ownership`, each
+     with its source set to GitHub Actions; and **Require workflows to pass** with
+     `.github/workflows/review.yml` where GitHub offers it (see the warning above).
 3. Bypass list:
    - **Deploy keys**, Always allow: the Publish workflow pushes its "Publish plugins" commit
      with the store's deploy key (below).
@@ -62,10 +74,13 @@ and publishes nothing, when:
 - someone other than the owner sent a new version: merge only the owner's, or change the owner
   in `owners.json` (a pull request of your own) if the id has really changed hands;
 - there was a pull request but its sender can't be told (a bot other than the store's app, or
-  the app's pull request without its `submitted-by` line): put the right owner in
-  `owners.json`, then run Publish again from the Actions tab.
+  the app's pull request without its `submitted-by` line) and `owners.json` doesn't list the
+  id yet: add the right owner to `owners.json` (a pull request of your own), then run Publish
+  again from the Actions tab. From then on that owner is used for the id.
 
-A plugin you push without a pull request is yours (`Spinjitsudoom`, shown as official).
+Your own plugins come in by pull request like anyone's (only the deploy key pushes straight to
+`main`), so they're yours because you sent them: `Spinjitsudoom` is shown as official. When no
+pull request is found for a plugin's last change at all, the store owner is used.
 
 ## The GitHub App's permissions (for Task 7's app manifest)
 

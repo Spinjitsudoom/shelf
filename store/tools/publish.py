@@ -105,7 +105,8 @@ def publish(root: Path, base_url: str, today: str | None = None, submitters: dic
     """Bring zips/, icons/, owners.json and index.json up to date with plugins/. Returns what was newly published.
 
     submitters maps a plugin id to the login that sent it (from the merged pull request; "" when
-    there was a pull request but its sender can't be told, which is refused). The first sender
+    there was a pull request but its sender can't be told: refused unless owners.json already
+    names the id's owner, set by hand). The first sender
     owns an id for good, kept as first written; with no pull request the store owner does. A new
     version sent by anyone but the id's owner is refused.
     """
@@ -138,11 +139,13 @@ def publish(root: Path, base_url: str, today: str | None = None, submitters: dic
             continue
         if m["id"] in submitters:
             sender = submitters[m["id"]]
-            if not sender:
+            owner = owners.get(m["id"])
+            if not sender and not owner:
+                # The sender stays unknown on every run (it's the same last commit), so the way out
+                # is an owner written into owners.json by hand, which is then used.
                 raise PublishError(f"{m['id']}: can't tell who sent it (the pull request has no known sender); "
                                    "set its owner in owners.json by hand, then run Publish again")
-            owner = owners.get(m["id"])
-            if owner and not same_login(owner, sender):
+            if sender and owner and not same_login(owner, sender):
                 raise PublishError(f"{m['id']} belongs to {owner}, but {sender} sent {m['version']}: "
                                    "only its owner can send new versions (or change owners.json by hand)")
         (root / "zips" / name).write_bytes(data)

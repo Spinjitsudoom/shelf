@@ -155,3 +155,13 @@ def test_a_pull_request_whose_sender_is_unknown_is_refused(repo):
     with pytest.raises(publish.PublishError, match="song-of-the-day: can't tell who sent it"):
         publish.publish(repo, BASE, today=DAY, submitters={"song-of-the-day": ""})
     assert not (repo / "owners.json").exists()
+
+
+def test_an_unknown_sender_is_published_under_the_owner_set_by_hand(repo):
+    # The recovery: the sender stays unknown on every run (same last commit), so the owner
+    # written into owners.json by hand is used, and publishing isn't blocked for good.
+    (repo / "owners.json").write_text(json.dumps({"song-of-the-day": "Marlow-Dev"}))
+    assert publish.publish(repo, BASE, today=DAY, submitters={"song-of-the-day": ""}) == ["song-of-the-day 1.0.0"]
+    [e] = json.loads((repo / "index.json").read_text())["plugins"]
+    assert e["author"] == "Marlow-Dev" and e["official"] is False
+    assert json.loads((repo / "owners.json").read_text()) == {"song-of-the-day": "Marlow-Dev"}
