@@ -1,5 +1,6 @@
 """The store's checker (python -m shelf.plugins.check)."""
 
+import re
 import shutil
 from pathlib import Path
 
@@ -75,15 +76,41 @@ def test_the_reference_is_up_to_date():
     assert (ROOT / "docs" / "plugins" / "reference.md").read_text() == reference.render()
 
 
-@pytest.fixture
-def example_copy(tmp_path):
-    """song-of-the-day with a valid icon.png and a tag, whatever the real example carries."""
+TAGS_LINE = re.compile(r"^tags\s*=.*\n?", re.M)
+
+
+def drop_tags(folder):
+    """Remove any top-level `tags` line from the folder's plugin.toml."""
+    toml = folder / "plugin.toml"
+    toml.write_text(TAGS_LINE.sub("", toml.read_text()))
+
+
+def make_example_copy(tmp_path, source):
     folder = tmp_path / "song-of-the-day"
-    shutil.copytree(ROOT / "plugins" / "examples" / "song-of-the-day", folder, ignore=shutil.ignore_patterns("__pycache__", "icon.png"))
+    shutil.copytree(source, folder, ignore=shutil.ignore_patterns("__pycache__", "icon.png"))
     png(folder / "icon.png", 512, 512)
+    drop_tags(folder)
     toml = folder / "plugin.toml"
     toml.write_text(toml.read_text().replace("\n[[settings]]", 'tags = ["home"]\n\n[[settings]]', 1))
     return folder
+
+
+@pytest.fixture
+def example_copy(tmp_path):
+    """song-of-the-day with a valid icon.png and one tag, whatever the real example carries."""
+    return make_example_copy(tmp_path, ROOT / "plugins" / "examples" / "song-of-the-day")
+
+
+def test_example_copy_survives_a_source_that_has_tags(tmp_path):
+    source = tmp_path / "src" / "song-of-the-day"
+    shutil.copytree(ROOT / "plugins" / "examples" / "song-of-the-day", source, ignore=shutil.ignore_patterns("__pycache__"))
+    toml = source / "plugin.toml"
+    toml.write_text(toml.read_text().replace("\n[[settings]]", 'tags = ["home", "stats"]\n\n[[settings]]', 1))
+    (tmp_path / "out").mkdir()
+    folder = make_example_copy(tmp_path / "out", source)
+    r = check.check(folder, run_tests=False)
+    assert r.ok, r.markdown()
+    assert "Tags: home" in r.passed
 
 
 def test_check_passes_with_icon_and_tags(example_copy):
@@ -99,6 +126,5 @@ def test_check_fails_without_icon(example_copy):
 
 
 def test_check_fails_without_tags(example_copy):
-    toml = example_copy / "plugin.toml"
-    toml.write_text(toml.read_text().replace('tags = ["home"]\n', ""))
+    drop_tags(example_copy)
     assert any("tags" in f for f in check.check(example_copy, run_tests=False).failures)
