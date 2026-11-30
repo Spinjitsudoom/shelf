@@ -18,6 +18,7 @@ import hashlib
 import io
 import json
 import re
+import shutil
 import sys
 import tomllib
 import zipfile
@@ -74,31 +75,52 @@ def manifest(folder: Path) -> dict:
     return m
 
 
-def publish(root: Path, base_url: str, today: str | None = None) -> list[str]:
-    """Bring zips/ and index.json up to date with plugins/. Returns what was newly published."""
+def publish(root: Path, base_url: str, today: str | None = None, submitters: dict[str, str] | None = None,
+            store_owner: str = "Spinjitsudoom") -> list[str]:
+    """Bring zips/, icons/, owners.json and index.json up to date with plugins/. Returns what was newly published.
+
+    submitters maps a plugin id to the login that sent it (from the merged pull request). The first
+    sender owns an id for good; with no pull request the store owner does.
+    """
     today = today or dt.date.today().isoformat()
     index_path = root / "index.json"
     index = json.loads(index_path.read_text()) if index_path.exists() else {"format": 1, "plugins": []}
     listed = {p["id"]: p for p in index["plugins"]}
+    owners_path = root / "owners.json"
+    owners = json.loads(owners_path.read_text()) if owners_path.exists() else {}
+    submitters = submitters or {}
+    base = base_url.rstrip("/")
     (root / "zips").mkdir(exist_ok=True)
     new = []
     for folder in sorted(p for p in (root / "plugins").iterdir() if p.is_dir()):
         m = manifest(folder)
+        if not (folder / "icon.png").is_file():
+            raise PublishError(f"{m['id']}: needs icon.png")
         data = build_zip(folder)
         sha = hashlib.sha256(data).hexdigest()
         name = f"{m['id']}-{m['version']}.zip"
         entry = listed.setdefault(m["id"], {"id": m["id"], "versions": []})
         entry.update(name=m["name"], author=m["author"], summary=m.get("summary", ""),
-                     what_it_uses=m.get("what_it_uses", ""), homepage=m.get("homepage", ""))
+                     what_it_uses=m.get("what_it_uses", ""), homepage=m.get("homepage", ""),
+                     tags=list(m.get("tags", [])))
         have = next((v for v in entry["versions"] if v["version"] == m["version"]), None)
         if have:
             if have["sha256"] != sha:
                 raise PublishError(f"{m['id']} {m['version']} is already published with other files: change its version in plugin.toml")
             continue
         (root / "zips" / name).write_bytes(data)
-        entry["versions"].append({"version": m["version"], "toolkit": m["toolkit"], "url": f"{base_url.rstrip('/')}/zips/{name}",
+        (root / "icons").mkdir(exist_ok=True)
+        icon_name = f"{m['id']}-{m['version']}.png"
+        shutil.copyfile(folder / "icon.png", root / "icons" / icon_name)
+        entry["icon"] = f"{base}/icons/{icon_name}"
+        owners.setdefault(m["id"], submitters.get(m["id"], store_owner))
+        entry["versions"].append({"version": m["version"], "toolkit": m["toolkit"], "url": f"{base}/zips/{name}",
                                   "sha256": sha, "size": len(data), "published": today})
         new.append(f"{m['id']} {m['version']}")
+    for pid, entry in listed.items():
+        login = owners.get(pid, store_owner)
+        entry.update(author=login, author_avatar=f"https://github.com/{login}.png", official=login == store_owner)
+    owners_path.write_text(json.dumps(dict(sorted(owners.items())), indent=2) + "\n")
     index["plugins"] = sorted(listed.values(), key=lambda p: p["id"])
     index_path.write_text(json.dumps(index, indent=2, ensure_ascii=False) + "\n")
     return new
@@ -108,9 +130,13 @@ if __name__ == "__main__":
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--root", default=".", help="the store repository (has plugins/)")
     ap.add_argument("--base-url", required=True, help="where zips/ is served from")
+    ap.add_argument("--submitter", action="append", default=[], metavar="ID=LOGIN",
+                    help="who sent a plugin in the merged pull request (repeatable)")
+    ap.add_argument("--store-owner", default="Spinjitsudoom")
     args = ap.parse_args()
     try:
-        done = publish(Path(args.root), args.base_url)
+        done = publish(Path(args.root), args.base_url,
+                       submitters=dict(s.split("=", 1) for s in args.submitter if "=" in s), store_owner=args.store_owner)
     except PublishError as e:
         print(f"::error::{e}")
         sys.exit(1)
