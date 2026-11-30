@@ -1,3 +1,6 @@
+import struct
+import zlib
+
 import pytest
 
 from shelf.plugins import manifest
@@ -79,3 +82,51 @@ def test_clean_settings(tmp_path):
     assert manifest.clean(fields, {"skip_recent_days": 9999})["skip_recent_days"] == 365
     with pytest.raises(ManifestError):
         manifest.clean(fields, {"mood": "furious"})
+
+
+def png(path, w, h):
+    """A minimal PNG: the signature and an IHDR chunk."""
+    ihdr = struct.pack(">IIBBBBB", w, h, 8, 6, 0, 0, 0)
+    path.write_bytes(b"\x89PNG\r\n\x1a\n" + struct.pack(">I", 13) + b"IHDR" + ihdr + struct.pack(">I", zlib.crc32(b"IHDR" + ihdr)))
+
+
+def write_toml(folder, **extra):
+    lines = ['id = "tagged"', 'name = "Tagged"', 'version = "1.0.0"', 'author = "t"', 'toolkit = ">=1.0, <2"']
+    lines += [f"{k} = {v!r}".replace("'", '"') for k, v in extra.items()]
+    (folder / "plugin.toml").write_text("\n".join(lines) + "\n")
+
+
+def test_tags_are_read_and_normalised(tmp_path):
+    write_toml(tmp_path, tags=["Lyrics", "last fm", "lyrics"])
+    assert manifest.read(tmp_path).tags == ["lyrics", "last-fm"]
+
+
+def test_no_tags_is_an_empty_list(tmp_path):
+    write_toml(tmp_path)
+    assert manifest.read(tmp_path).tags == []
+
+
+def test_six_tags_is_too_many(tmp_path):
+    write_toml(tmp_path, tags=["a", "b", "c", "d", "e", "f"])
+    with pytest.raises(manifest.ManifestError, match="at most 5 tags"):
+        manifest.read(tmp_path)
+
+
+def test_bad_tag(tmp_path):
+    write_toml(tmp_path, tags=["-nope"])
+    with pytest.raises(manifest.ManifestError, match="lowercase letters, digits and dashes"):
+        manifest.read(tmp_path)
+
+
+def test_icon_rules(tmp_path):
+    assert manifest.icon_problem(tmp_path) == "There's no icon.png"
+    png(tmp_path / "icon.png", 300, 200)
+    assert "square" in manifest.icon_problem(tmp_path)
+    png(tmp_path / "icon.png", 128, 128)
+    assert "at least 256×256" in manifest.icon_problem(tmp_path)
+    (tmp_path / "icon.png").write_bytes(b"GIF89a")
+    assert "isn't a PNG" in manifest.icon_problem(tmp_path)
+    png(tmp_path / "icon.png", 512, 512)
+    assert manifest.icon_problem(tmp_path) is None
+    (tmp_path / "icon.png").write_bytes((tmp_path / "icon.png").read_bytes() + b"0" * 500_000)
+    assert "at most 500 KB" in manifest.icon_problem(tmp_path)

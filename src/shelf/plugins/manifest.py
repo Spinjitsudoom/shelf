@@ -23,6 +23,7 @@ it does with your data, and its two settings forms (each person's, and the serve
 from __future__ import annotations
 
 import re
+import struct
 import tomllib
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -30,6 +31,10 @@ from pathlib import Path
 TYPES = ("text", "secret", "number", "switch", "choice", "multiline")
 ID = re.compile(r"^[a-z0-9][a-z0-9-]{0,62}$")
 KEY = re.compile(r"^[A-Za-z_][A-Za-z0-9_]{0,62}$")
+TAG = re.compile(r"^[a-z0-9][a-z0-9-]{0,19}$")
+TAGS_MAX = 5
+ICON_MIN = 256
+ICON_MAX_BYTES = 500_000
 
 
 class ManifestError(ValueError):
@@ -63,6 +68,7 @@ class Manifest:
     summary: str = ""
     what_it_uses: str = ""
     homepage: str = ""
+    tags: list[str] = field(default_factory=list)
     settings: list[Field] = field(default_factory=list)
     server_settings: list[Field] = field(default_factory=list)
 
@@ -94,6 +100,49 @@ def _fields(raw, where: str) -> list[Field]:
     return out
 
 
+def normal_tag(text: str) -> str:
+    """A tag typed loosely ("Last FM", "  Lyrics") as it's kept: lowercase, trimmed, spaces and underscores as dashes."""
+    return re.sub(r"[ _]+", "-", str(text).strip().lower())
+
+
+def _tags(raw) -> list[str]:
+    if raw is None:
+        return []
+    if not isinstance(raw, list) or not all(isinstance(t, str) for t in raw):
+        raise ManifestError("plugin.toml `tags` must be a list of words, like tags = [\"home\", \"lyrics\"]")
+    out = []
+    for t in map(normal_tag, raw):
+        if t not in out:
+            out.append(t)
+    if len(out) > TAGS_MAX:
+        raise ManifestError(f"plugin.toml has more than {TAGS_MAX} tags: at most {TAGS_MAX} tags")
+    for t in out:
+        if not TAG.match(t):
+            raise ManifestError(f"Tag '{t}' must be lowercase letters, digits and dashes, at most 20 characters")
+    return out
+
+
+def icon_problem(folder: Path) -> str | None:
+    """What's wrong with the folder's icon.png as a sentence, or None when it's fine."""
+    path = Path(folder) / "icon.png"
+    try:
+        size = path.stat().st_size
+        with path.open("rb") as f:
+            head = f.read(24)
+    except OSError:
+        return "There's no icon.png"
+    if len(head) < 24 or head[:8] != b"\x89PNG\r\n\x1a\n" or head[12:16] != b"IHDR":
+        return "icon.png isn't a PNG"
+    w, h = struct.unpack(">II", head[16:24])
+    if w != h:
+        return f"icon.png must be square (it's {w}×{h})"
+    if w < ICON_MIN:
+        return f"icon.png must be at least {ICON_MIN}×{ICON_MIN} (it's {w}×{h})"
+    if size > ICON_MAX_BYTES:
+        return f"icon.png must be at most {ICON_MAX_BYTES // 1000} KB (it's {-(-size // 1000)} KB)"
+    return None
+
+
 def read(folder: Path) -> Manifest:
     """The plugin.toml in `folder`, checked. Raises ManifestError saying what's wrong."""
     path = Path(folder) / "plugin.toml"
@@ -114,7 +163,7 @@ def read(folder: Path) -> Manifest:
         raise ManifestError(f"toolkit {raw['toolkit']!r} isn't a version range: {e}") from None
     return Manifest(id=raw["id"], name=raw["name"].strip(), version=raw["version"].strip(), author=raw["author"].strip(),
                     toolkit=raw["toolkit"].strip(), summary=str(raw.get("summary", "")), what_it_uses=str(raw.get("what_it_uses", "")),
-                    homepage=str(raw.get("homepage", "")), settings=_fields(raw.get("settings"), "settings"),
+                    homepage=str(raw.get("homepage", "")), tags=_tags(raw.get("tags")), settings=_fields(raw.get("settings"), "settings"),
                     server_settings=_fields(raw.get("server_settings"), "server_settings"))
 
 

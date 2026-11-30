@@ -3,10 +3,13 @@
 import shutil
 from pathlib import Path
 
+import pytest
+
 from shelf.plugins import check
+from test_plugins_manifest import png
 
 ROOT = Path(__file__).resolve().parents[1]
-TOML = 'id = "{id}"\nname = "Test"\nversion = "1.0.0"\nauthor = "t"\ntoolkit = ">=1.0, <2"\nsummary = "s"\nwhat_it_uses = "w"\n'
+TOML = 'id = "{id}"\nname = "Test"\nversion = "1.0.0"\nauthor = "t"\ntoolkit = ">=1.0, <2"\nsummary = "s"\nwhat_it_uses = "w"\ntags = ["home"]\n'
 
 
 def plugin(tmp_path, code, id="checked", tests=None):
@@ -14,6 +17,7 @@ def plugin(tmp_path, code, id="checked", tests=None):
     folder.mkdir()
     (folder / "plugin.toml").write_text(TOML.format(id=id))
     (folder / "plugin.py").write_text(code)
+    png(folder / "icon.png", 256, 256)
     if tests:
         (folder / "tests").mkdir()
         (folder / "tests" / f"test_{id.replace('-', '_')}_ok.py").write_text(tests)
@@ -23,7 +27,8 @@ def plugin(tmp_path, code, id="checked", tests=None):
 def test_the_examples_pass():
     for folder in [ROOT / "plugins" / "examples" / n for n in ("song-of-the-day", "discord-channel", "lyrics-ovh", "midnight")] + [ROOT / "plugins" / "template" / "my-plugin"]:
         r = check.check(folder, run_tests=False)
-        assert r.ok, r.markdown()
+        # Task 2 adds the examples' icon.png and tags; until then those two failures are expected.
+        assert not [f for f in r.failures if "icon.png" not in f and "tags" not in f], r.markdown()
         assert not [n for n in r.notes if "imports" in n or "calls" in n], r.markdown()
 
 
@@ -68,3 +73,32 @@ def test_the_reference_is_up_to_date():
     """docs/plugins/reference.md is generated: python -m shelf.plugins.reference > docs/plugins/reference.md"""
     from shelf.plugins import reference
     assert (ROOT / "docs" / "plugins" / "reference.md").read_text() == reference.render()
+
+
+@pytest.fixture
+def example_copy(tmp_path):
+    """song-of-the-day with a valid icon.png and a tag, whatever the real example carries."""
+    folder = tmp_path / "song-of-the-day"
+    shutil.copytree(ROOT / "plugins" / "examples" / "song-of-the-day", folder, ignore=shutil.ignore_patterns("__pycache__", "icon.png"))
+    png(folder / "icon.png", 512, 512)
+    toml = folder / "plugin.toml"
+    toml.write_text(toml.read_text().replace("\n[[settings]]", 'tags = ["home"]\n\n[[settings]]', 1))
+    return folder
+
+
+def test_check_passes_with_icon_and_tags(example_copy):
+    r = check.check(example_copy, run_tests=False)
+    assert r.ok, r.markdown()
+    assert "icon.png is 512×512" in r.passed and "Tags: home" in r.passed
+
+
+def test_check_fails_without_icon(example_copy):
+    (example_copy / "icon.png").unlink()
+    r = check.check(example_copy, run_tests=False)
+    assert any("icon.png" in f for f in r.failures)
+
+
+def test_check_fails_without_tags(example_copy):
+    toml = example_copy / "plugin.toml"
+    toml.write_text(toml.read_text().replace('tags = ["home"]\n', ""))
+    assert any("tags" in f for f in check.check(example_copy, run_tests=False).failures)

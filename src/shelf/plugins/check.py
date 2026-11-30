@@ -152,6 +152,17 @@ def check(folder: Path, run_tests: bool = True) -> Report:
         r.failures.append(f"The folder must be named after the plugin's id: `{m.id}`")
     if not manifests.toolkit_fits(m.toolkit, TOOLKIT):
         r.failures.append(f"It needs toolkit {m.toolkit}; this Shelf has {TOOLKIT}")
+    problem = manifests.icon_problem(folder)
+    if problem:
+        r.failures.append(f"{problem}: the store shows it beside the plugin's name")
+    else:
+        with (folder / "icon.png").open("rb") as f:
+            w = int.from_bytes(f.read(24)[16:20], "big")
+        r.passed.append(f"icon.png is {w}×{w}")
+    if not m.tags:
+        r.failures.append("plugin.toml needs 1 to 5 `tags`: the store lists and filters plugins by them")
+    else:
+        r.passed.append("Tags: " + ", ".join(m.tags))
     if not m.summary.strip():
         r.notes.append("plugin.toml has no `summary`: the store shows it under the name")
     if not m.what_it_uses.strip():
