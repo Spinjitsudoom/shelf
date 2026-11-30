@@ -178,6 +178,32 @@ def share(ctx, song):
 The entry shows in that menu in every app, for people who turned the plugin on. Shelf checks
 the person may see the item before your function runs.
 
+### Overlays (toolkit 1.1)
+
+A menu entry can open one of Shelf's own screens and play one of your pages over it, for a
+short moment like a celebration, a reveal or a storm:
+
+```python
+@plugin.menu_action("Play with the effect", on="album")
+def play(ctx, album):
+    return {"songs": [...], "open": {"album": album["id"]},
+            "overlay": "overlay.html", "page": "index.html"}
+```
+
+- `open` is the screen underneath: `{"album": id}`, `{"playlist": id}` or `{"artist": "name"}`.
+- `overlay` is one of your pages, shown over the whole app, player included.
+- Give the overlay page a transparent background (`html, body { background: transparent }`).
+  Whatever you don't draw on shows Shelf's screen.
+- Taps, clicks and scrolling go **through** the overlay to Shelf's screen, so people can press
+  Play or scroll while it plays. That means an overlay can't have buttons. Anything people
+  should tap belongs on a normal page.
+- End it with `parent.postMessage("shelf:overlay-done", "*")`. Shelf fades it out. Keep it
+  under about 10 seconds; Shelf closes it after 30 no matter what.
+- People can always close it early with its ✕, Esc or Back. Going to another screen closes it
+  too.
+- Also send `page`. Apps from before toolkit 1.1 don't know overlays, so they open that page
+  instead.
+
 ### Events
 
 ```python
@@ -324,6 +350,6 @@ goes in as a pull request.
 
 ## Toolkit versions
 
-This is toolkit **1.0**. New hooks and fields keep it at 1.x, so a plugin written for 1.0 keeps
-working. Anything changed or removed would make it 2.0, and Shelf only loads a plugin whose
+This is toolkit **1.1**. It added overlays and `open` to menu entries. New hooks and fields
+keep it at 1.x, so a plugin written for 1.0 keeps working. Anything changed or removed would make it 2.0, and Shelf only loads a plugin whose
 `toolkit` range includes its own version. Write `toolkit = ">=1.0, <2"`.

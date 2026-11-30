@@ -1,6 +1,6 @@
 [project]
 name = "shelf"
-version = "2.0.1"
+version = "2.1.0"
 description = "A self-hosted music server and player for your own CD rips"
 readme = "README.md"
 license = "AGPL-3.0-or-later"

@@ -28,7 +28,7 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass, field
 
-TOOLKIT = "1.0"
+TOOLKIT = "1.1"
 
 PERSONAL_EVENTS = ("song.played", "song.started", "song.paused", "song.skipped", "song.liked", "playlist.changed", "user.signed_in")
 SERVER_EVENTS = ("library.scanned",)
@@ -113,7 +113,10 @@ class Plugin:
     def menu_action(self, label: str, on: str = "song"):
         """An entry in the menu of a song, album, playlist or artist, in every app. The function
         gets (ctx, item) — the item as the apps get it — and may answer {"message": …} (said to
-        the person), {"page": "…"} (one of its pages, opened) and/or {"songs": [ids or songs]} (played)."""
+        the person), {"page": "…"} (one of its pages, opened) and/or {"songs": [ids or songs]} (played).
+        Since toolkit 1.1 it may also answer {"open": {"album": id} | {"playlist": id} | {"artist": name}}
+        (that screen is opened) and {"overlay": "…"} (one of its pages, played over the app; taps go
+        through it). Send "page" too, for apps from before 1.1."""
         if on not in MENU_KINDS:
             raise ValueError(f"A menu action goes on one of {', '.join(MENU_KINDS)}")
         return lambda fn: self._add("menu_action", fn.__name__, fn, label=str(label), on=on)

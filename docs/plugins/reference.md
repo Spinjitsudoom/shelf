@@ -1,4 +1,4 @@
-# Shelf plugin toolkit 1.0: reference
+# Shelf plugin toolkit 1.1: reference
 
 Generated from the toolkit's code by `python -m shelf.plugins.reference`; the guide
 (guide.md) explains how the pieces fit together.
@@ -65,6 +65,9 @@ A cover for albums without one (server part): gets (ctx, album), returns Cover o
 An entry in the menu of a song, album, playlist or artist, in every app. The function
 gets (ctx, item) — the item as the apps get it — and may answer {"message": …} (said to
 the person), {"page": "…"} (one of its pages, opened) and/or {"songs": [ids or songs]} (played).
+Since toolkit 1.1 it may also answer {"open": {"album": id} | {"playlist": id} | {"artist": name}}
+(that screen is opened) and {"overlay": "…"} (one of its pages, played over the app; taps go
+through it). Send "page" too, for apps from before 1.1.
 
 ### `@plugin.route(method: 'str', path: 'str')`
 

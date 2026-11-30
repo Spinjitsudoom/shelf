@@ -124,6 +124,18 @@ def _page(v) -> str | None:
     return v.lstrip("/") or "index.html"
 
 
+OPEN_KINDS = {"album": int, "playlist": int, "artist": str}
+
+
+def _open(v) -> bool:
+    """A screen to open under an overlay: exactly one of an album id, a playlist id or an artist's name."""
+    if not (isinstance(v, dict) and len(v) == 1):
+        return False
+    kind, value = next(iter(v.items()))
+    return (kind in OPEN_KINDS and type(value) is OPEN_KINDS[kind]  # type(), so True isn't an id
+            and (kind != "artist" or bool(value.strip())))
+
+
 def _card(library, c) -> dict | None:
     """A card made safe for the apps: text where text goes, a picture address or nothing, a link Shelf knows."""
     if not isinstance(c, dict) or c.get("title") in (None, ""):
@@ -275,7 +287,8 @@ def menu_actions(host: Host, user_id: int, on: str) -> list[dict]:
 
 
 def action_answer(library, answer) -> dict:
-    """A menu action's answer, made safe for the apps: a message, a page, songs to play."""
+    """A menu action's answer, made safe for the apps: a message, a page, songs to play, a screen
+    to open and a page to play over it (an overlay)."""
     if not isinstance(answer, dict):
         return {}
     out = {}
@@ -283,6 +296,10 @@ def action_answer(library, answer) -> dict:
         out["message"] = _text(answer["message"], 500)
     if _page(answer.get("page")):
         out["page"] = _page(answer["page"])
+    if _page(answer.get("overlay")):
+        out["overlay"] = _page(answer["overlay"])
+    if _open(answer.get("open")):
+        out["open"] = answer["open"]
     if isinstance(answer.get("songs"), (list, tuple)):
         out["songs"] = [s for s in (library.song(i) for i in _ids(answer["songs"])[:500]) if s]
     return out
