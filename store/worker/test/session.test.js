@@ -63,6 +63,8 @@ test('an installation token comes from the repository\'s installation, with a Us
   assert.equal(await installationToken(baseEnv(pem), STORE), 'store-token');
   assert.deepEqual(fake.calls.map(c => `${c.method} ${c.path}`),
     [`GET /repos/${STORE}/installation`, 'POST /app/installations/11/access_tokens']);
+  // the token covers only this repository
+  assert.deepEqual(fake.calls[1].body, { repositories: ['shelf-plugins'] });
   for (const c of fake.calls) {
     assert.match(c.headers.authorization, /^Bearer ey/);
     assert.ok(c.headers['user-agent']);

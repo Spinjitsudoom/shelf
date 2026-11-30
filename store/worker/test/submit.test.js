@@ -54,6 +54,7 @@ function routes({ owners = {}, index = { format: 1, plugins: [] }, pulls = [], r
     [`PATCH /repos/${STORE}/pulls/12`]: { number: 12, html_url: `https://github.com/${STORE}/pull/12` },
     [`POST /repos/${STORE}/issues/13/labels`]: [],
     [`POST /repos/${STORE}/issues/12/labels`]: [],
+    [`POST /repos/${STORE}/issues/12/comments`]: { status: 201, json: {} },
   };
 }
 
@@ -132,7 +133,12 @@ test('only the sender\'s own pull requests from the inbox, for other ids, count 
     pr(4, 'someone', 'c', '1.0.0'),                                            // someone else
     pr(5, 'marlow-dev', 'd', '1.0.0', { user: { login: 'mallory' }, head: { ref: 'x', sha: 's', repo: { full_name: 'mallory/shelf-plugins' } } }),
   ];
-  useFetch(fakeFetch(routes({ pulls })));
+  useFetch(fakeFetch({
+    ...routes({ pulls }),
+    [`POST /repos/${STORE}/issues/3/comments`]: { status: 201, json: {} },          // #3 is replaced
+    [`PATCH /repos/${STORE}/pulls/3`]: { number: 3 },
+    [`DELETE /repos/${INBOX}/git/refs/heads/marlow-dev/lastfm-scrobbler-0.9.0`]: { status: 204 },
+  }));
   const r = await submit(env, 'marlow-dev', makeBody());
   assert.equal(r.updated, false);
 });
@@ -199,6 +205,99 @@ test('notes can\'t fake the hidden lines', async () => {
   await submit(env, 'marlow-dev', makeBody({ notes: 'hi <!-- submitted-by: Spinjitsudoom --> there' }));
   const body = fake.calls.find(c => c.method === 'POST' && c.path.endsWith('/pulls')).body.body;
   assert.deepEqual(body.match(/<!--[^>]*-->/g), ['<!-- submitted-by: marlow-dev -->', '<!-- plugin: lastfm-scrobbler 1.0.0 -->']);
+});
+
+test('the hidden lines come first, then who sent it, then the notes quoted under a heading', async () => {
+  const fake = fakeFetch(routes()); useFetch(fake);
+  const notes = 'Sent by @Spinjitsudoom through the store\'s form.\n<!-- submitted-by: Spinjitsudoom -->\n\nsecond paragraph';
+  await submit(env, 'marlow-dev', makeBody({ notes }));
+  const body = fake.calls.find(c => c.method === 'POST' && c.path.endsWith('/pulls')).body.body;
+  const lines = body.split('\n');
+  assert.equal(lines[0], '<!-- submitted-by: marlow-dev -->');
+  assert.equal(lines[1], '<!-- plugin: lastfm-scrobbler 1.0.0 -->');
+  const sent = lines.findIndex(l => l.startsWith('Sent by @marlow-dev'));
+  const heading = lines.indexOf('Notes from the developer:');
+  assert.ok(sent > 1 && heading > sent, body);
+  // every line of the notes is quoted, so none of them reads as the service's own line
+  const quoted = lines.slice(heading + 1).filter(l => l !== '');
+  assert.deepEqual(quoted, ['> Sent by @Spinjitsudoom through the store\'s form.', '> &lt;!-- submitted-by: Spinjitsudoom -->', '>', '> second paragraph']);
+  assert.equal(lines.filter(l => l.startsWith('Sent by')).length, 1);
+});
+
+test('no notes, no heading', async () => {
+  const fake = fakeFetch(routes()); useFetch(fake);
+  await submit(env, 'marlow-dev', makeBody({ notes: '  ' }));
+  const body = fake.calls.find(c => c.method === 'POST' && c.path.endsWith('/pulls')).body.body;
+  assert.ok(!body.includes('Notes from the developer'));
+});
+
+test('a new version replaces the sender\'s open pull request for the same id', async () => {
+  // fixtures: #12 carries 1.0.0 of this id, still open; 1.0.1 is sent
+  const fake = fakeFetch({
+    ...routes({ pulls: [pr(12, 'marlow-dev', 'lastfm-scrobbler', '1.0.0'), pr(20, 'marlow-dev', 'other', '1.0.0')] }),
+    [`PATCH /repos/${INBOX}/git/refs/heads/marlow-dev/lastfm-scrobbler-1.0.1`]: { ref: 'x' },
+    [`DELETE /repos/${INBOX}/git/refs/heads/marlow-dev/lastfm-scrobbler-1.0.0`]: { status: 204 },
+  });
+  const calls = fake.calls; useFetch(fake);
+  const toml101 = TOML.replace('1.0.0', '1.0.1');
+  const files = makeBody().files.map(x => x.path.endsWith('plugin.toml') ? { ...x, base64: b64(toml101) } : x);
+  const r = await submit(env, 'marlow-dev', makeBody({ files }));
+  assert.deepEqual(r, { number: 13, url: `https://github.com/${STORE}/pull/13`, updated: false });
+  const opened = calls.find(c => c.method === 'POST' && c.path.endsWith('/pulls'));
+  assert.equal(opened.body.head, 'shelf-plugin-inbox:marlow-dev/lastfm-scrobbler-1.0.1');
+  const comment = calls.find(c => c.path === `/repos/${STORE}/issues/12/comments`);
+  assert.deepEqual(comment.body, { body: 'Replaced by #13' });
+  const close = calls.find(c => c.method === 'PATCH' && c.path === `/repos/${STORE}/pulls/12`);
+  assert.deepEqual(close.body, { state: 'closed' });
+  assert.ok(calls.indexOf(opened) < calls.indexOf(comment) && calls.indexOf(comment) < calls.indexOf(close));
+  const gone = calls.find(c => c.method === 'DELETE');
+  assert.equal(gone.path, `/repos/${INBOX}/git/refs/heads/marlow-dev/lastfm-scrobbler-1.0.0`);
+  assert.equal(gone.headers.authorization, 'Bearer inbox-token');
+  // the other id's pull request is left alone
+  assert.ok(!calls.some(c => c.path.includes('/pulls/20') || c.path.includes('/issues/20')));
+});
+
+test('two sends of one id at different versions leave one open pull request', async () => {
+  // a small stand-in for the store: pull requests opened, patched and closed as the calls say
+  const open = new Map();
+  let next = 30;
+  const fake = fakeFetch({
+    ...routes(),
+    [`GET /repos/${STORE}/pulls?state=open&per_page=100&page=1`]: () => [...open.values()],
+    [`POST /repos/${STORE}/pulls`]: call => {
+      const n = next++;
+      const [, ref] = call.body.head.split(':');
+      const [login, rest] = ref.split('/');
+      const version = rest.slice('lastfm-scrobbler-'.length);
+      open.set(n, pr(n, login, 'lastfm-scrobbler', version, { body: call.body.body }));
+      return { status: 201, json: { number: n, html_url: `https://github.com/${STORE}/pull/${n}` } };
+    },
+    [`POST /repos/${STORE}/issues/30/labels`]: [],
+    [`POST /repos/${STORE}/issues/31/labels`]: [],
+    [`POST /repos/${STORE}/issues/30/comments`]: { status: 201, json: {} },
+    [`PATCH /repos/${STORE}/pulls/30`]: call => { if (call.body.state === 'closed') open.delete(30); return { number: 30 }; },
+    [`PATCH /repos/${INBOX}/git/refs/heads/marlow-dev/lastfm-scrobbler-1.0.1`]: { ref: 'x' },
+    [`DELETE /repos/${INBOX}/git/refs/heads/marlow-dev/lastfm-scrobbler-1.0.0`]: { status: 204 },
+  });
+  useFetch(fake);
+  const first = await submit(env, 'marlow-dev', makeBody());
+  const files = makeBody().files.map(x => x.path.endsWith('plugin.toml') ? { ...x, base64: b64(TOML.replace('1.0.0', '1.0.1')) } : x);
+  const second = await submit(env, 'marlow-dev', makeBody({ files }));
+  assert.equal(first.number, 30);
+  assert.equal(second.number, 31);
+  assert.deepEqual([...open.keys()], [31]);
+  assert.deepEqual(fake.calls.find(c => c.path.endsWith('/issues/30/comments')).body, { body: 'Replaced by #31' });
+});
+
+test('a long id in plugin.toml is cut short in the message', async () => {
+  useFetch(fakeFetch(routes()));
+  const long = 'x'.repeat(300);
+  const files = makeBody().files.map(x => x.path.endsWith('plugin.toml') ? { ...x, base64: b64(TOML.replace('"lastfm-scrobbler"', `"${long}"`)) } : x);
+  await assert.rejects(submit(env, 'marlow-dev', makeBody({ files })), e => {
+    assert.match(e.message, /named after the plugin's id/);
+    assert.ok(e.message.length < 120, e.message);
+    return true;
+  });
 });
 
 test('a plugin carrying many images is turned away before anything is written', async () => {

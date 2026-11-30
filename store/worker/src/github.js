@@ -42,11 +42,12 @@ export async function appJwt(env) {
   return `${unsigned}.${b64url(sig)}`;
 }
 
-// A token acting as the app on one repository ("owner/name") it's installed on.
+// A token acting as the app on one repository ("owner/name") it's installed on, and only that one.
 export async function installationToken(env, repo) {
   const jwt = await appJwt(env);
   const { id } = await gh(jwt, 'GET', `/repos/${repo}/installation`);
-  const { token } = await gh(jwt, 'POST', `/app/installations/${id}/access_tokens`);
+  const { token } = await gh(jwt, 'POST', `/app/installations/${id}/access_tokens`,
+    { repositories: [repo.split('/')[1]] });
   return token;
 }
 

@@ -29,6 +29,15 @@ test('junk is left out and paths are checked', () => {
   assert.match(cleanFiles([f('a/../x')]).error, /path/);
 });
 
+test('junk is left out before the paths are checked, so odd names inside it don\'t stop a send', () => {
+  const r = cleanFiles([f('my/plugin.toml'), f('my/.git/refs/odd\\name'), f('my/.venv/lib/../../x'),
+    f('my/__pycache__/a\u0001b'), f('/.git/x'), f('my/.DS_Store')]);
+  assert.equal(r.error, null);
+  assert.deepEqual(r.files.map(x => x.path), ['plugin.toml']);
+  assert.match(cleanFiles([f('my/plugin.toml'), f('my/../x')]).error, /path/);   // a real file's path still counts
+  assert.match(cleanFiles([f('my/plugin.toml'), f('my/./x')]).error, /path/);
+});
+
 test('the folder is the id, and files carry their bytes', () => {
   const r = cleanFiles([f('my-plugin/plugin.toml', 'id = "my-plugin"'), f('my-plugin/pages/index.html', '<p>')]);
   assert.equal(r.error, null);

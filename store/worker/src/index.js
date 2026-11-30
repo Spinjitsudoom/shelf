@@ -1,6 +1,6 @@
 // The store's submission service (a Cloudflare Worker). Routes:
-//   GET  /login     -> GitHub's sign-in page for the store's app
-//   GET  /callback  -> back to the store page with a session (or the reason sign-in failed) in the fragment
+//   GET  /login?nonce=<the page's> -> GitHub's sign-in page for the store's app
+//   GET  /callback  -> back to the store page with a session and the nonce (or the reason sign-in failed) in the fragment
 //   GET  /tags      -> tags in use, cached 120 s
 //   GET  /queue     -> open pull requests and their status, cached 120 s
 //   POST /submit    -> the form's plugin as a pull request (Authorization: Bearer <session>)
@@ -44,14 +44,22 @@ function redirect(to) {
   return new Response(null, { status: 302, headers: { Location: String(to), 'Cache-Control': 'no-store' } });
 }
 
-function login(request, env) {
-  return sign({ kind: 'state', nonce: crypto.randomUUID() }, env.SESSION_KEY, STATE_SECONDS).then(state => {
-    const to = new URL('https://github.com/login/oauth/authorize');
-    to.searchParams.set('client_id', env.CLIENT_ID);
-    to.searchParams.set('redirect_uri', `${new URL(request.url).origin}/callback`);
-    to.searchParams.set('state', state);
-    return redirect(to);
-  });
+// The page sends a nonce it keeps in sessionStorage; it comes back with the session, and the
+// page takes the session only when it's its own (so nobody can sign a browser in as someone else).
+const NONCE = /^[A-Za-z0-9_-]{16,64}$/;
+
+async function login(request, env) {
+  const url = new URL(request.url);
+  const nonce = url.searchParams.get('nonce');
+  if (!nonce || !NONCE.test(nonce)) {
+    return json(env, { error: 'Sign in from the store page.' }, 400);
+  }
+  const state = await sign({ kind: 'state', nonce }, env.SESSION_KEY, STATE_SECONDS);
+  const to = new URL('https://github.com/login/oauth/authorize');
+  to.searchParams.set('client_id', env.CLIENT_ID);
+  to.searchParams.set('redirect_uri', `${url.origin}/callback`);
+  to.searchParams.set('state', state);
+  return redirect(to);
 }
 
 async function callback(request, env) {
@@ -60,7 +68,7 @@ async function callback(request, env) {
   const fail = message => back({ 'signin-error': message });
   if (url.searchParams.get('error')) return fail('Sign-in was cancelled.');
   const state = await verify(url.searchParams.get('state'), env.SESSION_KEY);
-  if (state?.kind !== 'state') return fail("Sign-in took too long, or didn't start on the store page: please sign in again.");
+  if (state?.kind !== 'state' || !NONCE.test(state.nonce ?? '')) return fail("Sign-in took too long, or didn't start on the store page: please sign in again.");
   const code = url.searchParams.get('code');
   if (!code) return fail('GitHub sent no sign-in code: please sign in again.');
   try {
@@ -75,7 +83,7 @@ async function callback(request, env) {
     if (typeof user?.login !== 'string') return fail("GitHub didn't say who you are: please sign in again.");
     const avatar = user.avatar_url || `https://github.com/${user.login}.png`;
     const session = await sign({ kind: 'session', login: user.login, avatar }, env.SESSION_KEY);
-    return back({ session, login: user.login, avatar });
+    return back({ session, login: user.login, avatar, nonce: state.nonce });
   } catch (e) {
     console.error(`callback: ${e.message}`);
     return fail("Sign-in isn't possible right now: please try again in a few minutes.");

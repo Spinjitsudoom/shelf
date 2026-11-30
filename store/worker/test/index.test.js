@@ -12,8 +12,10 @@ const SITE = 'https://spinjitsudoom.github.io';
 const call = (path, init) => worker.fetch(new Request(BASE + path, init), env);
 const fragment = res => new URLSearchParams(new URL(res.headers.get('location')).hash.slice(1));
 
-test('/login sends the browser to GitHub with a signed state', async () => {
-  const res = await call('/login');
+const NONCE = 'n0nce_from-the-page-0123';
+
+test('/login sends the browser to GitHub with a signed state carrying the page\'s nonce', async () => {
+  const res = await call(`/login?nonce=${NONCE}`);
   assert.equal(res.status, 302);
   const to = new URL(res.headers.get('location'));
   assert.equal(to.origin + to.pathname, 'https://github.com/login/oauth/authorize');
@@ -21,10 +23,21 @@ test('/login sends the browser to GitHub with a signed state', async () => {
   assert.equal(to.searchParams.get('redirect_uri'), `${BASE}/callback`);
   const state = await verify(to.searchParams.get('state'), env.SESSION_KEY);
   assert.equal(state.kind, 'state');
+  assert.equal(state.nonce, NONCE);
+});
+
+test('/login refuses a missing or odd nonce', async () => {
+  for (const q of ['', '?nonce=', '?nonce=short', `?nonce=${'a'.repeat(65)}`, '?nonce=has%20space%20in%20it%20ok', `?nonce=${NONCE}%26x`]) {
+    const res = await call(`/login${q}`);
+    assert.equal(res.status, 400, q);
+    assert.ok((await res.json()).error, q);
+  }
+  assert.equal((await call(`/login?nonce=${'a'.repeat(16)}`)).status, 302);
+  assert.equal((await call(`/login?nonce=${'a'.repeat(64)}`)).status, 302);
 });
 
 async function goodState() {
-  const to = new URL((await call('/login')).headers.get('location'));
+  const to = new URL((await call(`/login?nonce=${NONCE}`)).headers.get('location'));
   return to.searchParams.get('state');
 }
 
@@ -41,6 +54,7 @@ test('/callback exchanges the code, reads the user and hands the page a session'
   const f = fragment(res);
   assert.equal(f.get('login'), 'marlow-dev');
   assert.equal(f.get('avatar'), 'https://avatars.githubusercontent.com/u/5');
+  assert.equal(f.get('nonce'), NONCE);     // the page takes the session only when this is its own
   const s = await verify(f.get('session'), env.SESSION_KEY);
   assert.equal(s.login, 'marlow-dev');
   assert.equal(s.kind, 'session');

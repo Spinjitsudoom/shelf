@@ -34,7 +34,10 @@ export function checkTags(list) {
 
 // ---- The folder ----
 
-const isJunk = part => part.startsWith('.') || part === '__pycache__';
+// Dotfiles and dot-folders (.git, .venv, .DS_Store) and __pycache__; "." and ".." are path
+// mistakes, not junk, and are refused.
+const isJunk = part => (part.startsWith('.') && part !== '.' && part !== '..') || part === '__pycache__';
+const junkPath = p => typeof p === 'string' && p.split(/[/\\]/).some(isJunk);
 
 function goodPath(p) {
   if (typeof p !== 'string' || !p || p.length > 1000) return false;
@@ -53,16 +56,17 @@ function decode(base64) {
 const show = p => JSON.stringify(String(p).slice(0, 200));
 
 // files: [{path, base64}] as the page sends them, every path under the plugin's folder.
-// Leaves out dotfiles and __pycache__ (.git/, .venv/, .DS_Store), checks the paths and limits,
-// and strips the folder: {id: <folder>, files: [{path, base64, bytes}], error, tooBig}.
+// Leaves out dotfiles and __pycache__ (.git/, .venv/, .DS_Store) first, so odd names inside
+// them don't matter, then checks the paths and limits, and strips the folder:
+// {id: <folder>, files: [{path, base64, bytes}], error, tooBig}.
 export function cleanFiles(files) {
   const fail = (error, tooBig = false) => ({ id: null, files: [], error, tooBig });
   if (!Array.isArray(files) || !files.length) return fail("Drop your plugin's folder first.");
-  for (const f of files) {
+  const kept = files.filter(f => !junkPath(f && f.path));
+  for (const f of kept) {
     const p = f && f.path;
     if (!goodPath(p)) return fail(`${show(p)} isn't a path the store can take: no "..", "." or absolute paths.`);
   }
-  const kept = files.filter(f => !f.path.split('/').some(isJunk));
   if (!kept.length) return fail("Drop your plugin's folder first: there's nothing in it to send.");
   const id = kept[0].path.split('/')[0];
   if (kept.some(f => !f.path.includes('/') || f.path.split('/')[0] !== id)) {

@@ -8,8 +8,9 @@ import { openPulls, fromInbox, senderOf, pluginOf } from './queue.js';
 
 export const OPEN_MAX = 3;
 // Images and other non-text files each take one request to GitHub, and the Worker may make 50
-// per call on Cloudflare's free plan (about 17 go to everything else). Text goes inline.
-export const MAX_BINARY_FILES = 25;
+// per call on Cloudflare's free plan (up to 26 go to everything else, replacing an older
+// version's pull request included). Text goes inline.
+export const MAX_BINARY_FILES = 24;
 const NOTES_MAX = 4000;
 
 export class SubmitError extends Error {
@@ -31,17 +32,19 @@ function asText(bytes) {
   }
 }
 
+// The hidden lines come first (the store reads the first submitted-by line), then who sent it,
+// then the developer's notes as a quote under a heading, so they can't pass for either. `<!--`
+// in the notes is escaped as well.
 function prBody(login, id, version, notes) {
-  // Notes can't carry hidden lines of their own: the store reads the first submitted-by line.
   const said = String(notes ?? '').slice(0, NOTES_MAX).replace(/<!--/g, '&lt;!--').trim();
-  return [
-    said,
-    said ? '' : null,
-    `Sent by @${login} through the store's form. Comments on the review show up here, and GitHub emails @${login} about them.`,
-    '',
+  const lines = [
     `<!-- submitted-by: ${login} -->`,
     `<!-- plugin: ${id} ${version} -->`,
-  ].filter(x => x !== null).join('\n');
+    '',
+    `Sent by @${login} through the store's form. Comments on the review show up here, and GitHub emails @${login} about them.`,
+  ];
+  if (said) lines.push('', 'Notes from the developer:', '', ...said.split(/\r?\n/).map(l => (l.trim() ? `> ${l}` : '>')));
+  return lines.join('\n');
 }
 
 // body: {files: [{path, base64}], tags: [...], notes, agree: [true, true]}, from a signed-in
@@ -63,7 +66,7 @@ export async function submit(env, login, body) {
   if (tomlText === null) no(400, "plugin.toml isn't UTF-8 text.");
   const m = readToml(tomlText);
   for (const key of ['id', 'name', 'version']) if (!m[key]?.trim()) no(400, `plugin.toml needs ${key}.`);
-  if (m.id !== clean.id) no(400, `The folder must be named after the plugin's id (${m.id}).`);
+  if (m.id !== clean.id) no(400, `The folder must be named after the plugin's id (${m.id.slice(0, 40)}).`);
   if (!ID.test(m.id)) no(400, `The id "${m.id}" must be lowercase letters, digits and dashes.`);
   if (!VERSION.test(m.version)) no(400, `The version in plugin.toml should be like 1.2.0 (it's "${m.version.slice(0, 40)}").`);
 
@@ -96,17 +99,20 @@ export async function submit(env, login, body) {
     no(409, `Version ${m.version} is already published: change \`version\` in plugin.toml.`);
   }
 
-  // At most 3 waiting submissions per account (other versions of this same id don't count).
+  // At most 3 waiting submissions per account, and one per id: an open one for another version of
+  // this id is replaced by this one (so it doesn't count).
   const store = env.STORE_REPO;
   const inbox = env.INBOX_REPO;
   const storeToken = await installationToken(env, store);
   const open = (await openPulls(storeToken, store)).filter(pr => fromInbox(env, pr));
   const branch = `${login}/${m.id}-${m.version}`;
-  const waiting = open.filter(pr => senderOf(env, pr)?.toLowerCase() === login.toLowerCase() && pluginOf(env, pr)?.id !== m.id);
+  const mine = open.filter(pr => senderOf(env, pr)?.toLowerCase() === login.toLowerCase());
+  const waiting = mine.filter(pr => pluginOf(env, pr)?.id !== m.id);
   if (waiting.length >= OPEN_MAX) {
     no(429, `You have ${waiting.length} submissions waiting for review: send this one once one of them is merged or closed.`);
   }
   const existing = open.find(pr => pr.head.ref === branch);
+  const replaced = mine.filter(pr => pluginOf(env, pr)?.id === m.id && pr.head.ref !== branch);
 
   // One commit on the branch, starting from the store's main. The inbox is synced first so it
   // holds main's objects (a fork shares them anyway, so a failed sync isn't fatal).
@@ -160,6 +166,17 @@ export async function submit(env, login, body) {
   } catch (e) {
     if (!(e instanceof GhError)) throw e;
     console.error(`label #${pr.number}: ${e.message}`);   // the pull request stands without it
+  }
+  // The sender's open one for another version of this id: closed, pointing at this one.
+  for (const old of replaced) {
+    try {
+      await gh(storeToken, 'POST', `/repos/${store}/issues/${old.number}/comments`, { body: `Replaced by #${pr.number}` });
+      await gh(storeToken, 'PATCH', `/repos/${store}/pulls/${old.number}`, { state: 'closed' });
+      await gh(inboxToken, 'DELETE', `/repos/${inbox}/git/refs/heads/${old.head.ref}`);
+    } catch (e) {
+      if (!(e instanceof GhError)) throw e;
+      console.error(`replacing #${old.number}: ${e.message}`);   // the new pull request stands
+    }
   }
   return { number: pr.number, url: pr.html_url, updated: Boolean(existing) };
 }
