@@ -19,12 +19,26 @@ from typing import Protocol
 class Library(Protocol):
     """Read access to the music, as plain data (songs as the apps get them)."""
 
-    def songs(self, **filters) -> list[dict]: ...
-    def song(self, song_id: int) -> dict | None: ...
-    def albums(self) -> list[dict]: ...
-    def album(self, album_id: int) -> dict | None: ...
-    def artist(self, name: str) -> dict | None: ...
-    def search(self, words: str) -> dict: ...
+    def songs(self, artist: str | None = None, album_id: int | None = None, genre: str | None = None,
+              not_played_by: int | None = None, since: float | None = None, limit: int = 1000) -> list[dict]:
+        """Songs, filtered: by artist (exact name), album, genre (contains), and/or not played by a
+        person (a user id, usually ctx.user["id"]) since a time. At most `limit` (20,000)."""
+
+    def song(self, song_id: int) -> dict | None:
+        """One song, or None."""
+
+    def albums(self) -> list[dict]:
+        """Every album, by artist and year."""
+
+    def album(self, album_id: int, tracks: bool = True) -> dict | None:
+        """One album (with its songs as "tracks"), or None."""
+
+    def artist(self, name: str) -> dict | None:
+        """An artist by name, or None."""
+
+    def search(self, words: str) -> dict:
+        """Songs and albums whose title or artist contains the words: {"songs", "albums"}."""
+
     def plays(self, user_id: int, since: float | None = None, limit: int = 1000) -> list[dict]: ...
     def likes(self, user_id: int) -> list[dict]: ...
     def playlists(self, user_id: int) -> list[dict]: ...
@@ -46,18 +60,22 @@ class Store:
         self._state, self._plugin, self._user = state, plugin, user_id
 
     def get(self, key: str, default=None):
+        """The value kept under `key`, or `default`."""
         return self._state.store_get(self._plugin, self._user, key, default)
 
     def set(self, key: str, value) -> None:
+        """Keep `value` (anything JSON holds) under `key`."""
         self._state.store_set(self._plugin, self._user, key, value)
 
     def delete(self, key: str) -> None:
         self._state.store_delete(self._plugin, self._user, key)
 
     def keys(self) -> list[str]:
+        """Every key kept."""
         return self._state.store_keys(self._plugin, self._user)
 
     def delete_older_than(self, days: float) -> int:
+        """Forget values last set more than `days` ago; returns how many."""
         return self._state.store_delete_older_than(self._plugin, self._user, days)
 
 
@@ -125,12 +143,15 @@ class _PersonLibrary:
         return getattr(self._lib, name)
 
     def plays(self, since: float | None = None, limit: int = 1000) -> list[dict]:
+        """This person's plays, newest first: [{"song", "at"}] (at: seconds since 1970)."""
         return self._lib.plays(self._user, since, limit) if self._user else []
 
     def likes(self) -> list[dict]:
+        """This person's Favourites, newest first."""
         return self._lib.likes(self._user) if self._user else []
 
     def playlists(self) -> list[dict]:
+        """This person's own playlists."""
         return self._lib.playlists(self._user) if self._user else []
 
 
@@ -143,14 +164,17 @@ class _PersonActions:
             raise RuntimeError("This can only be done for a person (not in a server part or a server job)")
 
     def make_playlist(self, name: str, song_ids: list[int]) -> dict:
+        """A new playlist of this person's, with these songs."""
         self._need()
         return self._actions.make_playlist(self._user, name, song_ids)
 
     def add_to_playlist(self, playlist_id: int, song_ids: list[int]) -> dict:
+        """Songs added to the end of one of this person's playlists."""
         self._need()
         return self._actions.add_to_playlist(self._user, playlist_id, song_ids)
 
     def like(self, song_id: int) -> None:
+        """The song added to this person's Favourites."""
         self._need()
         self._actions.like(self._user, song_id)
 

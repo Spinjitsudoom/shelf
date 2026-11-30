@@ -21,8 +21,8 @@ def plugin(tmp_path, code, id="checked", tests=None):
 
 
 def test_the_examples_pass():
-    for name in ("song-of-the-day", "discord-channel", "lyrics-ovh", "midnight"):
-        r = check.check(ROOT / "plugins" / "examples" / name, run_tests=False)
+    for folder in [ROOT / "plugins" / "examples" / n for n in ("song-of-the-day", "discord-channel", "lyrics-ovh", "midnight")] + [ROOT / "plugins" / "template" / "my-plugin"]:
+        r = check.check(folder, run_tests=False)
         assert r.ok, r.markdown()
         assert not [n for n in r.notes if "imports" in n or "calls" in n], r.markdown()
 
@@ -62,3 +62,9 @@ def test_its_tests_run(tmp_path):
     r = check.check(bad)
     assert not r.ok and "tests fail" in r.failures[0]
     assert check.main([str(good)]) == 0 and check.main([str(bad)]) == 1
+
+
+def test_the_reference_is_up_to_date():
+    """docs/plugins/reference.md is generated: python -m shelf.plugins.reference > docs/plugins/reference.md"""
+    from shelf.plugins import reference
+    assert (ROOT / "docs" / "plugins" / "reference.md").read_text() == reference.render()

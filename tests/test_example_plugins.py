@@ -33,3 +33,21 @@ def test_the_examples_load_and_song_of_the_day_shows_on_home(client):
     song = client.get("/api/tracks/random?limit=1").json()[0]
     client.post(f"/api/tracks/{song['id']}/played")
     assert client.post("/api/plugins/discord-channel/test").json() == {"sent": False}
+
+
+def test_the_template_works_in_shelf(client):
+    """plugins/template/my-plugin, as a developer would start from it."""
+    login(client)
+    cfg = client.app.state.cfg
+    shutil.copytree(EXAMPLES.parent / "template" / "my-plugin", cfg.data_dir / "plugins-dev" / "my-plugin",
+                    ignore=shutil.ignore_patterns("tests", "__pycache__"))
+    client.put("/api/admin/plugins/dev-mode", json={"on": True})
+    client.put("/api/admin/plugins/my-plugin", json={"on": True})
+    client.put("/api/plugins/my-plugin/me", json={"on": True})
+    song = client.get("/api/tracks/random?limit=1").json()[0]
+    r = client.post("/api/plugin-actions/my-plugin/keep", json={"on": "song", "id": song["id"]}).json()
+    assert r["message"] == f"“{song['title']}” is in your list"
+    assert [s["id"] for s in client.get("/api/plugins/my-plugin/kept").json()["songs"]] == [song["id"]]
+    assert "Songs to come back to" in client.get("/plugins/my-plugin/index.html").text
+    me = client.get("/api/plugins").json()[0]
+    assert me["pages"] == ["index.html"] and me["settings"][0]["key"] == "how_many"

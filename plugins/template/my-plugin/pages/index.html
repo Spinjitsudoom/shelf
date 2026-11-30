@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Songs to come back to</title>
+  <style>
+    body { font: 15px/1.5 system-ui, sans-serif; margin: 20px; color: CanvasText; background: Canvas; }
+    li { margin: 4px 0; }
+    small { opacity: .7; }
+  </style>
+</head>
+<body>
+  <h1>Songs to come back to</h1>
+  <ul id="list"><li>Loading…</li></ul>
+  <script>
+    // A plugin page is on the same address as Shelf, so it can call the plugin's routes.
+    fetch("/api/plugins/my-plugin/kept", { credentials: "same-origin" })
+      .then((r) => r.json())
+      .then(({ songs }) => {
+        const list = document.getElementById("list");
+        list.innerHTML = "";
+        if (!songs.length) list.innerHTML = "<li>Nothing yet: use “Come back to this” in a song's menu.</li>";
+        for (const s of songs) {
+          const li = document.createElement("li");
+          li.textContent = s.title + " ";
+          const by = document.createElement("small");
+          by.textContent = s.artist;
+          li.append(by);
+          list.append(li);
+        }
+      });
+  </script>
+</body>
+</html>

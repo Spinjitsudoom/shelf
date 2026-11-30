@@ -7,7 +7,8 @@
     row = plugin.call("home_row", "Song of the day", ctx)
 
 `fake_context` stores in memory, answers ctx.library from the songs and plays you give it,
-and records ctx.http requests (answering from `answers`, by address prefix).
+records ctx.http requests (answering from `answers`, by address prefix), and records what
+ctx.actions did in `ctx.done` (messages, playlists, added, liked). `ctx.lines` is what it logged.
 """
 
 from __future__ import annotations
@@ -122,6 +123,31 @@ class FakeLibrary:
         return []
 
 
+class FakeActions:
+    """Records what a plugin did for the person: ctx.done.messages, .playlists, .added, .liked."""
+
+    def __init__(self):
+        self.messages: list[str] = []
+        self.playlists: list[dict] = []
+        self.added: list[tuple[int, list[int]]] = []
+        self.liked: list[int] = []
+
+    def make_playlist(self, user_id, name, song_ids):
+        made = {"id": len(self.playlists) + 1, "name": name, "songs": list(song_ids)}
+        self.playlists.append(made)
+        return made
+
+    def add_to_playlist(self, user_id, playlist_id, song_ids):
+        self.added.append((playlist_id, list(song_ids)))
+        return {"id": playlist_id}
+
+    def like(self, user_id, song_id):
+        self.liked.append(song_id)
+
+    def message(self, user_id, text):
+        self.messages.append(text)
+
+
 class FakeHttp:
     """Records requests; answers from `answers` ({address prefix: (status, json or text)}), else 404."""
 
@@ -153,8 +179,10 @@ def fake_context(settings: dict | None = None, server_settings: dict | None = No
         settings = manifests.clean(plugin.manifest.settings, settings or {})
         server_settings = manifests.clean(plugin.manifest.server_settings, server_settings or {})
     state = _MemoryState()
+    done = FakeActions()
     ctx = Context("test", user, settings or {}, server_settings or {}, state, files or Path("."),
-                  FakeLibrary(songs or [], plays or []), None)
+                  FakeLibrary(songs or [], plays or []), done)
+    ctx.done = done  # what it did: messages, playlists made, songs liked
     ctx.http = FakeHttp(answers)
     ctx.random = random.Random(0)
     if now is not None:
