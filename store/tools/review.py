@@ -1,6 +1,10 @@
 """The check's report on a plugin pull request: who sent it, who owns it, and new tags.
 
-    PR_AUTHOR=login PR_BODY=text python tools/review.py <plugin-id>...
+    PR_AUTHOR=login PR_BODY=text python3 -I tools/review.py [--plugins DIR] <plugin-id>...
+
+--plugins is where the pull request's plugins/<id>/plugin.toml files were copied to (read as
+data); the default is plugins/ in the current folder. owners.json, index.json and tags.json
+are read from the current folder, which the workflow takes from the base branch.
 
 Prints markdown (the workflow appends it to the run's summary) and exits 1 when the pull
 request can't be accepted: the plugin belongs to someone else, or the version is already
@@ -30,12 +34,14 @@ def _json(path: Path, default):
     return json.loads(path.read_text(encoding="utf-8")) if path.exists() else default
 
 
-def review(root: Path, changed_ids: list[str], sender: str, store_owner: str = STORE_OWNER) -> tuple[bool, str]:
+def review(root: Path, changed_ids: list[str], sender: str, store_owner: str = STORE_OWNER,
+           plugins_dir: Path | None = None) -> tuple[bool, str]:
     owners = _json(root / "owners.json", {})
     listed = {p["id"]: p for p in _json(root / "index.json", {"plugins": []})["plugins"]}
     known_tags = set(_json(root / "tags.json", []))
     for p in listed.values():
         known_tags.update(p.get("tags", []))
+    plugins_dir = plugins_dir or root / "plugins"
     ok = True
     lines = []
     if not sender:
@@ -50,7 +56,7 @@ def review(root: Path, changed_ids: list[str], sender: str, store_owner: str = S
             ok = False
             lines.append(f"- `{pid}` belongs to @{owner}; only @{owner} can send new versions of it")
         try:
-            m = tomllib.loads((root / "plugins" / pid / "plugin.toml").read_text(encoding="utf-8"))
+            m = tomllib.loads((plugins_dir / pid / "plugin.toml").read_text(encoding="utf-8"))
         except (OSError, tomllib.TOMLDecodeError):
             continue  # the plugin checker reports an unreadable manifest
         version = m.get("version")
@@ -67,6 +73,10 @@ def review(root: Path, changed_ids: list[str], sender: str, store_owner: str = S
 if __name__ == "__main__":
     who_sent = _who_sent()
     sender = who_sent({"user": {"login": os.environ.get("PR_AUTHOR", "")}, "body": os.environ.get("PR_BODY", "")})
-    ok, md = review(Path("."), sys.argv[1:], sender)
+    args = sys.argv[1:]
+    plugins = None
+    if args[:1] == ["--plugins"]:
+        plugins, args = Path(args[1]), args[2:]
+    ok, md = review(Path("."), args, sender, plugins_dir=plugins)
     print(md)
     sys.exit(0 if ok else 1)

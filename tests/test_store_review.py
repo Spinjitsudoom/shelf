@@ -64,3 +64,10 @@ def test_an_unknown_sender_fails(store):
     plugin(store, "fresh")
     ok, md = review.review(store, ["fresh"], "")
     assert not ok and "who sent" in md.lower()
+
+
+def test_the_pull_requests_manifests_are_read_from_a_data_folder(store, tmp_path_factory):
+    data = tmp_path_factory.mktemp("pr")
+    plugin(data.parent / data.name, "old", "1.0.0")  # lands in data/plugins/old
+    ok, md = review.review(store, ["old"], "marlow", plugins_dir=data / "plugins")
+    assert not ok and "Version 1.0.0 of `old` is already published" in md

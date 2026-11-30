@@ -44,18 +44,40 @@ jobs:
           cat report.md
           exit $status
 
+  # Runs from the base branch's tools and data, never from the pull request's code, so a
+  # plugin can't rewrite the check that decides who may send it. Require this job
+  # ("Sender and ownership") in the branch protection too.
+  review:
+    name: Sender and ownership
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.base.sha }}
+          fetch-depth: 0
+
       - name: Who sent it, who owns it, new tags
         env:
           PR_AUTHOR: ${{ github.event.pull_request.user.login }}
           PR_BODY: ${{ github.event.pull_request.body }}
-          BASE_REF: ${{ github.base_ref }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
         run: |
-          ids=$(git diff --name-only "origin/$BASE_REF...HEAD" -- plugins | cut -d/ -f2 | sort -u \
-            | while read -r id; do [ -d "plugins/$id" ] && echo "$id"; done)
+          git fetch --no-tags origin "refs/pull/$PR_NUMBER/head"
+          head=$(git rev-parse FETCH_HEAD)
+          ids=$(git diff --name-only "$BASE_SHA...$head" -- plugins | cut -d/ -f2 | sort -u)
           if [ -z "$ids" ]; then echo "No plugin folders changed"; exit 0; fi
+          # The pull request's plugin.toml files, read as data; nothing from it is run.
+          data="$RUNNER_TEMP/pr-plugins"
+          mkdir -p "$data"
+          for id in $ids; do
+            mkdir -p "$data/$id"
+            git show "$head:plugins/$id/plugin.toml" > "$data/$id/plugin.toml" 2>/dev/null || rm -rf "$data/$id"
+          done
           set +e
-          python3 tools/review.py $ids > review.md
+          env -i PATH=/usr/bin:/bin PR_AUTHOR="$PR_AUTHOR" PR_BODY="$PR_BODY" \
+            python3 -I tools/review.py --plugins "$data" $ids > "$RUNNER_TEMP/review.md"
           status=$?
-          cat review.md >> "$GITHUB_STEP_SUMMARY"
-          cat review.md
+          cat "$RUNNER_TEMP/review.md" >> "$GITHUB_STEP_SUMMARY"
+          cat "$RUNNER_TEMP/review.md"
           exit $status
