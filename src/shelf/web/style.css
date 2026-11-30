@@ -2705,9 +2705,41 @@ input.range.balance::-moz-range-progress { background: transparent; }
 .plugin-form .setting:last-of-type { border-bottom: 0; }
 .plugin-actions, .plugin-pages, .plugin-admin-head { display: flex; gap: 8px; padding: 8px 0 12px; }
 .plugin-admin-head { justify-content: space-between; align-items: center; margin-top: 10px; }
-.plugin-store { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 10px; padding: 4px 0 14px; }
-.plugin-store-item { display: flex; flex-direction: column; justify-content: space-between; gap: 10px; padding: 12px 14px; border-radius: 10px;
-  background: color-mix(in srgb, var(--ink) 4%, transparent); }
+/* the plugin store page (#/store) */
+.store-head-actions { display: flex; gap: 8px; }
+.store-tools { display: flex; gap: 12px; align-items: center; flex-wrap: wrap; margin-bottom: 10px; }
+.store-search { flex: 1 1 260px; max-width: 420px; }
+.store-tools .chips, .store-tags { display: flex; gap: 8px; flex-wrap: wrap; }
+.store-tags { margin-bottom: 18px; }
+.store-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(250px, 1fr)); gap: 14px; }
+.store-card { display: flex; flex-direction: column; gap: 10px; padding: 16px; border-radius: 12px; cursor: pointer;
+  background: color-mix(in srgb, var(--ink) 4%, transparent); transition: background .15s; }
+.store-card:hover, .store-card:focus-visible { background: color-mix(in srgb, var(--ink) 8%, transparent); }
+.store-card:focus-visible { outline: 2px solid var(--cobalt); outline-offset: 2px; }
+.store-card-top { display: flex; gap: 12px; align-items: center; }
+.store-card h3 { margin: 0; font-size: 16px; font-weight: 750; }
+.store-summary { margin: 0; font-size: 14px; color: var(--ink-2); display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
+.store-card-foot { display: flex; justify-content: space-between; align-items: center; margin-top: auto; padding-top: 4px; }
+.store-version { color: var(--ink-2); font-size: 13px; font-variant-numeric: tabular-nums; }
+.store-icon { flex: none; border-radius: 22%; object-fit: cover; box-shadow: var(--shadow); }
+.store-icon-letter { display: grid; place-items: center; background: var(--cobalt); color: var(--cobalt-ink); font-weight: 800; font-size: 24px; }
+.store-by { display: inline-flex; align-items: center; flex-wrap: wrap; gap: 4px 6px; color: var(--ink-2); font-size: 13px; }
+.store-by-name { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 100%; }
+.store-card-top > div { min-width: 0; }
+.store-by img { border-radius: 50%; }
+.store-official { font-size: 11px; }
+.store-detail { max-width: 860px; }
+.store-detail-head { display: flex; gap: 24px; align-items: center; margin: 8px 0 20px; }
+.store-detail-head > div { min-width: 0; }
+.store-detail .page-title { font-size: clamp(26px, 3.4vw, 36px); overflow-wrap: anywhere; }
+@media (max-width: 600px) { .store-detail-head { flex-direction: column; align-items: flex-start; gap: 14px; } }
+.store-detail-head .store-icon-letter { font-size: 48px; }
+.store-detail-do { display: flex; gap: 10px; flex-wrap: wrap; margin-top: 14px; align-items: center; }
+.store-detail-summary { font-size: 17px; margin: 0 0 10px; }
+.store-facts { display: grid; grid-template-columns: max-content 1fr; gap: 10px 20px; margin: 22px 0; }
+.store-facts dt { color: var(--ink-2); font-weight: 650; }
+.store-facts dd { margin: 0; }
+@media (max-width: 600px) { .store-facts { grid-template-columns: 1fr; gap: 2px; } .store-facts dd { margin-bottom: 10px; } }
 .plugin-row { gap: 12px 14px; }  /* the control goes under the text on phones, as other settings do; a lone switch stays beside it */
 .plugin-row-text { flex: 1 1 0; min-width: 0; overflow-wrap: anywhere; }
 .plugin-icon { flex: none; align-self: flex-start; width: 40px; height: 40px; border-radius: 10px; object-fit: cover;
@@ -2715,11 +2747,6 @@ input.range.balance::-moz-range-progress { background: transparent; }
 .plugin-row .plugin-icon { margin-top: 2px; }
 .plugin-tags { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 6px; }
 .plugin-tags .tag { margin: 0; vertical-align: 0; }
-.plugin-store-top { display: flex; align-items: flex-start; gap: 12px; }
-.plugin-store-text { flex: 1; min-width: 0; overflow-wrap: anywhere; }
-.plugin-store-text small { display: block; color: var(--ink-2); font-size: 12px; margin-top: 2px; }
-.plugin-store-text p { margin: 6px 0 0; font-size: 14px; }
-.plugin-store-do { display: flex; justify-content: flex-end; }
 .plugin-number { display: inline-flex; align-items: center; gap: 8px; }
 .plugin-number .text-input { width: 110px; }
 .plugin-form textarea.text-input { width: min(420px, 100%); min-height: 90px; resize: vertical; }

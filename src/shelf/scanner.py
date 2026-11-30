@@ -76,6 +76,13 @@ def _walk(roots: list[Path]):
                     yield p, st.st_mtime, st.st_size
 
 
+# A scan saves what it has at least this often (seconds), as well as every 200 songs. Between
+# saves it holds the database's write lock, and reading tags off a network share can take a
+# second a song: nothing else could write (a like, a setting, installing a plugin) and those
+# failed with "database is locked" after waiting 30 s.
+HOLD_WRITES = 0.5
+
+
 def scan(cfg: Config, progress=None) -> ScanResult:
     """Incremental scan: only new or modified files get their tags re-read."""
     started = time.time()
@@ -95,6 +102,7 @@ def scan(cfg: Config, progress=None) -> ScanResult:
         seen: set[str] = set()
         now = time.time()
         batch = 0
+        writing_since = None  # when this batch's first song was written (the write lock is held from then)
         for path, mtime, size in _walk(live_roots):
             key = str(path)
             seen.add(key)
@@ -150,9 +158,11 @@ def scan(cfg: Config, progress=None) -> ScanResult:
             else:
                 result.added += 1
             batch += 1
-            if batch % 200 == 0:
+            writing_since = writing_since or time.monotonic()
+            if batch % 200 == 0 or time.monotonic() - writing_since >= HOLD_WRITES:
                 conn.commit()
-                if progress:
+                writing_since = None
+                if progress and batch % 200 == 0:
                     progress(result.added + result.updated)
 
         # Remove tracks that vanished, but only under folders that are actually mounted,
@@ -166,6 +176,7 @@ def scan(cfg: Config, progress=None) -> ScanResult:
             conn.executemany("DELETE FROM tracks WHERE id = ?", gone)
             result.removed = len(gone)
 
+        conn.commit()  # the songs are saved before the albums are worked out (no lock held meanwhile)
         rebuild_albums(conn, roots, cfg.found_cover_dir)
         result.tracks = conn.execute("SELECT COUNT(*) FROM tracks").fetchone()[0]
         result.albums = conn.execute("SELECT COUNT(*) FROM albums").fetchone()[0]
@@ -248,6 +259,9 @@ def rebuild_albums(conn: sqlite3.Connection, roots: list[Path], found_dir: Path 
         spellings.setdefault(name.casefold(), Counter())[name] += len(groups[key])
     canonical = {fold: c.most_common(1)[0][0] for fold, c in spellings.items()}
 
+    # Everything is worked out first (finding a folder's cover image is slow on a network
+    # share), then written in one go, so the write lock is held only for the writing.
+    rows_out = []
     for key, tracks in groups.items():
         titles = Counter(t["album"] for t in tracks)
         years = Counter(t["year"] for t in tracks if t["year"])
@@ -256,16 +270,7 @@ def rebuild_albums(conn: sqlite3.Connection, roots: list[Path], found_dir: Path 
         extra = album_extra(tracks)
         old_cover, old_color = existing.get(key, (None, None))
         color = old_color if old_cover == cover_src else None
-        conn.execute(
-            """
-            INSERT INTO albums (key, title, artist, year, genre, track_count, duration, cover_src, color, added_at, extra)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-            ON CONFLICT(key) DO UPDATE SET
-                title = excluded.title, artist = excluded.artist, year = excluded.year,
-                genre = excluded.genre, track_count = excluded.track_count,
-                duration = excluded.duration, cover_src = excluded.cover_src,
-                color = excluded.color, added_at = excluded.added_at, extra = excluded.extra
-            """,
+        rows_out.append(
             (
                 key,
                 titles.most_common(1)[0][0],
@@ -278,8 +283,20 @@ def rebuild_albums(conn: sqlite3.Connection, roots: list[Path], found_dir: Path 
                 color,
                 min(t["added_at"] for t in tracks),
                 extra,
-            ),
+            )
         )
+    conn.executemany(
+        """
+        INSERT INTO albums (key, title, artist, year, genre, track_count, duration, cover_src, color, added_at, extra)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        ON CONFLICT(key) DO UPDATE SET
+            title = excluded.title, artist = excluded.artist, year = excluded.year,
+            genre = excluded.genre, track_count = excluded.track_count,
+            duration = excluded.duration, cover_src = excluded.cover_src,
+            color = excluded.color, added_at = excluded.added_at, extra = excluded.extra
+        """,
+        rows_out,
+    )
     stale = [(k,) for k in existing if k not in groups]
     if stale:
         conn.executemany("DELETE FROM albums WHERE key = ?", stale)

@@ -20,7 +20,7 @@ import { manageKeys } from "./apikeys.js";
 import { maybeShowWhatsNew, showWhatsNew } from "./whatsnew.js";
 import { clearNative, mountNative } from "./native.js";
 import { mountSearchDrop } from "./searchdrop.js";
-import { applyPluginTheme, pluginMenuItems, pluginPageView, refreshPluginActions, startPluginTheme } from "./plugins.js";
+import { applyPluginTheme, pluginMenuItems, pluginPageView, refreshPluginActions, startPluginTheme, storeView } from "./plugins.js";
 import { mountSleep } from "./sleep.js";
 import { mountDJ } from "./dj.js";
 import { follow as followHost } from "./party.js";
@@ -111,6 +111,7 @@ function parseRoute() {
     case "mix": return { name: "mix", key: parts[1], nav: "home" };
     case "blend": return { name: "mix", blend: Number(parts[1]), nav: "people" };
     case "people": return { name: "people", nav: "people" };
+    case "store": return { name: "store", id: parts[1] ? decodeURIComponent(parts[1]) : null, nav: "admin" };
     case "plugin": return { name: "plugin", id: decodeURIComponent(parts[1] || ""), page: parts.slice(2).map(decodeURIComponent).join("/") || "index.html", nav: "settings" };
     case "user": return { name: "user", id: Number(parts[1]), nav: "people" };
     case "party": return { name: "party", host: Number(parts[1]), nav: "people" };
@@ -178,6 +179,7 @@ async function drawRoute(route, key) {
       case "search": await searchView(view, route.q, player); break;
       case "user": await profileView(view, route.id); break;
       case "plugin": pluginPageView(view, route.id, route.page); break;
+      case "store": unmountPage = await storeView(view, { id: route.id, dialog, admin: !!session.user?.admin }) ?? null; break;
       case "queue": queueView(view, player); break;
       case "settings": unmountPage = await settingsView(view, player, session); break;
       case "admin": unmountPage = await adminView(view, session, { dialog }); break;

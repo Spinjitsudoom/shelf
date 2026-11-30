@@ -346,3 +346,20 @@ def test_store_listing_and_installed_plugins_carry_icon_and_tags(client):
     assert p["icon"] == "https://store.test/icons/hello.png" and p["tags"] == ["home"]
     assert client.get("/api/plugins").json()[0]["icon"] == "https://store.test/icons/hello.png"
     assert client.get("/api/plugin-icons/hello").status_code == 404
+
+
+def test_the_listing_carries_what_the_store_page_shows(shop):
+    s, fake = shop
+    fake.add("hello", "1.0.0", a_zip({"plugin.toml": toml(), "plugin.py": CODE}))
+    entry = fake.plugins[0]
+    entry.update(official=True, author_avatar="https://github.com/someone.png",
+                 settings=["Your webhook", 5, "x" * 500], server_settings=["API key"])
+    entry["versions"][0]["published"] = "2026-11-30"
+    [item] = s.listing()
+    assert item["official"] is True and item["authorAvatar"] == "https://github.com/someone.png"
+    assert item["settings"] == ["Your webhook", "x" * 120] and item["serverSettings"] == ["API key"]
+    assert item["published"] == "2026-11-30" and item["size"] > 0
+    # Odd values from someone else's index are left out.
+    entry.update(official="yes", author_avatar="javascript:alert(1)", settings="nope")
+    [item] = s.listing(fresh=True)
+    assert item["official"] is False and item["authorAvatar"] == "" and item["settings"] == []
