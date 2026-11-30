@@ -354,6 +354,19 @@ class ShelfApiTest {
         assertEquals("#0b0d14", api.pluginThemes().single().dark["tray"])
     }
 
+    @Test fun pluginOverlayAnswers() = runTest {
+        json("""{"overlay":"overlay.html","open":{"playlist":4},"page":"index.html"}""")
+        val r = api.runPluginAction("flip-side", "play_playlist", "playlist", id = 4)
+        assertEquals("overlay.html", r.overlay)
+        assertEquals(4, r.open?.playlist)
+        assertEquals(null, r.open?.album)
+        assertEquals("index.html", r.page)
+        json("""{"message":"Hi"}""")  // a server from before toolkit 1.1
+        val old = api.runPluginAction("p", "a", "song", id = 1)
+        assertEquals(null, old.overlay)
+        assertEquals(null, old.open)
+    }
+
     @Test fun oldServersHaveNoPlugins() = runTest {
         repeat(3) { json("""{"detail":"Not Found"}""", 404) }
         assertEquals(emptyList<PluginInfo>(), api.plugins())

@@ -81,6 +81,9 @@ object Routes {
     fun artist(name: String) = "artist/${android.net.Uri.encode(name)}"
     fun playlist(id: Int) = "playlist/$id"
     fun profile(id: Int) = "user/$id"
+    /** A plugin page's address on the server, `plugins/<id>/<page>`, each part encoded. */
+    fun pluginFile(id: String, page: String) = "plugins/${android.net.Uri.encode(id)}/" +
+        page.trimStart('/').ifBlank { "index.html" }.split('/').joinToString("/") { android.net.Uri.encode(it) }
     fun pluginPage(id: String, page: String) = "web/plugin/${android.net.Uri.encode(id)}/${android.net.Uri.encode(page.trimStart('/').ifBlank { "index.html" })}" // blank is its index
     fun mix(key: String) = "mix/${android.net.Uri.encode(key)}"
     fun trackRadio(id: Int) = "radio/track/$id"
@@ -98,6 +101,7 @@ fun AppNav(container: AppContainer, signedOut: SignedOutHandler, player: PlayerC
     val nav = rememberNavController()
     val playing by (player?.state ?: kotlinx.coroutines.flow.MutableStateFlow(PlayerUi())).collectAsStateWithLifecycle()
     var nowPlaying by rememberSaveable { mutableStateOf(false) }
+    var overlay by remember { mutableStateOf<String?>(null) }   // a plugin overlay playing over the app
     val onPlay: OnPlay = { tracks, index, ctx -> player?.play(tracks, index, ctx) }
     val cover = { t: app.shelf.data.Track -> source.coverUrl(t.albumId, t.cover, 160) }
     BackHandler(enabled = nowPlaying) { nowPlaying = false }
@@ -138,7 +142,15 @@ fun AppNav(container: AppContainer, signedOut: SignedOutHandler, player: PlayerC
                 val r = a.runPluginAction(act.plugin, act.action, on, id = id, name = name)
                 r.message?.let(say)
                 if (r.songs.isNotEmpty()) onPlay(r.songs, 0, app.shelf.playback.PlayContext(act.label, "home"))
-                r.page?.let { nowPlaying = false; nav.navigate(Routes.pluginPage(act.plugin, it)) }
+                val open = r.open?.let { o ->
+                    o.album?.let { Routes.album(it) } ?: o.playlist?.let { Routes.playlist(it) } ?: o.artist?.takeIf { it.isNotBlank() }?.let { Routes.artist(it) }
+                }
+                if (open != null) {
+                    nowPlaying = false
+                    nav.navigate(open) { launchSingleTop = true }
+                }
+                if (r.overlay != null) overlay = Routes.pluginFile(act.plugin, r.overlay)
+                else r.page?.let { nowPlaying = false; nav.navigate(Routes.pluginPage(act.plugin, it)) }
             } catch (e: app.shelf.data.ShelfError) { say(e.message ?: "The plugin didn't answer") }
         }
     }
@@ -400,6 +412,9 @@ fun AppNav(container: AppContainer, signedOut: SignedOutHandler, player: PlayerC
                 video = api?.let { a -> { id: Int -> a.video(id) } },
                 onVisualizer = { container.settings.update { it.copy(visualizer = !it.visualizer) } })
         }
+    }
+    overlay?.let { path ->
+        app.shelf.ui.web.PluginOverlay(container.store.server ?: "", container.store.token, path) { overlay = null }
     }
     menu?.let { (t, remove) ->
         val liked = t.id in likes

@@ -145,7 +145,11 @@ data class MixDetail(
 @Serializable data class PluginAction(val plugin: String, val action: String, val label: String)
 
 /** What a plugin's menu entry (or route) answered: a message to show, a page to open, songs to play. */
-@Serializable data class PluginActionResult(val message: String? = null, val page: String? = null, val songs: List<Track> = emptyList())
+@Serializable data class PluginActionResult(val message: String? = null, val page: String? = null, val songs: List<Track> = emptyList(),
+                                             val overlay: String? = null, val open: PluginOpen? = null)
+
+/** The screen a plugin's menu answer opens (toolkit 1.1): one of an album, a playlist or an artist. */
+@Serializable data class PluginOpen(val album: Int? = null, val playlist: Int? = null, val artist: String? = null)
 
 /** A theme plugin's colours (tray sleeve ink ink2 rule accent accent_ink, as #rrggbb). */
 @Serializable data class PluginTheme(val plugin: String, val name: String, val dark: Map<String, String> = emptyMap(),
