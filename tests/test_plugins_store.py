@@ -283,3 +283,55 @@ def test_remove_endpoint_refuses_odd_names(client):
     assert client.delete("/api/admin/plugins/..").status_code in (400, 404, 405)
     assert client.delete("/api/admin/plugins/%2E%2E").status_code in (400, 404, 405)
     assert marker.exists() and (client.app.state.cfg.data_dir).is_dir()
+
+
+# ---- images and tags ----
+
+def index_with(**extra) -> str:
+    """An index with one plugin; `extra` adds the newer per-plugin fields (icon, tags, author_avatar…)."""
+    entry = {"id": "hello", "name": "Hello", "author": "tests", "summary": "Says hello.",
+             "versions": [{"version": "1.0.0", "toolkit": ">=1.0, <2", "url": "u", "sha256": "ab"}]} | extra
+    return json.dumps({"format": 1, "plugins": [entry]})
+
+
+def test_index_keeps_icon_tags_and_drops_bad_tags():
+    [p] = stores.parse_index(index_with(icon="https://x/i.png", tags=["home", "BAD TAG!", "lyrics"],
+                                        author_avatar="https://avatars.test/u/1"))
+    assert p["icon"] == "https://x/i.png" and p["tags"] == ["home", "lyrics"]
+    assert p["author_avatar"] == "https://avatars.test/u/1"
+
+
+def test_old_index_without_new_fields_still_lists():
+    [p] = stores.parse_index(index_with())  # no icon/tags/author_avatar keys
+    assert p["icon"] == "" and p["tags"] == [] and p["author_avatar"] == ""
+
+
+@pytest.mark.parametrize("icon", ["javascript:alert(1)", "data:image/png;base64,AAAA", "/etc/passwd", 5, None, ["https://x/i.png"]])
+def test_odd_icons_are_left_out(icon):
+    [p] = stores.parse_index(index_with(icon=icon, author_avatar=icon))
+    assert p["icon"] == "" and p["author_avatar"] == ""
+
+
+def test_odd_tags_are_left_out():
+    [p] = stores.parse_index(index_with(tags="home"))
+    assert p["tags"] == []
+    [p] = stores.parse_index(index_with(tags=["a", 5, None, "a", "b", "c", "d", "e", "f", "x" * 21]))
+    assert p["tags"] == ["a", "b", "c", "d", "e"]  # valid ones only, once each, at most 5
+
+
+def test_store_listing_and_installed_plugins_carry_icon_and_tags(client):
+    login(client)
+    fake = FakeStore()
+    fake.add("hello", "1.0.0", a_zip({"plugin.toml": toml() + 'tags = ["home"]\n', "plugin.py": CODE}))
+    fake.plugins[0] |= {"icon": "https://store.test/icons/hello.png", "tags": ["home", "stats"]}
+    s = client.app.state.plugin_store
+    s.url, s._fetch = "https://store.test/index.json", fake.fetch
+
+    [listed] = client.get("/api/admin/plugins/store").json()["plugins"]
+    assert listed["icon"] == "https://store.test/icons/hello.png" and listed["tags"] == ["home", "stats"]
+    client.post("/api/admin/plugins/store/hello/install")
+    # No icon.png in its folder: the store's picture; its tags are its own plugin.toml's.
+    [p] = client.get("/api/admin/plugins").json()["plugins"]
+    assert p["icon"] == "https://store.test/icons/hello.png" and p["tags"] == ["home"]
+    assert client.get("/api/plugins").json()[0]["icon"] == "https://store.test/icons/hello.png"
+    assert client.get("/api/plugin-icons/hello").status_code == 404

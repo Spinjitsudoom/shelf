@@ -2708,6 +2708,15 @@ input.range.balance::-moz-range-progress { background: transparent; }
 .plugin-store { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 10px; padding: 4px 0 14px; }
 .plugin-store-item { display: flex; flex-direction: column; justify-content: space-between; gap: 10px; padding: 12px 14px; border-radius: 10px;
   background: color-mix(in srgb, var(--ink) 4%, transparent); }
+.plugin-row { gap: 12px 14px; }  /* the control goes under the text on phones, as other settings do; a lone switch stays beside it */
+.plugin-row-text { flex: 1 1 0; min-width: 0; overflow-wrap: anywhere; }
+.plugin-icon { flex: none; align-self: flex-start; width: 40px; height: 40px; border-radius: 10px; object-fit: cover;
+  background: var(--rule); box-shadow: 0 0 0 1px color-mix(in srgb, var(--ink) 8%, transparent); }
+.plugin-row .plugin-icon { margin-top: 2px; }
+.plugin-tags { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 6px; }
+.plugin-tags .tag { margin: 0; vertical-align: 0; }
+.plugin-store-top { display: flex; align-items: flex-start; gap: 12px; }
+.plugin-store-text { flex: 1; min-width: 0; overflow-wrap: anywhere; }
 .plugin-store-text small { display: block; color: var(--ink-2); font-size: 12px; margin-top: 2px; }
 .plugin-store-text p { margin: 6px 0 0; font-size: 14px; }
 .plugin-store-do { display: flex; justify-content: flex-end; }

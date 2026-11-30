@@ -6,6 +6,7 @@ store's workflow then builds the zip from exactly that source and lists it in in
 its SHA-256:
 
     {"format": 1, "plugins": [{"id", "name", "author", "summary", "what_it_uses", "homepage",
+      "icon", "tags", "author_avatar", "official",       (newer stores; older ones leave them out)
       "versions": [{"version", "toolkit", "url", "sha256", "size", "published"}]}]}
 
 Shelf only installs what index.json lists, and only when the download's hash matches, so the
@@ -62,6 +63,21 @@ def _version_key(v: str):
     return tuple(int(p) if p.isdigit() else 0 for p in str(v).split("."))
 
 
+def _web(url) -> str:
+    """An address on the web (http or https), else "": index.json is someone else's text, and its
+    pictures go into pages as they are."""
+    return url if isinstance(url, str) and re.match(r"^https?://[^\s\"'<>]+$", url) else ""
+
+
+def _tags(raw) -> list[str]:
+    """The valid tags, once each, at most five (a newer store may list tags this Shelf can't read)."""
+    out: list[str] = []
+    for t in raw if isinstance(raw, list) else []:
+        if isinstance(t, str) and manifests.TAG.match(t) and t not in out:
+            out.append(t)
+    return out[:manifests.TAGS_MAX]
+
+
 def parse_index(raw: bytes | str) -> list[dict]:
     """The store's plugins, each with its versions newest first. Entries that don't make sense are
     left out, so one bad listing never hides the rest."""
@@ -92,7 +108,8 @@ def parse_index(raw: bytes | str) -> list[dict]:
         versions.sort(key=lambda v: _version_key(v["version"]), reverse=True)
         out.append({"id": p["id"], "name": str(p.get("name") or p["id"]), "author": str(p.get("author") or ""),
                     "summary": str(p.get("summary") or ""), "what_it_uses": str(p.get("what_it_uses") or ""),
-                    "homepage": str(p.get("homepage") or ""), "versions": versions})
+                    "homepage": str(p.get("homepage") or ""), "icon": _web(p.get("icon")), "tags": _tags(p.get("tags")),
+                    "author_avatar": _web(p.get("author_avatar")), "versions": versions})
     return sorted(out, key=lambda p: p["name"].casefold())
 
 
@@ -160,6 +177,10 @@ class Store:
                 self.checked_at = time.time()
         return self._index
 
+    def cached(self, pid: str) -> dict | None:
+        """The plugin's entry in the list already fetched, if any (no waiting on the network)."""
+        return next((p for p in self._index or [] if p["id"] == pid), None)
+
     @staticmethod
     def offered(entry: dict) -> dict | None:
         """The newest version this Shelf's toolkit can run."""
@@ -184,7 +205,7 @@ class Store:
             have = self.installed(p["id"])
             loaded = self.host.get(p["id"])
             out.append({"id": p["id"], "name": p["name"], "author": p["author"], "summary": p["summary"],
-                        "whatItUses": p["what_it_uses"], "homepage": p["homepage"],
+                        "whatItUses": p["what_it_uses"], "homepage": p["homepage"], "icon": p["icon"], "tags": p["tags"],
                         "version": v["version"] if v else p["versions"][0]["version"],
                         "fits": v is not None, "needs": None if v else p["versions"][0]["toolkit"],
                         "installed": have, "developer": bool(loaded and loaded.source == "dev"),

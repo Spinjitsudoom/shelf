@@ -126,6 +126,24 @@ function wireSwitches(el) {
   });
 }
 
+// ---------- a plugin's picture and tags (Settings, Admin and the store's list) ----------
+
+/** Its picture, 40px and rounded (its own icon.png on this server, or the store's); nothing when it has none. */
+const pluginIcon = (p) => p.icon
+  ? `<img class="plugin-icon" src="${esc(p.icon)}" alt="" width="40" height="40" loading="lazy" referrerpolicy="no-referrer" onerror="this.remove()">` : "";
+
+/** Its tags as small pills, under the summary. */
+const pluginTags = (p) => p.tags?.length
+  ? `<span class="plugin-tags">${p.tags.map((t) => `<span class="tag tag-quiet">${esc(t)}</span>`).join("")}</span>` : "";
+
+/** A plugin in Settings or Admin: its picture, then a settings row's name and text (and tags), then its control. */
+const pluginRow = (p, title, desc, control) => `
+  <div class="setting plugin-row">
+    ${pluginIcon(p)}
+    <div class="plugin-row-text"><h3>${title}</h3>${desc ? `<p>${desc}</p>` : ""}${pluginTags(p)}</div>
+    <div class="setting-control">${control}</div>
+  </div>`;
+
 // ---------- Settings → Plugins (each person's) ----------
 
 export async function mountMyPlugins(box, row) {
@@ -135,7 +153,7 @@ export async function mountMyPlugins(box, row) {
   const draw = () => {
     box.innerHTML = !list.length ? comingSoon : list.map((p) => `
       <div class="plugin-item" data-plugin="${esc(p.id)}">
-        ${row(`${esc(p.name)}`, `${esc(p.summary)}${p.whatItUses ? `<br><span class="plugin-uses">It uses: ${esc(p.whatItUses)}</span>` : ""}`,
+        ${pluginRow(p, `${esc(p.name)}`, `${esc(p.summary)}${p.whatItUses ? `<br><span class="plugin-uses">It uses: ${esc(p.whatItUses)}</span>` : ""}`,
           p.personal ? `<button class="switch" type="button" role="switch" data-plugin-on aria-checked="${p.on}" aria-label="Use ${esc(p.name)}"></button>`
             : `<span class="tag">On for everyone</span>`)}
         ${p.on && p.settings.length ? `<div class="plugin-form">${pluginForm(p.settings, p.values, p.set)}
@@ -187,11 +205,15 @@ export function mountAdminPlugins(box, row, dialog) {
       ${!shop.plugins.length && !shop.error ? `<p class="people-note">No plugins in the store yet.</p>` : ""}
       <div class="plugin-store">${shop.plugins.map((p) => `
         <div class="plugin-store-item">
-          <div class="plugin-store-text">
-            <b>${esc(p.name)}</b> <span class="tag tag-quiet">${esc(p.version)}</span>
-            <small>${p.author ? `by ${esc(p.author)}` : ""}${p.homepage ? ` · <a href="${esc(p.homepage)}" target="_blank" rel="noopener">More</a>` : ""}</small>
-            <p>${esc(p.summary)}</p>
-            ${p.whatItUses ? `<p class="plugin-uses">It uses: ${esc(p.whatItUses)}</p>` : ""}
+          <div class="plugin-store-top">
+            ${pluginIcon(p)}
+            <div class="plugin-store-text">
+              <b>${esc(p.name)}</b> <span class="tag tag-quiet">${esc(p.version)}</span>
+              <small>${p.author ? `by ${esc(p.author)}` : ""}${p.homepage ? ` · <a href="${esc(p.homepage)}" target="_blank" rel="noopener">More</a>` : ""}</small>
+              <p>${esc(p.summary)}</p>
+              ${pluginTags(p)}
+              ${p.whatItUses ? `<p class="plugin-uses">It uses: ${esc(p.whatItUses)}</p>` : ""}
+            </div>
           </div>
           <div class="plugin-store-do">${button(p)}</div>
         </div>`).join("")}</div>`;
@@ -209,7 +231,7 @@ export function mountAdminPlugins(box, row, dialog) {
       ${data.plugins.length ? `<div class="plugin-admin-head"><b>On this server</b><button class="btn btn-small" type="button" data-plugins-reload>Reload plugins</button></div>` : ""}
       ${data.plugins.map((p) => `
         <div class="plugin-item" data-plugin="${esc(p.id)}">
-          ${row(`${esc(p.name)} <span class="tag tag-quiet">${esc(p.version)}${p.source === "dev" ? " · developer" : ""}</span>`,
+          ${pluginRow(p, `${esc(p.name)} <span class="tag tag-quiet">${esc(p.version)}${p.source === "dev" ? " · developer" : ""}</span>`,
             `${esc(p.summary)}${p.error ? `<br><b class="plugin-error">Couldn’t load: ${esc(p.error)}</b>` : ""}${p.offReason ? `<br><b class="plugin-error">${esc(p.offReason)}</b>` : ""}
              <br><span class="plugin-uses">${p.personal ? `${plural(p.people, "person").replace("persons", "people")} turned it on` : "On for everyone once it’s on"}${p.whatItUses ? ` · It uses: ${esc(p.whatItUses)}` : ""}</span>`,
             p.error ? "" : `<button class="switch" type="button" role="switch" data-plugin-server aria-checked="${p.serverOn}" aria-label="${esc(p.name)} on this server"></button>`)}

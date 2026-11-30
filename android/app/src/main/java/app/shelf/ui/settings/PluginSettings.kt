@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
@@ -32,6 +33,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
@@ -40,6 +42,7 @@ import app.shelf.data.PluginField
 import app.shelf.data.PluginInfo
 import app.shelf.data.ShelfError
 import app.shelf.ui.theme.Shelf
+import coil3.compose.AsyncImage
 import kotlinx.coroutines.launch
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonNull
@@ -52,10 +55,11 @@ import kotlinx.serialization.json.jsonPrimitive
  * native settings form drawn from the plugin's fields (text, secret, number, switch, choice,
  * multiline). Secrets never come back from the server: a saved one shows as "Saved: type to
  * change it", and leaving it empty keeps it. No plugins (or an older server): a word on where they come from.
+ * Each shows its picture and tags; `address` makes a picture on the server ("/api/plugin-icons/…") whole.
  */
 @Composable
 fun PluginSettings(load: suspend () -> List<PluginInfo>, save: suspend (id: String, on: Boolean?, values: Map<String, JsonElement>?) -> PluginInfo,
-                   onPage: (id: String, page: String) -> Unit, say: (String) -> Unit = {}) {
+                   onPage: (id: String, page: String) -> Unit, say: (String) -> Unit = {}, address: (String) -> String = { it }) {
     var list by remember { mutableStateOf<List<PluginInfo>?>(null) }
     val scope = rememberCoroutineScope()
     var failed by remember { mutableStateOf(false) }
@@ -77,7 +81,7 @@ fun PluginSettings(load: suspend () -> List<PluginInfo>, save: suspend (id: Stri
     Column {
         items.forEach { p ->
             fun replace(got: PluginInfo) { list = list?.map { if (it.id == got.id) got else it } }
-            PluginEntry(p, onSwitch = { on ->
+            PluginEntry(p, address, onSwitch = { on ->
                 scope.launch {
                     try { replace(save(p.id, on, null)); say(if (on) "${p.name} is on for you" else "${p.name} is off") }
                     catch (e: ShelfError) { say(e.message ?: "Couldn’t change that") }
@@ -95,15 +99,26 @@ fun PluginSettings(load: suspend () -> List<PluginInfo>, save: suspend (id: Stri
 private fun Tag(text: String) = Text(text, style = MaterialTheme.typography.labelMedium, color = Shelf.colors.cobaltInk,
     modifier = Modifier.clip(RoundedCornerShape(50)).background(Shelf.colors.cobalt).padding(horizontal = 10.dp, vertical = 3.dp))
 
+@OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
 @Composable
-private fun PluginEntry(p: PluginInfo, onSwitch: (Boolean) -> Unit, onSave: (Map<String, JsonElement>) -> Unit, onPage: (String) -> Unit) {
+private fun PluginEntry(p: PluginInfo, address: (String) -> String, onSwitch: (Boolean) -> Unit, onSave: (Map<String, JsonElement>) -> Unit,
+                       onPage: (String) -> Unit) {
     Column(Modifier.padding(horizontal = 20.dp, vertical = 10.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
+            // Its picture: its own icon.png on the server ("/api/…", made whole by `address`), or the store's.
+            p.icon?.takeIf { it.isNotBlank() }?.let { icon ->
+                AsyncImage(if (icon.startsWith("/")) address(icon) else icon, null, contentScale = ContentScale.Crop,
+                    modifier = Modifier.align(Alignment.Top).size(40.dp).clip(RoundedCornerShape(10.dp)).background(Shelf.colors.sleeve)
+                        .testTag("plugin-icon-${p.id}"))
+                Spacer(Modifier.width(12.dp))
+            }
             Column(Modifier.weight(1f)) {
                 Text(p.name, style = MaterialTheme.typography.titleMedium, color = Shelf.colors.ink)
                 if (p.summary.isNotBlank()) Text(p.summary, style = MaterialTheme.typography.bodySmall, color = Shelf.colors.ink2)
                 if (p.whatItUses.isNotBlank()) Text("It uses: ${p.whatItUses}", style = MaterialTheme.typography.bodySmall, color = Shelf.colors.ink2)
                 p.error?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = androidx.compose.ui.graphics.Color(0xffc92a2a)) }
+                if (p.tags.isNotEmpty()) FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp),
+                    modifier = Modifier.padding(top = 6.dp)) { p.tags.forEach { Tag(it) } }
             }
             Spacer(Modifier.width(12.dp))
             if (p.personal) Switch(p.on, onSwitch, modifier = Modifier.testTag("plugin-on-${p.id}"),

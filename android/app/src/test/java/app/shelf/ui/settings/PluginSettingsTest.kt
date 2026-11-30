@@ -41,6 +41,25 @@ class PluginSettingsTest {
         rule.waitUntil(3000) { rule.onAllNodes(hasText("Couldn’t load plugins", substring = true)).fetchSemanticsNodes().isNotEmpty() }
     }
 
+    @Test fun showsItsPictureAndTags() {
+        val asked = mutableListOf<String>()
+        val withIcon = discord.copy(icon = "/api/plugin-icons/discord?v=1.0.0", tags = listOf("sharing", "discord"))
+        val without = PluginInfo("plain", "Plain", summary = "No picture.", tags = listOf("home"))
+        rule.setContent {
+            ShelfTheme {
+                PluginSettings(load = { listOf(withIcon, without) }, save = { _, _, _ -> error("no") }, onPage = { _, _ -> },
+                    address = { path -> asked += path; "https://shelf.test$path" })
+            }
+        }
+        rule.waitUntil(3000) { rule.onAllNodes(hasText("Post to my Discord channel")).fetchSemanticsNodes().isNotEmpty() }
+        rule.onNodeWithTag("plugin-icon-discord").assertExists()
+        rule.onNodeWithTag("plugin-icon-plain").assertDoesNotExist()  // no icon: no picture
+        rule.onNodeWithText("sharing").assertExists()
+        rule.onNodeWithText("discord").assertExists()
+        rule.onNodeWithText("home").assertExists()
+        assertTrue("a picture on the server goes through address()", "/api/plugin-icons/discord?v=1.0.0" in asked)
+    }
+
     @Test fun turnOnAndSave() {
         val sent = mutableListOf<Triple<String, Boolean?, Map<String, JsonElement>?>>()
         var current = discord

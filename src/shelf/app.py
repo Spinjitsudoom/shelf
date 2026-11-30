@@ -4462,12 +4462,24 @@ def create_app(cfg: Config, start_scanner: bool = True) -> FastAPI:
         pages = item.folder / "pages"
         return sorted(p.name for p in pages.glob("*.html")) if pages.is_dir() else []
 
+    def _icon_file(item):
+        """The plugin's icon.png, when its folder has one (and it's a file of that folder, not a link out)."""
+        path = item.folder / "icon.png"
+        try:
+            return path if path.is_file() and path.resolve().is_relative_to(item.folder.resolve()) else None
+        except OSError:
+            return None
+
     def _about(item) -> dict:
         m = item.manifest
+        listed = plugin_store.cached(item.id)
+        # Its own icon.png (the version in the address, so a new one shows after an update), else the store's picture.
+        icon = (f"/api/plugin-icons/{item.id}?v={urllib.parse.quote(m.version if m else '')}" if _icon_file(item)
+                else listed["icon"] if listed else "")
         return {"id": item.id, "name": item.name, "version": m.version if m else "", "author": m.author if m else "",
                 "summary": m.summary if m else "", "whatItUses": m.what_it_uses if m else "", "homepage": m.homepage if m else "",
                 "personal": bool(item.plugin.personal) if item.plugin else bool(m and m.settings),
-                "error": item.error}
+                "icon": icon, "tags": list(m.tags) if m else [], "error": item.error}
 
     def _person_item(item, user_id: int) -> dict:
         on, values = plugin_host.state.person(item.id, user_id)
@@ -4602,6 +4614,20 @@ def create_app(cfg: Config, start_scanner: bool = True) -> FastAPI:
                 raise HTTPException(502, f"The plugin didn't answer: {e}")
             return JSONResponse(result)
         raise HTTPException(404, "The plugin has no such address")
+
+    @app.get("/api/plugin-icons/{pid}")
+    def plugin_icon(pid: str):
+        """An installed plugin's icon.png (Settings and Admin → Plugins). People see the icons of
+        plugins on for the server; the admin, every installed plugin's. Only the id comes from
+        the request, and only that plugin's icon.png is ever sent."""
+        user = me()
+        item = plugin_host.get(pid) if plugin_manifests.ID.match(pid) else None
+        if item is None or not (user.admin or (item.plugin is not None and plugin_host.state.server(pid)[0])):
+            raise HTTPException(404, "No such plugin")
+        path = _icon_file(item)
+        if path is None:
+            raise HTTPException(404, "That plugin has no icon")
+        return FileResponse(path, media_type="image/png", headers={"Cache-Control": "private, no-cache"})
 
     @app.get("/api/plugin-themes")
     def plugin_themes():

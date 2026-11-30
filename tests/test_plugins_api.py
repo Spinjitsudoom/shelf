@@ -1,4 +1,6 @@
 from textwrap import dedent
+import shutil
+from pathlib import Path
 
 from fastapi.testclient import TestClient
 
@@ -116,3 +118,33 @@ def test_settings_are_checked(client):
     client.put("/api/admin/plugins/chat", json={"on": True})
     assert client.put("/api/plugins/chat/me", json={"values": {"loud": "yes"}}).json()["values"]["loud"] is True
     assert client.put("/api/plugins/missing/me", json={"on": True}).status_code == 404
+
+
+def test_plugin_icon_route(client):
+    """An installed plugin's icon.png, for signed-in people, and nothing else from its folder."""
+    sam = setup(client)
+    example = Path(__file__).parent.parent / "plugins" / "examples" / "song-of-the-day"
+    shutil.copytree(example, client.app.state.cfg.data_dir / "plugins-dev" / "song-of-the-day",
+                    ignore=shutil.ignore_patterns("tests", "__pycache__"))
+    client.post("/api/admin/plugins/reload")
+    client.put("/api/admin/plugins/song-of-the-day", json={"on": True})
+
+    r = client.get("/api/plugin-icons/song-of-the-day")
+    assert r.status_code == 200 and r.headers["content-type"] == "image/png"
+    assert r.content == (example / "icon.png").read_bytes()
+    assert client.get("/api/plugin-icons/nope").status_code == 404
+    assert client.get("/api/plugin-icons/chat").status_code == 404           # no icon.png
+    for odd in ("..", "%2E%2E", "song-of-the-day%2Fplugin.toml", "Song-Of-The-Day"):
+        assert client.get(f"/api/plugin-icons/{odd}").status_code in (404, 405)
+    [mine] = [p for p in client.get("/api/plugins").json() if p["id"] == "song-of-the-day"]
+    assert mine["tags"] == ["home"] and mine["icon"] == "/api/plugin-icons/song-of-the-day?v=1.0.0"
+    admin = {p["id"]: p for p in client.get("/api/admin/plugins").json()["plugins"]}
+    assert admin["song-of-the-day"]["icon"] == "/api/plugin-icons/song-of-the-day?v=1.0.0" and admin["chat"]["icon"] == ""
+    assert admin["chat"]["tags"] == []
+
+    # Signed in only; people see the icons of plugins on for the server.
+    assert TestClient(client.app).get("/api/plugin-icons/song-of-the-day").status_code == 401
+    assert sam.get("/api/plugin-icons/song-of-the-day").status_code == 200
+    client.put("/api/admin/plugins/song-of-the-day", json={"on": False})
+    assert sam.get("/api/plugin-icons/song-of-the-day").status_code == 404
+    assert client.get("/api/plugin-icons/song-of-the-day").status_code == 200  # the admin still sees it in Admin
