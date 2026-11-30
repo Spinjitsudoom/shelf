@@ -5,10 +5,11 @@ a colour theme, a page of its own, and so on. Plugins are written in Python and 
 server. They work in every Shelf app (the web app, the desktop apps, Shelf Lite and the native
 Android app) without anyone installing anything on their phone.
 
-- An **admin** installs a plugin from the [Shelf plugin store](../../store/README.md) in Admin →
-  Plugins.
-- **Each person** then turns it on and sets it up for themselves in Settings → Plugins. It does
-  nothing for people who haven't.
+- **Each person** installs the plugins they want from the [Shelf plugin store](../../store/README.md)
+  page, and sets them up in Settings → Plugins. A plugin does nothing for people who haven't
+  installed it. The server keeps one copy of each plugin's files, however many people have it.
+- Plugins with **server parts** (lyrics, covers: see below) change things for everyone, so an
+  **admin** installs those. Admins can also turn off installing for everyone else.
 
 Plugins run with the same access as Shelf itself. That's why every plugin in the store is read and
 tested before it's listed. When you write one, keep it small, readable and honest about what it

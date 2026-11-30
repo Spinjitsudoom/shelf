@@ -149,16 +149,22 @@ const pluginRow = (p, title, desc, control) => `
 export async function mountMyPlugins(box, row) {
   if (!box) return;
   let list = await api.plugins().catch(() => []);
-  const comingSoon = row("Plugins", "No plugins on this server yet. Plugins add new things to Shelf: your admin installs them from the Shelf plugin store (Admin → Plugins), then you turn on and set up the ones you want, on every device.", "");
+  const store = row("Plugin store", list.length ? "Find more plugins, reviewed before they were listed." :
+    "You haven’t got any plugins yet. They add new things to Shelf: rows on Home, entries in menus, colour themes and more, on every device.",
+    `<a class="btn btn-small btn-primary" href="#/store">Open the plugin store</a>`);
+  // Plugins from the store are each person's: installed there, removed here. The ones on for
+  // everyone (lyrics, covers) and the admin's developer ones keep their switch or tag.
+  const mine = (p) => p.source === "store" && !p.everyone;
+  const control = (p) => mine(p) ? `<button class="btn btn-small" type="button" data-plugin-drop>Remove</button>`
+    : p.personal ? `<button class="switch" type="button" role="switch" data-plugin-on aria-checked="${p.on}" aria-label="Use ${esc(p.name)}"></button>`
+    : p.theme ? `<a class="btn btn-small" href="#/settings?g=display">Pick it in Display</a>` : `<span class="tag">On for everyone</span>`;
   const draw = () => {
-    box.innerHTML = !list.length ? comingSoon : list.map((p) => `
+    box.innerHTML = store + list.map((p) => `
       <div class="plugin-item" data-plugin="${esc(p.id)}">
-        ${pluginRow(p, `${esc(p.name)}`, `${esc(p.summary)}${p.whatItUses ? `<br><span class="plugin-uses">It uses: ${esc(p.whatItUses)}</span>` : ""}`,
-          p.personal ? `<button class="switch" type="button" role="switch" data-plugin-on aria-checked="${p.on}" aria-label="Use ${esc(p.name)}"></button>`
-            : p.theme ? `<a class="btn btn-small" href="#/settings?g=display">Pick it in Display</a>` : `<span class="tag">On for everyone</span>`)}
+        ${pluginRow(p, `${esc(p.name)}`, `${esc(p.summary)}${p.whatItUses ? `<br><span class="plugin-uses">It uses: ${esc(p.whatItUses)}</span>` : ""}`, control(p))}
         ${p.on && p.settings.length ? `<div class="plugin-form">${pluginForm(p.settings, p.values, p.set)}
           <div class="plugin-actions"><button class="btn btn-primary" type="button" data-plugin-save>Save</button></div></div>` : ""}
-        ${p.on && p.pages.length ? `<p class="plugin-pages">${p.pages.map((pg) => `<a class="btn btn-small" href="#/plugin/${encodeURIComponent(p.id)}/${encodeURIComponent(pg)}">${esc(pg.replace(/\.html$/, "").replace(/^index$/, "Open"))}</a>`).join("")}</p>` : ""}
+        ${(p.on && p.pages.length) || (mine(p) && p.theme) ? `<p class="plugin-pages">${mine(p) && p.theme ? `<a class="btn btn-small" href="#/settings?g=display">Pick it in Display</a>` : ""}${p.on ? p.pages.map((pg) => `<a class="btn btn-small" href="#/plugin/${encodeURIComponent(p.id)}/${encodeURIComponent(pg)}">${esc(pg.replace(/\.html$/, "").replace(/^index$/, "Open"))}</a>`).join("") : ""}</p>` : ""}
       </div>`).join("");
   };
   draw();
@@ -174,6 +180,13 @@ export async function mountMyPlugins(box, row) {
         draw();
         refreshPluginActions();
         toast(got.on ? `${got.name} is on for you` : `${got.name} is off`);
+      } else if (e.target.closest("[data-plugin-drop]")) {
+        await api.dropPlugin(p.id);
+        list = list.filter((x) => x.id !== p.id);
+        shopCache = null; // the store page shows it as not yours any more
+        draw();
+        refreshPluginActions();
+        toast(`Removed ${p.name}. Your settings for it are kept if you install it again.`);
       } else if (e.target.closest("[data-plugin-save]")) {
         const got = await api.setMyPlugin(p.id, { values: readPluginForm(item, p.settings) });
         list = list.map((x) => (x.id === p.id ? got : x));
@@ -234,8 +247,10 @@ export function mountAdminPlugins(box, row, dialog) {
   const draw = () => {
     if (!data) { box.innerHTML = `<p class="people-note">Loading…</p>`; return; }
     box.innerHTML = `
-      ${row("Plugin store", `Plugins reviewed before they were listed: install one and each person on this server turns it on and sets it up for themselves.${updates ? ` <b>${plural(updates, "update")} waiting.</b>` : ""}`,
+      ${row("Plugin store", `Plugins reviewed before they were listed. People install the ones they want for themselves; the server keeps one copy of each.${updates ? ` <b>${plural(updates, "update")} waiting.</b>` : ""}`,
         `<a class="btn btn-small btn-primary" href="#/store">Open the plugin store</a>`)}
+      ${row("Let people install plugins from the store", "Each person installs the plugins they want for themselves; a plugin someone already has is ready straight away. Plugins that change things for everyone (lyrics, covers) are only ever installed by an admin.",
+        `<button class="switch" type="button" role="switch" data-plugins-people aria-checked="${data.peopleInstall}" aria-label="Let people install plugins from the store"></button>`)}
       ${row("Install plugin updates by themselves", "Shelf looks at the store every six hours. Otherwise updates wait here for you.",
         `<button class="switch" type="button" role="switch" data-plugins-auto aria-checked="${data.autoUpdate}" aria-label="Install plugin updates by themselves"></button>`)}
       ${row("Developer mode", `Loads plugins from the <b>plugins-dev</b> folder in Shelf’s data folder, and reloads them when their files change. For building and trying your own plugins; they aren’t reviewed. Toolkit ${esc(data.toolkit)}.`,
@@ -273,6 +288,7 @@ export function mountAdminPlugins(box, row, dialog) {
         if (done) { data = done; updates = data.plugins.filter((x) => x.update).length; draw(); }
         return;
       }
+      if (e.target.closest("[data-plugins-people]")) { data = await api.pluginsPeopleInstall(!data.peopleInstall); draw(); return; }
       if (e.target.closest("[data-plugins-auto]")) { data = await api.pluginsAutoUpdate(!data.autoUpdate); draw(); return; }
       if (e.target.closest("[data-plugins-dev]")) { data = await api.pluginsDevMode(!data.devMode); draw(); return; }
       if (e.target.closest("[data-plugins-reload]")) { data = await api.pluginsReload(); draw(); toast("Plugins reloaded"); return; }
@@ -305,14 +321,33 @@ let shopAt = 0;
 const fmtSize = (n) => !n ? "" : n < 1024 * 1024 ? `${Math.max(1, Math.round(n / 1024))} KB` : `${(n / 1024 / 1024).toFixed(1)} MB`;
 const fmtDay = (d) => { const t = d && Date.parse(d); return t ? new Date(t).toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" }) : ""; };
 
-/** What can be done with a store plugin here: install, update, or why not. */
+/** What can be done with a store plugin here, for this person: install it, update it (admins), or why not. */
 function storeAction(p, big = false) {
   const cls = `btn ${big ? "" : "btn-small "}btn-primary`;
   if (p.developer) return `<span class="tag tag-quiet">Your developer copy is loaded</span>`;
   if (!p.fits) return `<span class="tag tag-quiet" title="It needs toolkit ${esc(p.needs)}">Needs a newer Shelf</span>`;
-  if (p.update) return `<button class="${cls}" type="button" data-store-install="${esc(p.id)}">Update to ${esc(p.version)}</button>`;
-  if (p.installed) return `<span class="tag">Installed</span>`;
+  if (p.update) return `<button class="${cls}" type="button" data-store-update="${esc(p.id)}">Update to ${esc(p.version)}</button>`;
+  if (p.mine) return `<span class="tag">${p.everyone ? "On for everyone" : "Installed"}</span>`;
+  if (p.everyone && !shopCache?.admin) return `<span class="tag tag-quiet" title="It changes things for everyone on this server">An admin installs this one</span>`;
+  if (!shopCache?.mayInstall) return `<span class="tag tag-quiet" title="Your admin has turned off installing plugins">Ask your admin</span>`;
   return `<button class="${cls}" type="button" data-store-install="${esc(p.id)}">Install</button>`;
+}
+
+/** Install a plugin for yourself (the server's copy if someone already has it). */
+async function getFlow(dialog, p) {
+  const done = await dialog({
+    title: `Install ${p.name}?`,
+    text: `${p.whatItUses ? `It uses: ${p.whatItUses} ` : ""}It runs on this server with the same access as Shelf itself, which is why every plugin in the store was read and tested before it was listed.`,
+    confirm: "Install",
+    submit: () => api.getPlugin(p.id),
+  });
+  if (!done) return null;
+  const got = done.plugins?.find((x) => x.id === p.id);
+  toast(got?.theme ? `${p.name} is installed: pick it in Settings → Display.`
+    : got?.everyone ? `${p.name} is installed, for everyone on this server.`
+    : `${p.name} is installed. Set it up in Settings → Plugins.`);
+  refreshPluginActions();
+  return done;
 }
 
 const storeIcon = (p, size) => p.icon
@@ -321,16 +356,12 @@ const storeIcon = (p, size) => p.icon
 
 const byline = (p) => `<span class="store-by">${p.authorAvatar ? `<img src="${esc(p.authorAvatar)}" alt="" width="18" height="18" loading="lazy" referrerpolicy="no-referrer" onerror="this.remove()">` : ""}${p.author ? `<span class="store-by-name">by ${esc(p.author)}</span>` : ""}${p.official ? ` <span class="tag store-official" title="Made by Shelf’s author">Official</span>` : ""}</span>`;
 
-/** The plugin store page: a grid to search and filter, or one plugin's details. Admins only. */
+/** The plugin store page, for everyone: a grid to search and filter, or one plugin's details.
+ * Each person installs plugins for themselves; admins also update and remove them for the server. */
 export async function storeView(el, { id = null, dialog, admin }) {
-  if (!admin) {
-    el.innerHTML = `<div class="page"><header class="page-head"><h1 class="page-title">Plugin store</h1></header>
-      <p class="page-sub">Only an admin can install plugins. You turn on the ones installed here in <a href="#/settings?g=plugins">Settings → Plugins</a>.</p></div>`;
-    return;
-  }
   let filter = { words: "", tag: "", show: "all" };
   const load = async (fresh = false) => {
-    shopCache = await api.pluginStore(fresh).catch((e) => ({ plugins: [], error: e.message }));
+    shopCache = await api.storeList(fresh).catch((e) => ({ plugins: [], error: e.message, mayInstall: false }));
     shopAt = Date.now();
   };
   if (!shopCache || Date.now() - shopAt > 60_000) {
@@ -343,17 +374,18 @@ export async function storeView(el, { id = null, dialog, admin }) {
     const tags = [...new Set(all.flatMap((p) => p.tags || []))].sort();
     const w = filter.words.trim().toLowerCase();
     const shown = all.filter((p) => (!filter.tag || p.tags?.includes(filter.tag))
-      && (filter.show === "all" || (filter.show === "installed" ? p.installed : p.update))
+      && (filter.show === "all" || (filter.show === "installed" ? p.mine : p.update))
       && (!w || [p.name, p.summary, p.author, ...(p.tags || [])].join(" ").toLowerCase().includes(w)));
     const updates = all.filter((p) => p.update).length;
     el.innerHTML = `
       <div class="page store-page">
         <header class="page-head">
           <div><h1 class="page-title">Plugin store</h1>
-            <p class="page-sub">Every plugin here was read and tested before it was listed. Install one, and each person turns it on for themselves in Settings → Plugins.</p></div>
+            <p class="page-sub">Every plugin here was read and tested before it was listed. Install the ones you want: they’re yours, on every device${admin ? "" : ", and nobody else’s until they install them too"}.</p></div>
           <div class="store-head-actions">
-            <a class="btn btn-small" href="#/admin?g=plugins">Installed plugins</a>
-            <button class="btn btn-small" type="button" data-store-fresh>Check again</button>
+            <a class="btn btn-small" href="#/settings?g=plugins">Your plugins</a>
+            ${admin ? `<a class="btn btn-small" href="#/admin?g=plugins">On this server</a>
+            <button class="btn btn-small" type="button" data-store-fresh>Check again</button>` : ""}
           </div>
         </header>
         ${shopCache.error ? `<p class="plugin-error">${esc(shopCache.error)}</p>` : ""}
@@ -361,7 +393,7 @@ export async function storeView(el, { id = null, dialog, admin }) {
           <input class="text-input store-search" type="search" placeholder="Search plugins" aria-label="Search plugins" value="${esc(filter.words)}">
           <div class="chips" role="group" aria-label="Show">
             <button class="chip" type="button" data-store-show="all" aria-pressed="${filter.show === "all"}">All</button>
-            <button class="chip" type="button" data-store-show="installed" aria-pressed="${filter.show === "installed"}">Installed</button>
+            <button class="chip" type="button" data-store-show="installed" aria-pressed="${filter.show === "installed"}">Yours</button>
             ${updates ? `<button class="chip" type="button" data-store-show="updates" aria-pressed="${filter.show === "updates"}">Updates (${updates})</button>` : ""}
           </div>
         </div>
@@ -399,7 +431,8 @@ export async function storeView(el, { id = null, dialog, admin }) {
             <h1 class="page-title">${esc(p.name)}</h1>
             <p class="page-sub">${byline(p)}</p>
             <div class="store-detail-do">${storeAction(p, true)}
-              ${p.installed && !p.developer ? `<button class="btn" type="button" data-store-remove="${esc(p.id)}">Remove</button>` : ""}
+              ${p.mine && !p.everyone && !p.developer ? `<button class="btn" type="button" data-store-drop="${esc(p.id)}">Remove</button>` : ""}
+              ${admin && p.installed && !p.developer ? `<button class="btn" type="button" data-store-remove="${esc(p.id)}">Remove from the server</button>` : ""}
               ${p.homepage ? `<a class="btn" href="${esc(p.homepage)}" target="_blank" rel="noopener">Its homepage</a>` : ""}</div>
           </div>
         </header>
@@ -409,6 +442,7 @@ export async function storeView(el, { id = null, dialog, admin }) {
           ${p.whatItUses ? `<dt>What it uses</dt><dd>${esc(p.whatItUses)}</dd>` : ""}
           ${p.settings?.length ? `<dt>What each person sets</dt><dd>${p.settings.map(esc).join(" · ")}</dd>` : ""}
           ${p.serverSettings?.length ? `<dt>What you set for the server</dt><dd>${p.serverSettings.map(esc).join(" · ")}</dd>` : ""}
+          ${p.installed && !p.mine ? `<dt>On this server</dt><dd>Someone here has it already, so installing it is instant.</dd>` : ""}
           <dt>Version</dt><dd>${esc(p.version)}${p.installed && p.installed !== p.version ? ` (this server has ${esc(p.installed)})` : ""}${p.published ? `, ${esc(fmtDay(p.published))}` : ""}${p.size ? ` · ${esc(fmtSize(p.size))}` : ""}</dd>
           ${!p.fits ? `<dt>Needs</dt><dd>A newer Shelf (toolkit ${esc(p.needs)})</dd>` : ""}
         </dl>
@@ -436,7 +470,24 @@ export async function storeView(el, { id = null, dialog, admin }) {
       const inst = e.target.closest("[data-store-install]");
       if (inst) {
         const p = shopCache.plugins.find((x) => x.id === inst.dataset.storeInstall);
+        const done = p && await getFlow(dialog, p);
+        if (done) { shopCache = done; shopAt = Date.now(); draw(); }
+        return;
+      }
+      const upd = e.target.closest("[data-store-update]");
+      if (upd) {
+        const p = shopCache.plugins.find((x) => x.id === upd.dataset.storeUpdate);
         if (p && await installFlow(dialog, p)) { await load(); draw(); }
+        return;
+      }
+      const drop = e.target.closest("[data-store-drop]");
+      if (drop) {
+        const p = shopCache.plugins.find((x) => x.id === drop.dataset.storeDrop);
+        shopCache = await api.dropPlugin(p.id);
+        shopAt = Date.now();
+        refreshPluginActions();
+        draw();
+        toast(`Removed ${p.name}. Your settings for it are kept if you install it again.`);
         return;
       }
       const rm = e.target.closest("[data-store-remove]");

@@ -46,7 +46,7 @@ private val QUALITIES = listOf("original" to "Original", "veryhigh" to "320 kbps
 @Composable
 fun SettingsScreen(container: AppContainer, appVersion: String, onChangeServer: () -> Unit, onSignOut: () -> Unit, onBack: () -> Unit,
                    onAdmin: () -> Unit = {}, onEqualizer: () -> Unit = {}, onProfile: (Int) -> Unit = {}, onConnectedApps: () -> Unit = {},
-                   onPluginPage: (String, String) -> Unit = { _, _ -> }, say: (String) -> Unit = {}) {
+                   onPluginPage: (String, String) -> Unit = { _, _ -> }, say: (String) -> Unit = {}, onStore: (() -> Unit)? = null) {
     val me by produceState<app.shelf.data.User?>(null, container.store.server) { value = runCatching { container.api?.session()?.user }.getOrNull() }
     val admin = me?.admin == true
     val s by container.settings.settings.collectAsStateWithLifecycle()
@@ -140,7 +140,8 @@ fun SettingsScreen(container: AppContainer, appVersion: String, onChangeServer: 
             val menus = app.shelf.ui.common.LocalPluginMenus.current
             PluginSettings(load = { a?.plugins() ?: emptyList() },
                 save = { id, on, values -> a!!.setMyPlugin(id, on, values).also { if (on != null) menus.refresh() } },
-                onPage = onPluginPage, say = say, address = { path -> a?.address(path) ?: path })
+                onPage = onPluginPage, say = say, address = { path -> a?.address(path) ?: path },
+                remove = { id -> a!!.dropPlugin(id); menus.refresh() }, onStore = onStore.takeIf { a != null })
         }
         item { Section("About") }
         item {

@@ -111,7 +111,7 @@ function parseRoute() {
     case "mix": return { name: "mix", key: parts[1], nav: "home" };
     case "blend": return { name: "mix", blend: Number(parts[1]), nav: "people" };
     case "people": return { name: "people", nav: "people" };
-    case "store": return { name: "store", id: parts[1] ? decodeURIComponent(parts[1]) : null, nav: "admin" };
+    case "store": return { name: "store", id: parts[1] ? decodeURIComponent(parts[1]) : null, nav: "settings" };
     case "plugin": return { name: "plugin", id: decodeURIComponent(parts[1] || ""), page: parts.slice(2).map(decodeURIComponent).join("/") || "index.html", nav: "settings" };
     case "user": return { name: "user", id: Number(parts[1]), nav: "people" };
     case "party": return { name: "party", host: Number(parts[1]), nav: "people" };

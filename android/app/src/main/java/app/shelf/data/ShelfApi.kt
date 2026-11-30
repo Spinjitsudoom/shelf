@@ -86,6 +86,12 @@ class ShelfApi(private val base: HttpUrl, private val tokenProvider: () -> Strin
 
     suspend fun plugins(): List<PluginInfo> = orNone(emptyList()) { call("api/plugins", ListSerializer(PluginInfo.serializer())) }
 
+    /** Remove a plugin you installed from the store (the last person to remove it takes its files with them). */
+    suspend fun dropPlugin(id: String) {
+        call(url("api/plugins/store").newBuilder().addPathSegment(id).addPathSegment("mine").build(), JsonElement.serializer(),
+            "".toRequestBody(JSON), method = "DELETE")
+    }
+
     suspend fun setMyPlugin(id: String, on: Boolean? = null, values: Map<String, kotlinx.serialization.json.JsonElement>? = null): PluginInfo {
         val body = buildJsonObject {
             if (on != null) put("on", on)

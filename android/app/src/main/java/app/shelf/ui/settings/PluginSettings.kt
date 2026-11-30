@@ -59,7 +59,8 @@ import kotlinx.serialization.json.jsonPrimitive
  */
 @Composable
 fun PluginSettings(load: suspend () -> List<PluginInfo>, save: suspend (id: String, on: Boolean?, values: Map<String, JsonElement>?) -> PluginInfo,
-                   onPage: (id: String, page: String) -> Unit, say: (String) -> Unit = {}, address: (String) -> String = { it }) {
+                   onPage: (id: String, page: String) -> Unit, say: (String) -> Unit = {}, address: (String) -> String = { it },
+                   remove: suspend (id: String) -> Unit = {}, onStore: (() -> Unit)? = null) {
     var list by remember { mutableStateOf<List<PluginInfo>?>(null) }
     val scope = rememberCoroutineScope()
     var failed by remember { mutableStateOf(false) }
@@ -70,15 +71,18 @@ fun PluginSettings(load: suspend () -> List<PluginInfo>, save: suspend (id: Stri
             modifier = Modifier.padding(horizontal = 20.dp, vertical = 10.dp))
         return
     }
-    if (items.isEmpty()) {
-        Column(Modifier.padding(horizontal = 20.dp, vertical = 10.dp)) {
-            Text("No plugins yet", style = MaterialTheme.typography.titleMedium, color = Shelf.colors.ink)
-            Text("Plugins add new things to Shelf. Your admin installs them from the Shelf plugin store (Admin → Plugins), then you turn on and set up the ones you want, here too.",
-                style = MaterialTheme.typography.bodySmall, color = Shelf.colors.ink2)
-        }
-        return
+    // The store (the server's page, in the app): where each person installs plugins for themselves.
+    @Composable
+    fun StoreRow() = Column(Modifier.padding(horizontal = 20.dp, vertical = 10.dp)) {
+        Text(if (items.isEmpty()) "No plugins yet" else "Plugin store", style = MaterialTheme.typography.titleMedium, color = Shelf.colors.ink)
+        Text(if (items.isEmpty()) "Plugins add new things to Shelf: rows on Home, entries in menus, colour themes and more. Install the ones you want from the plugin store; they’re yours, on every device."
+            else "Find more plugins, reviewed before they were listed.", style = MaterialTheme.typography.bodySmall, color = Shelf.colors.ink2)
+        if (onStore != null) Button(onClick = onStore, modifier = Modifier.padding(top = 8.dp).testTag("plugin-store"),
+            colors = ButtonDefaults.buttonColors(containerColor = Shelf.colors.cobalt, contentColor = Shelf.colors.cobaltInk)) { Text("Open the plugin store") }
     }
+    if (items.isEmpty()) { StoreRow(); return }
     Column {
+        StoreRow()
         items.forEach { p ->
             fun replace(got: PluginInfo) { list = list?.map { if (it.id == got.id) got else it } }
             PluginEntry(p, address, onSwitch = { on ->
@@ -90,7 +94,12 @@ fun PluginSettings(load: suspend () -> List<PluginInfo>, save: suspend (id: Stri
                 scope.launch {
                     try { replace(save(p.id, null, values)); say("Saved") } catch (e: ShelfError) { say(e.message ?: "Couldn’t save that") }
                 }
-            }, onPage = { onPage(p.id, it) })
+            }, onPage = { onPage(p.id, it) }, onRemove = {
+                scope.launch {
+                    try { remove(p.id); list = list?.filter { it.id != p.id }; say("Removed ${p.name}. Your settings for it are kept if you install it again.") }
+                    catch (e: ShelfError) { say(e.message ?: "Couldn’t remove that") }
+                }
+            })
         }
     }
 }
@@ -102,7 +111,9 @@ private fun Tag(text: String) = Text(text, style = MaterialTheme.typography.labe
 @OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
 @Composable
 private fun PluginEntry(p: PluginInfo, address: (String) -> String, onSwitch: (Boolean) -> Unit, onSave: (Map<String, JsonElement>) -> Unit,
-                       onPage: (String) -> Unit) {
+                       onPage: (String) -> Unit, onRemove: () -> Unit) {
+    // Plugins from the store are each person's: installed in the store, removed here.
+    val mine = p.source == "store" && !p.everyone
     Column(Modifier.padding(horizontal = 20.dp, vertical = 10.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             // Its picture: its own icon.png on the server ("/api/…", made whole by `address`), or the store's.
@@ -121,10 +132,13 @@ private fun PluginEntry(p: PluginInfo, address: (String) -> String, onSwitch: (B
                     modifier = Modifier.padding(top = 6.dp)) { p.tags.forEach { Tag(it) } }
             }
             Spacer(Modifier.width(12.dp))
-            if (p.personal) Switch(p.on, onSwitch, modifier = Modifier.testTag("plugin-on-${p.id}"),
+            if (mine) OutlinedButton(onClick = onRemove, modifier = Modifier.testTag("plugin-remove-${p.id}")) { Text("Remove", color = Shelf.colors.ink) }
+            else if (p.personal) Switch(p.on, onSwitch, modifier = Modifier.testTag("plugin-on-${p.id}"),
                 colors = SwitchDefaults.colors(checkedTrackColor = Shelf.colors.cobalt, checkedThumbColor = Shelf.colors.cobaltInk))
             else Tag(if (p.theme) "Pick it in Display" else "On for everyone")  // a theme does nothing until it's picked
         }
+        if (mine && p.theme) Text("Pick it in Settings → Display.", style = MaterialTheme.typography.bodySmall, color = Shelf.colors.ink2,
+            modifier = Modifier.padding(top = 6.dp))
         if (p.on && p.settings.isNotEmpty()) PluginForm(p, onSave)
         if (p.on && p.pages.isNotEmpty()) Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(top = 8.dp)) {
             p.pages.forEach { page ->

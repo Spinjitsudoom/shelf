@@ -92,4 +92,30 @@ class PluginSettingsTest {
         rule.waitUntil(3000) { rule.onAllNodes(hasText("Pick it in Display")).fetchSemanticsNodes().isNotEmpty() }
         rule.onNode(hasText("On for everyone")).assertExists()
     }
+
+    @Test fun storePluginsAreRemovedNotSwitched() {
+        val hello = PluginInfo("hello", "Hello", personal = true, on = true, source = "store")
+        val lyrics = PluginInfo("lyrics-ovh", "Lyrics", personal = false, source = "store", everyone = true)
+        val removed = mutableListOf<String>()
+        var opened = false
+        rule.setContent { ShelfTheme { PluginSettings(load = { listOf(hello, lyrics) }, save = { _, _, _ -> error("no") }, onPage = { _, _ -> },
+            remove = { removed += it }, onStore = { opened = true }) } }
+        rule.waitUntil(3000) { rule.onAllNodes(hasText("Hello")).fetchSemanticsNodes().isNotEmpty() }
+        rule.onNodeWithTag("plugin-on-hello").assertDoesNotExist()  // no switch: installed in the store, removed here
+        rule.onNodeWithTag("plugin-remove-lyrics-ovh").assertDoesNotExist()  // on for everyone: an admin's
+        rule.onNodeWithTag("plugin-store").performClick()
+        assertTrue(opened)
+        rule.onNodeWithTag("plugin-remove-hello").performClick()
+        rule.waitUntil(3000) { rule.onAllNodes(hasText("Hello")).fetchSemanticsNodes().isEmpty() }
+        assertEquals(listOf("hello"), removed)
+    }
+
+    @Test fun nothingYetOffersTheStore() {
+        var opened = false
+        rule.setContent { ShelfTheme { PluginSettings(load = { emptyList() }, save = { _, _, _ -> error("no") }, onPage = { _, _ -> },
+            onStore = { opened = true }) } }
+        rule.waitUntil(3000) { rule.onAllNodes(hasText("No plugins yet")).fetchSemanticsNodes().isNotEmpty() }
+        rule.onNodeWithTag("plugin-store").performClick()
+        assertTrue(opened)
+    }
 }

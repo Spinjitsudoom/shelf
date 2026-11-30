@@ -237,10 +237,16 @@ class Store:
 
     # ---- installing ----
 
-    def install(self, pid: str) -> str:
+    def install(self, pid: str, reuse: bool = False, turn_on: bool = True) -> str:
         """Install (or update to) the newest version the store offers for this Shelf. Returns the
-        version. Raises StoreError saying what went wrong; the version that was there stays."""
+        version. Raises StoreError saying what went wrong; the version that was there stays.
+
+        `reuse`: when any version is already on the server, use it (someone else installed it:
+        nothing is downloaded). `turn_on`: a fresh install is turned on for the server (the
+        caller decides when it may be)."""
         with self._lock:
+            if reuse and self.installed(pid):
+                return self.installed(pid)
             entry = next((p for p in self.index() if p["id"] == pid), None)
             if entry is None:
                 raise StoreError("That plugin isn’t in the store")
@@ -281,7 +287,7 @@ class Store:
             for old in (self.root / pid).iterdir():
                 if old.is_dir() and old.name != v["version"]:
                     shutil.rmtree(old, ignore_errors=True)
-            if before is None and not self.host.state.server(pid)[0]:
+            if turn_on and before is None and not self.host.state.server(pid)[0]:
                 self.host.state.set_server(pid, on=True)
             self.host.state.log(pid, "info", f"Updated from {before} to {v['version']}" if before else f"Installed {v['version']} from the store")
             log.info("Plugin %s %s installed from the store", pid, v["version"])

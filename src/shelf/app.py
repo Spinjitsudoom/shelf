@@ -4480,7 +4480,9 @@ def create_app(cfg: Config, start_scanner: bool = True) -> FastAPI:
                 "summary": m.summary if m else "", "whatItUses": m.what_it_uses if m else "", "homepage": web_address(m.homepage) if m else "",
                 "personal": bool(item.plugin.personal) if item.plugin else bool(m and m.settings),
                 "icon": icon, "tags": list(m.tags) if m else [], "error": item.error,
-                "theme": item.theme is not None}
+                "theme": item.theme is not None, "source": item.source,
+                # parts that run for the whole server (lyrics, covers…): an admin installs those
+                "everyone": bool(item.plugin and item.plugin.server_parts)}
 
     def _person_item(item, user_id: int) -> dict:
         on, values = plugin_host.state.person(item.id, user_id)
@@ -4494,7 +4496,40 @@ def create_app(cfg: Config, start_scanner: bool = True) -> FastAPI:
         """The plugins on for this server, with this person's own on/off and settings."""
         user_id = uid()
         return [_person_item(p, user_id) for p in plugin_host.plugins()
-                if p.plugin is not None and plugin_host.state.server(p.id)[0]]
+                if p.plugin is not None and plugin_host.state.server(p.id)[0] and _shown_to(p, user_id)]
+
+    def _shown_to(item, user_id: int) -> bool:
+        """Store plugins are each person's (installed from the store for themselves); plugins for the
+        whole server and the admin's developer ones are everyone's to see."""
+        return item.source == "dev" or bool(item.plugin and item.plugin.server_parts) or plugin_host.state.person(item.id, user_id)[0]
+
+    def _for_everyone() -> set[str]:
+        """Store plugins found to change things for everyone (learnt when one was downloaded), so the
+        store can say an admin installs them before anyone else tries."""
+        with db() as conn:
+            raw = get_meta(conn, "plugins_for_everyone")
+        try:
+            return set(json.loads(raw)) if raw else set()
+        except ValueError:
+            return set()
+
+    def _learn_everyone(pid: str) -> None:
+        known = _for_everyone() | {pid}
+        with db() as conn:
+            set_meta(conn, "plugins_for_everyone", json.dumps(sorted(known)))
+
+    def _people_install() -> bool:
+        """Whether people may install plugins from the store for themselves (an admin's switch, on to start)."""
+        with db() as conn:
+            return get_meta(conn, "plugins_people_install") != "0"
+
+    def _last_one_out(item) -> None:
+        """When nobody has a store plugin any more, its files go (settings and data stay, for next time)."""
+        if item.source == "store" and not (item.plugin and item.plugin.server_parts) and not plugin_host.state.people_on(item.id):
+            try:
+                plugin_store.remove(item.id)
+            except PluginStoreError:
+                pass
 
     @app.put("/api/plugins/{pid}/me")
     def my_plugin(pid: str, body: PluginChange):
@@ -4502,10 +4537,80 @@ def create_app(cfg: Config, start_scanner: bool = True) -> FastAPI:
         item = plugin_host.get(pid)
         if item is None or item.plugin is None or not plugin_host.state.server(pid)[0]:
             raise HTTPException(404, "No such plugin")
-        _, old = plugin_host.state.person(pid, user_id)
+        was_on, old = plugin_host.state.person(pid, user_id)
+        if body.on and not was_on and item.source == "store" and not me().admin and not _people_install():
+            raise HTTPException(403, "Your admin has turned off installing plugins")
         values = _merged(item.manifest.settings, old, body.values) if body.values is not None else None
         plugin_host.state.set_person(pid, user_id, on=body.on, settings=values)
+        if body.on is False:
+            _last_one_out(item)
         return _person_item(item, user_id)
+
+    @app.get("/api/plugins/store")
+    def plugin_store_page(fresh: bool = False):
+        """The store, for everyone: what it offers, and which of it this person has."""
+        user = me()
+        try:
+            listing = plugin_store.listing(fresh and user.admin)  # only an admin makes it ask the store again
+        except PluginStoreError:
+            listing = []
+        out = []
+        learnt = _for_everyone()
+        for p in listing:
+            item = plugin_host.get(p["id"])
+            loaded = item is not None and item.plugin is not None
+            everyone = bool(loaded and item.plugin.server_parts) or (not loaded and p["id"] in learnt)
+            server_on = loaded and plugin_host.state.server(p["id"])[0]
+            have = bool(server_on and (everyone or plugin_host.state.person(p["id"], user.id)[0]))
+            out.append(p | {"mine": have, "everyone": everyone, "theme": bool(loaded and item.theme), "update": p["update"] and user.admin})
+        return {"plugins": out, "error": plugin_store.error, "checkedAt": plugin_store.checked_at,
+                "admin": user.admin, "mayInstall": user.admin or _people_install()}
+
+    @app.post("/api/plugins/store/{pid}/install")
+    def plugin_store_get(pid: str):
+        """Install a plugin for yourself. When the server already has it (someone else installed
+        it), the same files are used: nothing is downloaded. Plugins that change things for
+        everyone are an admin's to install."""
+        user = me()
+        if not user.admin and not _people_install():
+            raise HTTPException(403, "Your admin has turned off installing plugins")
+        before = plugin_store.installed(pid)
+        try:
+            plugin_store.install(pid, reuse=True, turn_on=False)
+        except PluginStoreError as e:
+            raise HTTPException(400, str(e))
+        item = plugin_host.get(pid)
+        if item is None or item.plugin is None:
+            raise HTTPException(400, f"It couldn’t start: {item.error if item else 'it didn’t load'}")
+        everyone = item.plugin.server_parts
+        if everyone:
+            _learn_everyone(pid)
+        if everyone and not user.admin:
+            if before is None:
+                plugin_store.remove(pid)  # downloaded just now, for nobody: don't keep it
+            raise HTTPException(403, "This plugin changes things for everyone on the server, so only an admin can install it")
+        on, _, _ = plugin_host.state.server(pid)
+        if not on:
+            if before is not None and not user.admin:
+                raise HTTPException(403, "An admin turned this plugin off on this server")
+            plugin_host.state.set_server(pid, on=True)
+        if not everyone:
+            plugin_host.state.set_person(pid, user.id, on=True)
+        plugin_host.state.log(pid, "info", f"{user.username} installed it" + ("" if before is None else " (already on the server)"))
+        return plugin_store_page()
+
+    @app.delete("/api/plugins/store/{pid}/mine")
+    def plugin_store_drop(pid: str):
+        """Remove a plugin you installed. The last person to remove it takes its files with them."""
+        user = me()
+        item = plugin_host.get(pid)
+        if item is not None and item.plugin and item.plugin.server_parts:
+            raise HTTPException(403, "This plugin is on for everyone: an admin removes it, in Admin → Plugins")
+        if item is None or not plugin_host.state.person(pid, user.id)[0]:
+            raise HTTPException(404, "You don’t have that plugin")
+        plugin_host.state.set_person(pid, user.id, on=False)
+        _last_one_out(item)
+        return plugin_store_page()
 
     def _admin_item(item) -> dict:
         on, values, reason = plugin_host.state.server(item.id)
@@ -4521,7 +4626,7 @@ def create_app(cfg: Config, start_scanner: bool = True) -> FastAPI:
     @app.get("/api/admin/plugins")
     def admin_plugins():
         admin_only()
-        return {"devMode": _plugins_dev(), "toolkit": PLUGIN_TOOLKIT, "autoUpdate": plugin_store.auto(),
+        return {"devMode": _plugins_dev(), "toolkit": PLUGIN_TOOLKIT, "autoUpdate": plugin_store.auto(), "peopleInstall": _people_install(),
                 "plugins": [_admin_item(p) for p in plugin_host.plugins()]}
 
     @app.get("/api/admin/plugins/store")
@@ -4537,12 +4642,24 @@ def create_app(cfg: Config, start_scanner: bool = True) -> FastAPI:
     @app.post("/api/admin/plugins/store/{pid}/install")
     def admin_plugin_install(pid: str):
         """Install a plugin from the store, or update it to the store's newest version for this Shelf."""
-        admin_only()
+        user = admin_only()
+        before = plugin_store.installed(pid)
         try:
             version = plugin_store.install(pid)
         except PluginStoreError as e:
             raise HTTPException(400, str(e))
+        item = plugin_host.get(pid)
+        if before is None and item is not None and item.plugin is not None and not item.plugin.server_parts:
+            plugin_host.state.set_person(pid, user.id, on=True)  # installed: the admin's own, as anyone's would be
         return {"installed": version, **admin_plugins()}
+
+    @app.put("/api/admin/plugins/store/people")
+    def admin_plugin_people(body: DevMode):
+        """Let people install plugins from the store for themselves (or only admins)."""
+        admin_only()
+        with db() as conn:
+            set_meta(conn, "plugins_people_install", "1" if body.on else "0")
+        return admin_plugins()
 
     @app.put("/api/admin/plugins/store/auto-update")
     def admin_plugin_auto(body: DevMode):
@@ -4635,14 +4752,17 @@ def create_app(cfg: Config, start_scanner: bool = True) -> FastAPI:
         """The themes of plugins on for this server (picking one is each device's choice)."""
         return [{"plugin": p.id, "name": p.theme["name"], "dark": p.theme["dark"], "light": p.theme["light"],
                  "css": f"/plugins/{p.id}/theme.css" if p.theme["css"] else None}
-                for p in plugin_host.plugins() if p.theme and p.plugin is not None and plugin_host.state.server(p.id)[0]]
+                for p in plugin_host.plugins() if p.theme and p.plugin is not None and plugin_host.state.server(p.id)[0]
+                and _shown_to(p, uid())]
 
     @app.get("/plugins/{pid}/theme.css")
     def plugin_theme_css(pid: str, request: Request):
-        if (auth.user_for(token_from(request.headers, request.cookies)) or proxy_auth.user_for(request)) is None:
+        who = auth.user_for(token_from(request.headers, request.cookies)) or proxy_auth.user_for(request)
+        if who is None:
             raise HTTPException(401, "Not signed in")
         item = plugin_host.get(pid)
-        if not item or not item.theme or not item.theme["css"] or item.plugin is None or not plugin_host.state.server(pid)[0]:
+        if (not item or not item.theme or not item.theme["css"] or item.plugin is None or not plugin_host.state.server(pid)[0]
+                or not _shown_to(item, who.id)):
             raise HTTPException(404, "No such theme")
         return FileResponse(item.folder / "theme.css", media_type="text/css")
 

@@ -137,7 +137,9 @@ data class MixDetail(
                                     val values: Map<String, kotlinx.serialization.json.JsonElement> = emptyMap(),
                                     val set: Map<String, Boolean> = emptyMap(), val pages: List<String> = emptyList(), val error: String? = null,
                                     val icon: String? = null, val tags: List<String> = emptyList(),
-                                    val theme: Boolean = false)  // a theme: picked in Display, not switched on here
+                                    val theme: Boolean = false,  // a theme: picked in Display, not switched on here
+                                    val source: String = "",  // "store" (each person installs it for themselves) or "dev"
+                                    val everyone: Boolean = false)  // on for the whole server (lyrics, covers): an admin's
 
 /** An entry a plugin adds to a menu. */
 @Serializable data class PluginAction(val plugin: String, val action: String, val label: String)

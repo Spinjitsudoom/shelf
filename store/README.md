@@ -1,14 +1,15 @@
 # Shelf plugin store
 
 The plugins listed here can be installed on any [Shelf](https://github.com/Spinjitsudoom/shelf)
-server from **Admin → Plugins**. Every one was read and tested before it was listed.
+server from its **plugin store** page. Every one was read and tested before it was listed.
 
 ## For people running Shelf
 
-Open Admin → Plugins on your server, pick a plugin and press Install. Each person on the server
-then turns it on (and sets it up) in their own Settings → Plugins, on any of their devices.
-Plugins run on your server with the same access as Shelf itself, which is why each one is
-reviewed first.
+Open the plugin store (Settings → Plugins → Open the plugin store), pick a plugin and press
+Install. It's yours, on every device; anyone else on the server installs it for themselves, and
+the server keeps one copy of its files. Plugins that change things for everyone (lyrics, covers)
+are installed by an admin, who can also turn off installing for everyone else. Plugins run on
+your server with the same access as Shelf itself, which is why each one is reviewed first.
 
 ## Sending a plugin
 

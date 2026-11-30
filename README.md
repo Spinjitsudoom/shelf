@@ -248,9 +248,9 @@ loginctl enable-linger "$USER"   # keep running when you're logged out
 Shelf is getting plugins: code that runs on your server and adds features, from new Home rows,
 lyrics and cover sources and Autoplay ideas to themes and, later, other music services.
 
-- **The admin installs, each person chooses.** A plugin is installed once on the server; everyone
-  then turns it on and fills in its settings for themselves, from any app, Android included,
-  with nothing extra to install on the phone.
+- **Each person installs their own.** Anyone can install plugins from the store for themselves
+  (the server keeps one copy of each), from any app, Android included, with nothing extra to
+  install on the phone. Plugins that change things for everyone are an admin's to install.
 - **A reviewed store.** Developers submit plugins to the Shelf plugin store; each one is tested and
   checked for malicious code before it's listed, and Shelf only installs the exact files that
   were approved.

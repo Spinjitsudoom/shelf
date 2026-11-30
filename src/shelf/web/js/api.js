@@ -235,6 +235,11 @@ export const api = {
   installPlugin: (id) => request("POST", `admin/plugins/store/${encodeURIComponent(id)}/install`),
   removePlugin: (id, data) => request("DELETE", `admin/plugins/${encodeURIComponent(id)}${data ? "?data=1" : ""}`),
   pluginsAutoUpdate: (on) => request("PUT", "admin/plugins/store/auto-update", { on }),
+  pluginsPeopleInstall: (on) => request("PUT", "admin/plugins/store/people", { on }),
+  // The store for everyone: install for yourself (the server's copy reused), remove yours.
+  storeList: (fresh = false) => request("GET", `plugins/store${fresh ? "?fresh=1" : ""}`),
+  getPlugin: (id) => request("POST", `plugins/store/${encodeURIComponent(id)}/install`),
+  dropPlugin: (id) => request("DELETE", `plugins/store/${encodeURIComponent(id)}/mine`),
   pluginActions: (on) => request("GET", `plugin-actions?on=${on}`),
   runPluginAction: (plugin, action, body) => request("POST", `plugin-actions/${encodeURIComponent(plugin)}/${encodeURIComponent(action)}`, body),
   pluginThemes: () => request("GET", "plugin-themes"),

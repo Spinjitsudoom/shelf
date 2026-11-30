@@ -67,6 +67,7 @@ object Routes {
     const val SEARCH = "search"
     const val ADMIN = "web/admin"
     const val REQUESTS = "web/requests"
+    const val STORE = "web/store"  // the plugin store: the server's page, in the app
     const val CONNECTED_APPS = "web/settings/apps"
     const val EQUALIZER = "settings/eq"
     const val PEOPLE = "people"
@@ -352,7 +353,8 @@ fun AppNav(container: AppContainer, signedOut: SignedOutHandler, player: PlayerC
                 app.shelf.ui.settings.SettingsScreen(container, app.shelf.BuildConfig.VERSION_NAME, onChangeServer, onSignOut, back,
                     onAdmin = { nav.navigate(Routes.ADMIN) }, onEqualizer = { nav.navigate(Routes.EQUALIZER) },
                     onProfile = { nav.navigate(Routes.profile(it)) }, onConnectedApps = { nav.navigate(Routes.CONNECTED_APPS) },
-                    onPluginPage = { id, page -> nav.navigate(Routes.pluginPage(id, page)) }, say = say)
+                    onPluginPage = { id, page -> nav.navigate(Routes.pluginPage(id, page)) }, say = say,
+                    onStore = { nav.navigate(Routes.STORE) })
             }
             composable("web/plugin/{id}/{page}") {
                 // A plugin's page, in the app's web view (signed in as you).
@@ -370,6 +372,11 @@ fun AppNav(container: AppContainer, signedOut: SignedOutHandler, player: PlayerC
             }
             composable(Routes.ADMIN) {
                 app.shelf.ui.web.WebPageScreen(container.store.server ?: "", container.store.token, "?embed#/admin", back)
+            }
+            composable(Routes.STORE) {
+                // Leaving the store: menus may have new plugin entries (Settings reloads its list by itself).
+                androidx.compose.runtime.DisposableEffect(Unit) { onDispose { pluginMenus.refresh() } }
+                app.shelf.ui.web.WebPageScreen(container.store.server ?: "", container.store.token, "?embed#/store", back)
             }
             composable(Routes.REQUESTS) {
                 app.shelf.ui.web.WebPageScreen(container.store.server ?: "", container.store.token, "?embed#/requests", back)
