@@ -318,6 +318,8 @@ GitHub, drop your plugin's folder on it and send. A pull request is the second w
 store's [README](../../store/README.md)): add `plugins/<your-id>/` to the store repository. Either
 way the check runs, the owner reads the code, and once it's accepted the store builds the zip and
 lists it. For an update, change `version` and send it again; a published version never changes.
+The form takes at most 24 images or other non-text files (`icon.png` included); a bigger plugin
+goes in as a pull request.
 
 ## Toolkit versions
 

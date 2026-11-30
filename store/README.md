@@ -13,8 +13,9 @@ reviewed first.
 ## Sending a plugin
 
 The easiest way is the form at <https://spinjitsudoom.github.io/my-portfolio/plugins.html>:
-sign in with GitHub, drop your plugin's folder on it and send. Or do it by hand, with a pull
-request:
+sign in with GitHub, drop your plugin's folder on it and send. The form takes up to 300 files
+and 5 MB, of which at most 24 images or other non-text files (`icon.png` included); a bigger
+plugin goes in as a pull request. Or do it by hand, with a pull request:
 
 1. Write it against the Shelf plugin toolkit (`shelf.plugins`). The examples in Shelf's
    repository (`plugins/examples/`) are a good start.
@@ -23,8 +24,9 @@ request:
    `plugin.toml`, `icon.png`, `plugin.py`, and whatever else it carries (`pages/`, `vendor/`, `tests/`,
    `README.md`, `theme.toml`). Don't add zips or touch `index.json`: those are built after
    review.
-4. The check runs on the pull request, and its report is in the run's summary. The owner then
-   reads the code. When it's merged, the store builds the zip from exactly that code, and
+4. Two checks run on the pull request: "Check plugin" loads it and runs its tests, and
+   "Sender and ownership" says who sent it, who owns the id and which tags are new. Their
+   reports are in the runs' summaries. The owner then reads the code. When it's merged, the store builds the zip from exactly that code, and
    servers can install it within minutes.
 
 If pull requests aren't your thing, use the form above instead.
@@ -60,3 +62,5 @@ published never changes, so every fix needs a new version. Servers see the updat
 - `zips/<id>-<version>.zip` and `index.json`: built by `tools/publish.py` on main
   (`.github/workflows/publish.yml`), with each zip's SHA-256. Shelf installs only what
   `index.json` lists, and only when the download's hash matches.
+- `owners.json`: who owns each id (the first sender). Only the owner can send new versions.
+- Running the store (branch protection, the publishing key, the app): [MAINTAINING.md](MAINTAINING.md).

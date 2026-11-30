@@ -1,0 +1,67 @@
+# Who sent a plugin pull request, who owns the plugin, new tags, and that it changes nothing but
+# plugins/<id>/. It runs on pull_request_target, so this workflow and tools/review.py always come
+# from the base branch: a pull request can't rewrite the check that decides who may send it, or
+# the "only plugin folders" rule. Nothing from the pull request is run; its plugin.toml files are
+# read as data with `git show`. No secrets are used here.
+# Branch protection requires this job's check, "Sender and ownership" (see MAINTAINING.md).
+name: Sender and ownership
+
+on:
+  pull_request_target:
+    types: [opened, synchronize, reopened, edited]
+
+permissions:
+  contents: read
+
+jobs:
+  review:
+    name: Sender and ownership
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.base.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Who sent it, who owns it, new tags
+        env:
+          PR_AUTHOR: ${{ github.event.pull_request.user.login }}
+          PR_BODY: ${{ github.event.pull_request.body }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          STORE_APP_SLUG: ${{ vars.STORE_APP_SLUG || 'shelf-plugin-store' }}
+        run: |
+          set -f   # names from the pull request are never globbed
+          git fetch --no-tags origin "refs/pull/$PR_NUMBER/head"
+          head=$(git rev-parse FETCH_HEAD)
+          changed=$(git -c core.quotepath=off diff --name-only "$BASE_SHA...$head")
+          # Only plugins/<id>/... may change (odd names come out quoted, so they land here too).
+          outside=$(printf '%s\n' "$changed" | grep -Ev '^plugins/[^/]+/' || true)
+          if [ -n "$outside" ]; then
+            { echo "## Sender and ownership"; echo; echo "A plugin pull request only changes plugins/<id>/. It also changes:"; echo
+              printf '%s\n' "$outside" | sed 's/^/- /'; } >> "$GITHUB_STEP_SUMMARY"
+            echo "::error::A plugin pull request only changes plugins/<id>/. Also changed: $(printf '%s ' $outside)"
+            exit 1
+          fi
+          ids=$(printf '%s\n' "$changed" | grep -E '^plugins/[^/]+/' | cut -d/ -f2 | sort -u)
+          if [ -z "$ids" ]; then echo "No plugin folders changed"; exit 0; fi
+          bad=$(printf '%s\n' "$ids" | grep -Ev '^[a-z0-9][a-z0-9-]{0,62}$' || true)
+          if [ -n "$bad" ]; then
+            echo "::error::Plugin folders are named after the plugin's id (lowercase letters, digits and dashes): $(printf '%s\n' "$bad" | sed 's|.*|plugins/&/|' | tr '\n' ' ')"
+            exit 1
+          fi
+          # The pull request's plugin.toml files, read as data; nothing from it is run.
+          data="$RUNNER_TEMP/pr-plugins"
+          mkdir -p "$data"
+          for id in $ids; do
+            mkdir -p "$data/$id"
+            git show "$head:plugins/$id/plugin.toml" > "$data/$id/plugin.toml" 2>/dev/null || rm -rf "$data/$id"
+          done
+          set +e
+          env -i PATH=/usr/bin:/bin PR_AUTHOR="$PR_AUTHOR" PR_BODY="$PR_BODY" STORE_APP_SLUG="$STORE_APP_SLUG" \
+            python3 -I tools/review.py --plugins "$data" $ids > "$RUNNER_TEMP/review.md"
+          status=$?
+          cat "$RUNNER_TEMP/review.md" >> "$GITHUB_STEP_SUMMARY"
+          cat "$RUNNER_TEMP/review.md"
+          exit $status

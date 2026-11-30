@@ -1,5 +1,10 @@
 # After the owner merges a reviewed plugin: build its zip from the merged source, take its
 # SHA-256 and list it in index.json, which every Shelf server reads.
+#
+# main is protected by a ruleset (pull requests and the two checks required); this workflow
+# pushes its "Publish plugins" commit with the deploy key in the PUBLISH_DEPLOY_KEY secret, and
+# deploy keys are on the ruleset's bypass list (see MAINTAINING.md). That secret is used only
+# here, on pushes to main and runs started by hand, never in a run of pull request code.
 name: Publish
 
 on:
@@ -9,8 +14,8 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: write
-  pull-requests: read
+  contents: read        # the push goes with the deploy key, not this token
+  pull-requests: read   # who sent each plugin
 
 concurrency:
   group: publish
@@ -20,16 +25,22 @@ jobs:
   publish:
     runs-on: ubuntu-latest
     steps:
+      # main as it is now (not the commit that started the run), with its whole history:
+      # submitter.py looks up the last commit that touched each plugin's folder.
       - uses: actions/checkout@v4
+        with:
+          ref: main
+          fetch-depth: 0
+          ssh-key: ${{ secrets.PUBLISH_DEPLOY_KEY }}
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
       - name: Who sent what
-        id: who
         env:
           GITHUB_TOKEN: ${{ github.token }}
+          STORE_APP_SLUG: ${{ vars.STORE_APP_SLUG || 'shelf-plugin-store' }}
         run: |
-          python tools/submitter.py "$GITHUB_SHA" > submitters.txt
+          python tools/submitter.py > submitters.txt
           cat submitters.txt
       - name: Build zips, icons, owners.json and index.json
         run: |
@@ -43,4 +54,15 @@ jobs:
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git commit -m "Publish plugins"
-          git push
+          # main may have moved on while this ran (another merge): go on top of it, and try once more.
+          for try in 1 2; do
+            if git pull --rebase origin main; then
+              git push origin HEAD:main && exit 0
+            else
+              git rebase --abort || true
+            fi
+            echo "::warning::Pushing the published plugins was turned down (try $try)"
+            sleep 5
+          done
+          echo "::error::Couldn't push the published plugins: run Publish again from the Actions tab"
+          exit 1
