@@ -2,7 +2,7 @@
 
 **Plugins can play a short moment over Shelf itself.** A plugin's menu entry can now open an album, playlist or artist and play a short moment over it: a storm, a reveal, a celebration. The moment then fades away and leaves Shelf's own screen. You can keep using Shelf while it plays, because taps and scrolling go straight through. Press its ✕ to end it early. This works in the web app, the desktop players, Shelf Lite and the Android app. For plugin writers, this is toolkit 1.1 (see "Overlays" in the [plugin guide](https://github.com/Spinjitsudoom/shelf/blob/main/docs/plugins/guide.md)). Plugins written for 1.0 keep working.
 
-## Shelf 2.0.1: an important fix for the watch folder
+## Also in 2.1.0: an important fix for the watch folder
 
 **If you use a watch folder, update.** Until now, the watch folder deleted a song when Shelf couldn't read its tags, or when the library already had a file with its name and size. And if the watch folder was (or was inside, or held) a music folder, it renamed each song and then deleted it as a "copy" of itself, emptying the folder within minutes. Now the watch folder never deletes anything: those songs stay where they are. A watch folder that overlaps a music folder is left alone (checked every time, not only when it's set). In Admin, make sure your watch folder is a folder of its own, outside your music folders.
 

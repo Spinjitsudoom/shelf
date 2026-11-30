@@ -5,12 +5,6 @@
     "new": [
       {"title": "Plugin overlays", "text": "A plugin can now play a short moment over Shelf itself, like a storm over an album as it starts, then fade away to leave the album or playlist screen as it was. You can keep using Shelf while it plays: taps go straight through. Close one early with its ✕."}
     ],
-    "fixed": []
-  },
-  {
-    "version": "2.0.1",
-    "date": "2026-11-30",
-    "new": [],
     "fixed": [
       "The watch folder never deletes anything any more. A song Shelf can’t read, or one your library already has, now stays where it is (before, it was deleted). And a watch folder that is, or is inside, a music folder is left alone: before, its songs could be deleted as copies of themselves. If you use a watch folder, check in Admin that it’s a folder of its own, outside your music folders."
     ]
