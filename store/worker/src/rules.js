@@ -34,10 +34,11 @@ export function checkTags(list) {
 
 // ---- The folder ----
 
-// Dotfiles and dot-folders (.git, .venv, .DS_Store) and __pycache__; "." and ".." are path
-// mistakes, not junk, and are refused.
+// Dotfiles and dot-folders (.git, .venv, .DS_Store), __pycache__, and compiled Python (.pyc, .pyo)
+// anywhere, as the store's publish.py leaves them out of the zip; "." and ".." are path mistakes,
+// not junk, and are refused.
 const isJunk = part => (part.startsWith('.') && part !== '.' && part !== '..') || part === '__pycache__';
-const junkPath = p => typeof p === 'string' && p.split(/[/\\]/).some(isJunk);
+const junkPath = p => typeof p === 'string' && (p.split(/[/\\]/).some(isJunk) || /\.py[co]$/.test(p));
 
 function goodPath(p) {
   if (typeof p !== 'string' || !p || p.length > 1000) return false;
@@ -56,7 +57,7 @@ function decode(base64) {
 const show = p => JSON.stringify(String(p).slice(0, 200));
 
 // files: [{path, base64}] as the page sends them, every path under the plugin's folder.
-// Leaves out dotfiles and __pycache__ (.git/, .venv/, .DS_Store) first, so odd names inside
+// Leaves out dotfiles, __pycache__ and .pyc/.pyo files (.git/, .venv/, .DS_Store) first, so odd names inside
 // them don't matter, then checks the paths and limits, and strips the folder:
 // {id: <folder>, files: [{path, base64, bytes}], error, tooBig}.
 export function cleanFiles(files) {
@@ -116,12 +117,28 @@ export function checkIcon(bytes) {
 
 const KEY = /([A-Za-z0-9_.-]+|"[^"\n]*"|'[^'\n]*')[ \t]*=[ \t]*/y;
 
-function unquoteBasic(inner) {
-  try {
-    return JSON.parse(`"${inner}"`);
-  } catch {
-    return inner;
+const ESCAPES = { b: '\b', t: '\t', n: '\n', f: '\f', r: '\r', e: '\x1b', '"': '"', '\\': '\\' };
+
+// A basic string's text with its escapes turned into what they stand for. In a multi-line one, a
+// backslash at the end of a line joins it to the next, dropping the spaces and line breaks between.
+function unquoteBasic(inner, multiline = false) {
+  let out = '';
+  for (let i = 0; i < inner.length; i++) {
+    const c = inner[i];
+    if (c !== '\\') { out += c; continue; }
+    const next = inner[i + 1];
+    let m;
+    if (multiline && (m = /^\\[ \t]*\r?\n[ \t\r\n]*/.exec(inner.slice(i)))) { i += m[0].length - 1; continue; }
+    if (next in ESCAPES) { out += ESCAPES[next]; i++; continue; }
+    if ((m = /^\\(?:u([0-9A-Fa-f]{4})|U([0-9A-Fa-f]{8}))/.exec(inner.slice(i)))) {
+      const code = parseInt(m[1] ?? m[2], 16);
+      out += code <= 0x10ffff ? String.fromCodePoint(code) : m[0];
+      i += m[0].length - 1;
+      continue;
+    }
+    out += c;
   }
+  return out;
 }
 
 // The end of the value starting at text[i] (strings, arrays and inline tables can span lines).
@@ -158,8 +175,13 @@ function valueEnd(text, i) {
   return nl < 0 ? text.length : nl;
 }
 
+// A multi-line string drops a line break straight after its opening quotes.
+const firstBreak = inner => inner.replace(/^\r?\n/, '');
+
 function parseValue(raw) {
   let m;
+  if (raw.length >= 6 && raw.startsWith('"""') && raw.endsWith('"""')) return unquoteBasic(firstBreak(raw.slice(3, -3)), true);
+  if (raw.length >= 6 && raw.startsWith("'''") && raw.endsWith("'''")) return firstBreak(raw.slice(3, -3));
   if ((m = /^"((?:[^"\\\n]|\\.)*)"$/.exec(raw))) return unquoteBasic(m[1]);
   if ((m = /^'([^'\n]*)'$/.exec(raw))) return m[1];
   if (raw.startsWith('[') && raw.endsWith(']')) {

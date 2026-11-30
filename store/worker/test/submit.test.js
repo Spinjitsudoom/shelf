@@ -306,3 +306,46 @@ test('a plugin carrying many images is turned away before anything is written', 
   await refused(submit(env, 'marlow-dev', makeBody({ files: [...makeBody().files, ...images] })), 413, /pull request/);
   assert.deepEqual(writes(fake.calls), []);
 });
+
+const tokenBody = (calls, id) => calls.find(c => c.path === `/app/installations/${id}/access_tokens`).body;
+
+test('each token asks for only what it needs: the inbox writes code and workflow files, the store opens pull requests', async () => {
+  const fake = fakeFetch(routes()); useFetch(fake);
+  await submit(env, 'marlow-dev', makeBody());
+  assert.deepEqual(tokenBody(fake.calls, 22), {
+    repositories: ['shelf-plugins'], permissions: { contents: 'write', workflows: 'write' },
+  });
+  assert.deepEqual(tokenBody(fake.calls, 11), {
+    repositories: ['shelf-plugins'],
+    permissions: { contents: 'read', pull_requests: 'write', issues: 'write', checks: 'read' },
+  });
+});
+
+async function quietly(fn) {
+  const logged = [];
+  const orig = console.error; console.error = m => logged.push(String(m));
+  try { return { result: await fn(), logged }; } finally { console.error = orig; }
+}
+
+test('a failed sync of the inbox is logged, and the send still goes when the branch can be written', async () => {
+  const fake = fakeFetch({ ...routes(), [`POST /repos/${INBOX}/merge-upstream`]: { status: 409, json: { message: 'conflict' } } });
+  useFetch(fake);
+  const { result, logged } = await quietly(() => submit(env, 'marlow-dev', makeBody()));
+  assert.equal(result.number, 13);
+  assert.ok(logged.some(l => /merge-upstream/.test(l) && /409/.test(l)), logged.join('\n'));
+});
+
+test('a failed sync followed by a failed branch write says the inbox is out of date', async () => {
+  const fake = fakeFetch({
+    ...routes(),
+    [`POST /repos/${INBOX}/merge-upstream`]: { status: 403, json: { message: 'Resource not accessible by integration' } },
+    [`POST /repos/${INBOX}/git/refs`]: { status: 403, json: { message: 'refusing to allow a GitHub App to create or update workflow' } },
+  });
+  useFetch(fake);
+  await quietly(() => refused(submit(env, 'marlow-dev', makeBody()), 502, /^The store's inbox is out of date; try again in a few minutes\.$/));
+  assert.ok(!fake.calls.some(c => c.method === 'POST' && c.path === `/repos/${STORE}/pulls`));
+  // the same failure after a good sync isn't the inbox's age: it goes up as it is
+  const fake2 = fakeFetch({ ...routes(), [`POST /repos/${INBOX}/git/refs`]: { status: 403, json: {} } });
+  useFetch(fake2);
+  await assert.rejects(submit(env, 'marlow-dev', makeBody()), e => !(e instanceof SubmitError) && e.status === 403);
+});

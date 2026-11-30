@@ -3,7 +3,7 @@
 // there, so submitted code never runs with the store's own permissions.
 
 import { cleanFiles, readToml, checkIcon, checkTags, setTags, ID, VERSION } from './rules.js';
-import { gh, GhError, installationToken, storeFile } from './github.js';
+import { gh, GhError, installationToken, storeFile, INBOX_PERMISSIONS, STORE_PERMISSIONS } from './github.js';
 import { openPulls, fromInbox, senderOf, pluginOf } from './queue.js';
 
 export const OPEN_MAX = 3;
@@ -103,7 +103,7 @@ export async function submit(env, login, body) {
   // this id is replaced by this one (so it doesn't count).
   const store = env.STORE_REPO;
   const inbox = env.INBOX_REPO;
-  const storeToken = await installationToken(env, store);
+  const storeToken = await installationToken(env, store, STORE_PERMISSIONS);
   const open = (await openPulls(storeToken, store)).filter(pr => fromInbox(env, pr));
   const branch = `${login}/${m.id}-${m.version}`;
   const mine = open.filter(pr => senderOf(env, pr)?.toLowerCase() === login.toLowerCase());
@@ -115,12 +115,15 @@ export async function submit(env, login, body) {
   const replaced = mine.filter(pr => pluginOf(env, pr)?.id === m.id && pr.head.ref !== branch);
 
   // One commit on the branch, starting from the store's main. The inbox is synced first so it
-  // holds main's objects (a fork shares them anyway, so a failed sync isn't fatal).
-  const inboxToken = await installationToken(env, inbox);
+  // holds main's objects (a fork shares them anyway, so a failed sync isn't fatal by itself).
+  const inboxToken = await installationToken(env, inbox, INBOX_PERMISSIONS);
+  let stale = false;
   try {
     await gh(inboxToken, 'POST', `/repos/${inbox}/merge-upstream`, { branch: 'main' });
   } catch (e) {
     if (!(e instanceof GhError)) throw e;
+    stale = true;
+    console.error(`merge-upstream of ${inbox}: ${e.message}`);
   }
   const main = (await gh(storeToken, 'GET', `/repos/${store}/git/ref/heads/main`)).object.sha;
   const mainTree = (await gh(storeToken, 'GET', `/repos/${store}/git/commits/${main}`)).tree.sha;
@@ -148,10 +151,20 @@ export async function submit(env, login, body) {
     parents: [main],
   });
   try {
-    await gh(inboxToken, 'POST', `/repos/${inbox}/git/refs`, { ref: `refs/heads/${branch}`, sha: commit.sha });
+    try {
+      await gh(inboxToken, 'POST', `/repos/${inbox}/git/refs`, { ref: `refs/heads/${branch}`, sha: commit.sha });
+    } catch (e) {
+      if (!(e instanceof GhError) || e.status !== 422) throw e;   // the branch is there from an earlier send
+      await gh(inboxToken, 'PATCH', `/repos/${inbox}/git/refs/heads/${branch}`, { sha: commit.sha, force: true });
+    }
   } catch (e) {
-    if (!(e instanceof GhError) || e.status !== 422) throw e;   // the branch is there from an earlier send
-    await gh(inboxToken, 'PATCH', `/repos/${inbox}/git/refs/heads/${branch}`, { sha: commit.sha, force: true });
+    // The inbox couldn't be synced, and now the branch can't be written: most likely the store's
+    // main moved on (its workflow files, say) and the inbox hasn't caught up yet.
+    if (stale && e instanceof GhError) {
+      console.error(`branch ${branch} after a failed sync: ${e.message}`);
+      no(502, "The store's inbox is out of date; try again in a few minutes.");
+    }
+    throw e;
   }
 
   // The pull request: a new one, or the open one for this branch brought up to date.

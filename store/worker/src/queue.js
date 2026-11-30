@@ -1,7 +1,7 @@
 // The review queue: open pull requests on the store, with who sent each, its image and where
 // its review stands. Also the reading of pull requests that submit.js shares.
 
-import { gh, installationToken } from './github.js';
+import { gh, installationToken, QUEUE_PERMISSIONS } from './github.js';
 
 // The Worker may make 50 requests per call on Cloudflare's free plan: 3 to start, 2 per entry.
 export const QUEUE_MAX = 20;
@@ -65,7 +65,7 @@ export function prStatus(checkRuns, reviews, headSha) {
 
 export async function queue(env) {
   const store = env.STORE_REPO;
-  const token = await installationToken(env, store);
+  const token = await installationToken(env, store, QUEUE_PERMISSIONS);
   const pulls = (await openPulls(token, store)).slice(0, QUEUE_MAX);
   const items = await Promise.all(pulls.map(async pr => {
     const [runs, reviews] = await Promise.all([

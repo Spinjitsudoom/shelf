@@ -29,6 +29,12 @@ test('junk is left out and paths are checked', () => {
   assert.match(cleanFiles([f('a/../x')]).error, /path/);
 });
 
+test('compiled Python (.pyc, .pyo) is left out wherever it is, like the store\'s zips', () => {
+  const r = cleanFiles([f('my/plugin.toml'), f('my/plugin.pyc'), f('my/lib/x.pyo'), f('my/lib/x.py'), f('my/notes.pyc.txt')]);
+  assert.equal(r.error, null);
+  assert.deepEqual(r.files.map(x => x.path), ['plugin.toml', 'lib/x.py', 'notes.pyc.txt']);
+});
+
 test('junk is left out before the paths are checked, so odd names inside it don\'t stop a send', () => {
   const r = cleanFiles([f('my/plugin.toml'), f('my/.git/refs/odd\\name'), f('my/.venv/lib/../../x'),
     f('my/__pycache__/a\u0001b'), f('/.git/x'), f('my/.DS_Store')]);
@@ -98,6 +104,11 @@ tags = ["Lyrics", "home"]  # mine
 key = "user"
 tags = ["not-these"]
 `;
+
+test('readToml reads triple-quoted strings, basic and literal, over several lines', () => {
+  const text = 'id = \'\'\'x\'\'\'\nname = """\nMulti \\\n   line \\u00e9"""\nversion = """1.0"""\nsummary = \'\'\'\nraw \\n\nkept\'\'\'\ntags = ["a"]\n';
+  assert.deepEqual(readToml(text), { id: 'x', name: 'Multi line \u00e9', version: '1.0', tags: ['a'] });
+});
 
 test('readToml reads the flat keys before the first table', () => {
   assert.deepEqual(readToml(TOML), { id: 'lastfm-scrobbler', name: 'Last.fm "scrobbler"', version: '1.0.0', tags: ['Lyrics', 'home'] });

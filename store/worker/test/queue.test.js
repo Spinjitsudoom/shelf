@@ -75,6 +75,9 @@ test('the queue lists open pull requests with sender, image and status', async (
   for (const c of fake.calls.filter(c => c.path.startsWith(`/repos/${STORE}/`) && !c.path.endsWith('/installation'))) {
     assert.equal(c.headers.authorization, 'Bearer store-token');
   }
+  // the queue only reads: its token can't write anything
+  assert.deepEqual(fake.calls.find(c => c.path.endsWith('/access_tokens')).body,
+    { repositories: ['shelf-plugins'], permissions: { pull_requests: 'read', checks: 'read' } });
 });
 
 test('the id and version of a direct pull request come from its branch when it follows the pattern', async () => {

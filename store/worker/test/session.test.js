@@ -60,15 +60,24 @@ test('an installation token comes from the repository\'s installation, with a Us
   const { pem } = await rsaKey();
   const fake = fakeFetch(tokenRoutes());
   useFetch(fake);
-  assert.equal(await installationToken(baseEnv(pem), STORE), 'store-token');
+  assert.equal(await installationToken(baseEnv(pem), STORE, { pull_requests: 'read' }), 'store-token');
   assert.deepEqual(fake.calls.map(c => `${c.method} ${c.path}`),
     [`GET /repos/${STORE}/installation`, 'POST /app/installations/11/access_tokens']);
-  // the token covers only this repository
-  assert.deepEqual(fake.calls[1].body, { repositories: ['shelf-plugins'] });
+  // the token covers only this repository, and only what it's asked for
+  assert.deepEqual(fake.calls[1].body, { repositories: ['shelf-plugins'], permissions: { pull_requests: 'read' } });
   for (const c of fake.calls) {
     assert.match(c.headers.authorization, /^Bearer ey/);
     assert.ok(c.headers['user-agent']);
   }
+});
+
+test('an installation token always names its permissions', async () => {
+  const { pem } = await rsaKey();
+  const fake = fakeFetch(tokenRoutes());
+  useFetch(fake);
+  await assert.rejects(installationToken(baseEnv(pem), STORE), /permissions/);
+  await assert.rejects(installationToken(baseEnv(pem), STORE, {}), /permissions/);
+  assert.equal(fake.calls.length, 0);
 });
 
 test('gh sends the token and JSON, and a failed call throws with its status', async () => {
