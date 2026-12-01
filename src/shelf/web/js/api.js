@@ -241,6 +241,8 @@ export const api = {
   getPlugin: (id) => request("POST", `plugins/store/${encodeURIComponent(id)}/install`),
   dropPlugin: (id) => request("DELETE", `plugins/store/${encodeURIComponent(id)}/mine`),
   pluginActions: (on) => request("GET", `plugin-actions?on=${on}`),
+  pluginScreens: () => request("GET", "plugin-screens"),
+  pluginScreenOpened: (on, body) => request("POST", `plugin-screens/${on}`, body),
   runPluginAction: (plugin, action, body) => request("POST", `plugin-actions/${encodeURIComponent(plugin)}/${encodeURIComponent(action)}`, body),
   pluginThemes: () => request("GET", "plugin-themes"),
   profile: (id) => request("GET", `profile/${id}`),

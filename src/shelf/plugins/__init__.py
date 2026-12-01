@@ -28,18 +28,19 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass, field
 
-TOOLKIT = "1.2"
+TOOLKIT = "1.3"
 
 PERSONAL_EVENTS = ("song.played", "song.started", "play.started", "song.paused", "song.skipped", "song.liked", "playlist.changed", "user.signed_in")
 SERVER_EVENTS = ("library.scanned",)
 METHODS = ("GET", "POST", "PUT", "PATCH", "DELETE")
 LINKS = ("album", "artist", "playlist", "song", "page", "route")
 MENU_KINDS = ("song", "album", "playlist", "artist")
+SCREEN_KINDS = ("album", "playlist", "artist")
 
 
 @dataclass
 class Hook:
-    kind: str        # event, home_row, autoplay, search, lyrics, cover, route, job
+    kind: str        # event, home_row, autoplay, search, lyrics, cover, menu_action, screen_opened, route, job
     name: str        # the event, the row's title, "GET /path", or the function's name
     fn: object
     options: dict = field(default_factory=dict)
@@ -123,6 +124,17 @@ class Plugin:
         if on not in MENU_KINDS:
             raise ValueError(f"A menu action goes on one of {', '.join(MENU_KINDS)}")
         return lambda fn: self._add("menu_action", fn.__name__, fn, label=str(label), on=on)
+
+    # ---- screens ----
+
+    def screen_opened(self, on: str):
+        """When the person opens an album, playlist or artist page in an app (toolkit 1.3). The
+        function gets (ctx, item) — the item as the apps get it — and may answer {"overlay": "…"}:
+        one of its pages, played over that page (taps go through it). Answer None for nothing.
+        Shelf waits only a moment for the answer, so keep it quick."""
+        if on not in SCREEN_KINDS:
+            raise ValueError(f"screen_opened goes on one of {', '.join(SCREEN_KINDS)}")
+        return lambda fn: self._add("screen_opened", on, fn)
 
     # ---- its own addresses ----
 

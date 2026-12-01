@@ -1,5 +1,13 @@
 [
   {
+    "version": "2.1.2",
+    "date": "2026-12-01",
+    "new": [
+      {"title": "Plugin effects when you open a page", "text": "A plugin can now play its moment the instant you open an album, playlist or artist, with nothing to press. The Flip Side uses this: open a playlist you gave its own effect, and the storm plays over it. You choose in its settings whether that happens when you open it, when it starts playing, or both."}
+    ],
+    "fixed": []
+  },
+  {
     "version": "2.1.1",
     "date": "2026-11-30",
     "new": [

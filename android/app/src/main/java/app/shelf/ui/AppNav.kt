@@ -102,6 +102,8 @@ fun AppNav(container: AppContainer, signedOut: SignedOutHandler, player: PlayerC
     val playing by (player?.state ?: kotlinx.coroutines.flow.MutableStateFlow(PlayerUi())).collectAsStateWithLifecycle()
     var nowPlaying by rememberSaveable { mutableStateOf(false) }
     var overlay by remember { mutableStateOf<String?>(null) }   // a plugin overlay playing over the app
+    var overlayOn by remember { mutableStateOf<String?>(null) } // the page it plays over: going elsewhere closes it
+    fun showOverlay(path: String) { overlay = path; overlayOn = nav.currentBackStackEntry?.id }
     val onPlay: OnPlay = { tracks, index, ctx -> player?.play(tracks, index, ctx) }
     val cover = { t: app.shelf.data.Track -> source.coverUrl(t.albumId, t.cover, 160) }
     BackHandler(enabled = nowPlaying) { nowPlaying = false }
@@ -126,10 +128,12 @@ fun AppNav(container: AppContainer, signedOut: SignedOutHandler, player: PlayerC
     // and straight after a plugin is turned on or off in Settings), and their messages as snackbars.
     var pluginActions by remember { mutableStateOf(emptyMap<String, List<app.shelf.data.PluginAction>>()) }
     var pluginTick by remember { androidx.compose.runtime.mutableIntStateOf(0) }
+    var screenKinds by remember { mutableStateOf(emptySet<String>()) }  // pages a plugin wants to hear about opening
     LaunchedEffect(api, pluginTick) {
         while (api != null) {
             pluginActions = listOf("song", "album", "artist", "playlist").associateWith { k ->
                 runCatching { api.pluginActions(k) }.getOrDefault(pluginActions[k].orEmpty()) }
+            screenKinds = runCatching { api.pluginScreens().toSet() }.getOrDefault(screenKinds)
             kotlinx.coroutines.delay(60_000)
         }
     }
@@ -149,7 +153,7 @@ fun AppNav(container: AppContainer, signedOut: SignedOutHandler, player: PlayerC
                     nowPlaying = false
                     nav.navigate(open) { launchSingleTop = true }
                 }
-                if (r.overlay != null) overlay = Routes.pluginFile(act.plugin, r.overlay)
+                if (r.overlay != null) showOverlay(Routes.pluginFile(act.plugin, r.overlay))
                 else r.page?.let { nowPlaying = false; nav.navigate(Routes.pluginPage(act.plugin, it)) }
             } catch (e: app.shelf.data.ShelfError) { say(e.message ?: "The plugin didn't answer") }
         }
@@ -160,7 +164,7 @@ fun AppNav(container: AppContainer, signedOut: SignedOutHandler, player: PlayerC
     val lifecycle = androidx.lifecycle.compose.LocalLifecycleOwner.current.lifecycle
     LaunchedEffect(Unit) {
         container.connect.overlays.collect { o ->
-            if (lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED)) overlay = Routes.pluginFile(o.plugin, o.page)
+            if (lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED)) showOverlay(Routes.pluginFile(o.plugin, o.page))
         }
     }
     // A plugin theme kept on this phone: its server's current colours, or dropped once its plugin is gone.
@@ -226,6 +230,23 @@ fun AppNav(container: AppContainer, signedOut: SignedOutHandler, player: PlayerC
     Box(Modifier.fillMaxSize()) {
     val entry by nav.currentBackStackEntryAsState()
     val current = entry?.destination?.route
+    // An album, playlist or artist page opened: a plugin may play an overlay over it (toolkit 1.3).
+    // Going to another page closes an overlay playing over the last one.
+    LaunchedEffect(entry?.id) {
+        val e = entry ?: return@LaunchedEffect
+        if (overlay != null && e.id != overlayOn) overlay = null
+        val a = api ?: return@LaunchedEffect
+        val opened = when (e.destination.route) {
+            "album/{id}" -> Triple("album", e.arguments?.getInt("id"), null)
+            "playlist/{id}" -> Triple("playlist", e.arguments?.getInt("id"), null)
+            "artist/{name}" -> Triple("artist", null, e.arguments?.getString("name"))
+            else -> null
+        } ?: return@LaunchedEffect
+        if (opened.first !in screenKinds) return@LaunchedEffect
+        val r = runCatching { a.pluginScreenOpened(opened.first, opened.second, opened.third) }.getOrNull() ?: return@LaunchedEffect
+        if (r.plugin != null && r.overlay != null && nav.currentBackStackEntry?.id == e.id &&
+            lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED)) showOverlay(Routes.pluginFile(r.plugin, r.overlay))
+    }
     // The tab you're in: the last one you went to, or the one you're back on (with Back). An album
     // opened from the Library still belongs to the Library.
     var tab by rememberSaveable { mutableStateOf(Routes.HOME) }

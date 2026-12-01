@@ -148,6 +148,10 @@ data class MixDetail(
 @Serializable data class PluginActionResult(val message: String? = null, val page: String? = null, val songs: List<Track> = emptyList(),
                                              val overlay: String? = null, val open: PluginOpen? = null)
 
+/** Pages a plugin wants to hear about opening, and its answer when one does (toolkit 1.3). */
+@Serializable data class PluginScreens(val on: List<String> = emptyList())
+@Serializable data class PluginScreenAnswer(val plugin: String? = null, val overlay: String? = null)
+
 /** The screen a plugin's menu answer opens (toolkit 1.1): one of an album, a playlist or an artist. */
 @Serializable data class PluginOpen(val album: Int? = null, val playlist: Int? = null, val artist: String? = null)
 

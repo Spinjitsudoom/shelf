@@ -20,7 +20,7 @@ import { manageKeys } from "./apikeys.js";
 import { maybeShowWhatsNew, showWhatsNew } from "./whatsnew.js";
 import { clearNative, mountNative } from "./native.js";
 import { mountSearchDrop } from "./searchdrop.js";
-import { applyPluginTheme, pluginMenuItems, pluginPageView, refreshPluginActions, startPluginTheme, storeView } from "./plugins.js";
+import { applyPluginTheme, pluginMenuItems, pluginPageView, pluginScreenOpened, refreshPluginActions, startPluginTheme, storeView } from "./plugins.js";
 import { mountSleep } from "./sleep.js";
 import { mountDJ } from "./dj.js";
 import { follow as followHost } from "./party.js";
@@ -271,6 +271,8 @@ async function render() {
   if (currentKey) scrollMemory.set(currentKey, view.scrollTop);
   const route = parseRoute();
   const key = location.hash.split("?")[0] || "#/";
+  // A page opened (not redrawn where it is): plugins may play something over it.
+  if (key !== currentKey && ["album", "playlist", "artist"].includes(route.name)) pluginScreenOpened(route);
   currentKey = key;
   closeNowPlaying(false);
 

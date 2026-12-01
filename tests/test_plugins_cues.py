@@ -48,8 +48,9 @@ def test_cues():
     assert cues.playing(1, 12, pl) == {"playlist": 3}            # a new song of it, much later: played again
 
 
-def test_toolkit_is_1_2():
-    assert shelf.plugins.TOOLKIT == "1.2"
+def test_toolkit_has_cues():
+    import shelf.plugins.manifest
+    assert shelf.plugins.manifest.toolkit_fits(">=1.2", shelf.plugins.TOOLKIT)
     assert "play.started" in shelf.plugins.PERSONAL_EVENTS
 
 

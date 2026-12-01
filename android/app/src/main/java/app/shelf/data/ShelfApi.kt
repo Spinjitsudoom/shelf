@@ -104,6 +104,16 @@ class ShelfApi(private val base: HttpUrl, private val tokenProvider: () -> Strin
     suspend fun pluginActions(on: String): List<PluginAction> =
         orNone(emptyList()) { call(url("api/plugin-actions").newBuilder().addQueryParameter("on", on).build(), ListSerializer(PluginAction.serializer()), method = "GET") }
 
+    /** Which pages (album, playlist, artist) a plugin wants to hear about when they open (toolkit 1.3). */
+    suspend fun pluginScreens(): List<String> = orNone(emptyList()) { call("api/plugin-screens", PluginScreens.serializer()).on }
+
+    /** A page just opened: the overlay a plugin answers with, if any. */
+    suspend fun pluginScreenOpened(on: String, id: Int? = null, name: String? = null): PluginScreenAnswer {
+        val body = buildJsonObject { if (id != null) put("id", id); if (name != null) put("name", name) }
+        return call(url("api/plugin-screens").newBuilder().addPathSegment(on).build(), PluginScreenAnswer.serializer(),
+            body.toString().toRequestBody(JSON))
+    }
+
     suspend fun runPluginAction(plugin: String, action: String, on: String, id: Int? = null, name: String? = null): PluginActionResult {
         val body = buildJsonObject { put("on", on); if (id != null) put("id", id); if (name != null) put("name", name) }
         return call(url("api/plugin-actions").newBuilder().addPathSegment(plugin).addPathSegment(action).build(), PluginActionResult.serializer(),

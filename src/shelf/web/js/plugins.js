@@ -528,9 +528,27 @@ export function pluginPageView(el, id, page) {
 const KINDS = ["song", "album", "playlist", "artist"];
 const actions = Object.fromEntries(KINDS.map((k) => [k, []]));
 
+let screenKinds = new Set();   // pages a plugin wants to hear about when they open (toolkit 1.3)
+
 /** Ask which plugin entries this person's menus have (at sign-in, every minute, and after Settings changes). */
 export async function refreshPluginActions() {
-  await Promise.all(KINDS.map(async (k) => { actions[k] = await api.pluginActions(k).catch(() => []); }));
+  await Promise.all([
+    ...KINDS.map(async (k) => { actions[k] = await api.pluginActions(k).catch(() => []); }),
+    api.pluginScreens().then((r) => { screenKinds = new Set(r?.on ?? []); }, () => { screenKinds = new Set(); }),
+  ]);
+}
+
+/** An album, playlist or artist page just opened: play an overlay a plugin answers with. Shelf
+ *  only asks when one of this person's plugins wants that kind of page, and plays it only if the
+ *  person is still on that page and Shelf is on screen. */
+export function pluginScreenOpened(route) {
+  if (!screenKinds.has(route.name)) return;
+  const body = route.name === "artist" ? { name: route.artist } : { id: route.id };
+  const at = location.hash;
+  api.pluginScreenOpened(route.name, body).then((r) => {
+    if (!r?.overlay || location.hash !== at || document.visibilityState !== "visible") return;
+    showOverlay(`/plugins/${encodeURIComponent(r.plugin)}/${r.overlay.split("/").map(encodeURIComponent).join("/")}`);
+  }, () => {});
 }
 
 /** The plugin entries for a menu: `target` is {id} (song, album, playlist) or {name} (artist). */

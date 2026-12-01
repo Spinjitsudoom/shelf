@@ -1,4 +1,4 @@
-# Shelf plugin toolkit 1.2: reference
+# Shelf plugin toolkit 1.3: reference
 
 Generated from the toolkit's code by `python -m shelf.plugins.reference`; the guide
 (guide.md) explains how the pieces fit together.
@@ -71,6 +71,13 @@ the person), {"page": "…"} (one of its pages, opened) and/or {"songs": [ids or
 Since toolkit 1.1 it may also answer {"open": {"album": id} | {"playlist": id} | {"artist": name}}
 (that screen is opened) and {"overlay": "…"} (one of its pages, played over the app; taps go
 through it). Send "page" too, for apps from before 1.1.
+
+### `@plugin.screen_opened(on: 'str')`
+
+When the person opens an album, playlist or artist page in an app (toolkit 1.3). The
+function gets (ctx, item) — the item as the apps get it — and may answer {"overlay": "…"}:
+one of its pages, played over that page (taps go through it). Answer None for nothing.
+Shelf waits only a moment for the answer, so keep it quick.
 
 ### `@plugin.route(method: 'str', path: 'str')`
 

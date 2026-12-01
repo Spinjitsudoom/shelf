@@ -350,6 +350,23 @@ def menu_actions(host: Host, user_id: int, on: str) -> list[dict]:
             for item, hook in host.hooks("menu_action", user_id) if hook.options.get("on") == on]
 
 
+def screen_kinds(host: Host, user_id: int) -> list[str]:
+    """Which pages (album, playlist, artist) have a plugin waiting for this person to open them."""
+    return sorted({hook.name for _, hook in host.hooks("screen_opened", user_id)})
+
+
+def screen_answer(host: Host, user_id: int, on: str, item: dict) -> dict:
+    """Ask this person's plugins about the page they just opened, side by side: the first overlay
+    answered, as {"plugin", "overlay"}, or {}. A plugin that fails or is slow just plays nothing."""
+    hooks = [(it, h) for it, h in host.hooks("screen_opened", user_id) if h.name == on]
+    answers = _all(host, [(it.id, h, host.context(it.id, user_id), item) for it, h in hooks])
+    for (it, _), a in zip(hooks, answers):
+        page = _page(a.get("overlay")) if isinstance(a, dict) else None
+        if page:
+            return {"plugin": it.id, "overlay": page}
+    return {}
+
+
 def action_answer(library, answer) -> dict:
     """A menu action's answer, made safe for the apps: a message, a page, songs to play, a screen
     to open and a page to play over it (an overlay)."""

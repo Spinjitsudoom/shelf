@@ -51,7 +51,7 @@ def render() -> str:
         _doc(Plugin),
         "",
     ]
-    order = ["on", "home_row", "autoplay", "search", "lyrics", "cover", "menu_action", "route", "job"]
+    order = ["on", "home_row", "autoplay", "search", "lyrics", "cover", "menu_action", "screen_opened", "route", "job"]
     for name in order:
         fn = getattr(Plugin, name)
         lines += [f"### `@plugin.{name}{_sig(fn)}`", "", _doc(fn), ""]

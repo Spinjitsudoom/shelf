@@ -424,6 +424,11 @@ class DevMode(BaseModel):
     on: bool
 
 
+class PluginScreenBody(BaseModel):
+    id: int | None = None
+    name: str | None = Field(None, max_length=300)
+
+
 class PluginActionBody(BaseModel):
     on: str = Field(pattern=r"^(song|album|playlist|artist)$")
     id: int | None = None
@@ -4424,6 +4429,24 @@ def create_app(cfg: Config, start_scanner: bool = True) -> FastAPI:
     def plugin_actions(on: str = Query(..., pattern=r"^(song|album|playlist|artist)$")):
         """The plugin entries for this person's menus of songs, albums, playlists or artists."""
         return plugin_seams.menu_actions(plugin_host, uid(), on)
+
+    @app.get("/api/plugin-screens")
+    def plugin_screens():
+        """Which pages the apps should ask about when this person opens them (toolkit 1.3)."""
+        return {"on": plugin_seams.screen_kinds(plugin_host, uid())}
+
+    @app.post("/api/plugin-screens/{on}")
+    def plugin_screen_opened(on: str, body: PluginScreenBody):
+        """The person opened this page: an overlay from one of their plugins to play over it, or {}."""
+        if on not in ("album", "playlist", "artist"):
+            raise HTTPException(422, "Pages are album, playlist or artist")
+        user_id = uid()
+        thing = {"album": lambda: plugin_lib.album(body.id, tracks=False),
+                 "playlist": lambda: plugin_lib.playlist_for(user_id, body.id),
+                 "artist": lambda: plugin_lib.artist(body.name) if body.name else None}[on]()
+        if thing is None:
+            raise HTTPException(404, f"No such {on}")
+        return plugin_seams.screen_answer(plugin_host, user_id, on, thing)
 
     @app.post("/api/plugin-actions/{pid}/{action}")
     def run_plugin_action(pid: str, action: str, body: PluginActionBody):

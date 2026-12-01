@@ -27,7 +27,7 @@ def test_decorators_record_hooks():
     job = next(h for h in plugin.hooks if h.kind == "job")
     assert job.options == {"every": 86400, "on": None, "per_person": True}
     assert played.__name__ == "played"  # decorators hand the function back
-    assert TOOLKIT == "1.2"
+    assert TOOLKIT == "1.3"
 
 
 def test_server_and_personal_parts():

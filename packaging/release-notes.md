@@ -1,4 +1,8 @@
-## Shelf 2.1.1: plugin effects on cue
+## Shelf 2.1.2: plugin effects when you open a page
+
+**Open a playlist, and its effect plays.** A plugin can now play its moment the instant you open an album, playlist or artist, with nothing to press. The Flip Side 0.4.0 uses this: open a playlist you gave its own effect and the storm plays over it, then fades away. In its settings you choose when: when you open it, when it starts playing, or both. The same playlist never plays twice within a minute. On Android, an effect now also closes when you go to another page, as it already did on the web. For plugin writers this is toolkit 1.3: `@plugin.screen_opened` (see "Overlays when a page opens" in the [plugin guide](https://github.com/Spinjitsudoom/shelf/blob/main/docs/plugins/guide.md)).
+
+## Also new: plugin effects on cue (2.1.1)
 
 **A plugin's moment can now play by itself.** When an album, playlist or artist starts playing, however you started it, a plugin can play its overlay over Shelf without a menu tap. The Flip Side 0.3.0 uses this: give a playlist its own effect once, and the storm rolls in whenever that playlist starts. It plays on the device that's playing, only while Shelf is on screen, and never more than once a minute. As before, taps go straight through and its ✕ ends it. For plugin writers this is toolkit 1.2: the `play.started` event and `ctx.actions.overlay` (see "Overlays on cue" in the [plugin guide](https://github.com/Spinjitsudoom/shelf/blob/main/docs/plugins/guide.md)).
 

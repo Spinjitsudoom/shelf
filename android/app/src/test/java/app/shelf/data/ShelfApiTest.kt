@@ -367,6 +367,23 @@ class ShelfApiTest {
         assertEquals(null, old.open)
     }
 
+    @Test fun pluginScreens() = runTest {
+        json("""{"on":["playlist"]}""")
+        assertEquals(listOf("playlist"), api.pluginScreens())
+        json("""{"plugin":"flip-side","overlay":"overlay.html"}""")
+        val r = api.pluginScreenOpened("playlist", id = 3)
+        assertEquals("flip-side", r.plugin)
+        assertEquals("overlay.html", r.overlay)
+        server.takeRequest()
+        val sent = server.takeRequest()
+        assertEquals("/api/plugin-screens/playlist", sent.target)
+        assertEquals("""{"id":3}""", sent.body!!.utf8())
+        json("{}")
+        assertEquals(null, api.pluginScreenOpened("artist", name = "Kate Bush").overlay)
+        json("""{"detail":"Not Found"}""", 404)  // a server from before toolkit 1.3
+        assertEquals(emptyList<String>(), api.pluginScreens())
+    }
+
     @Test fun oldServersHaveNoPlugins() = runTest {
         repeat(3) { json("""{"detail":"Not Found"}""", 404) }
         assertEquals(emptyList<PluginInfo>(), api.plugins())

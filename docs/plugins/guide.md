@@ -231,6 +231,28 @@ def started(ctx, data):
   for things the person chose, and give them a setting to turn it off.
 - A plugin that listens for `play.started` needs toolkit 1.2: write `toolkit = ">=1.2, <2"`.
 
+### Overlays when a page opens (toolkit 1.3)
+
+To play something the moment a person opens an album, playlist or artist page, without them
+pressing anything:
+
+```python
+@plugin.screen_opened(on="playlist")      # or album, artist
+def opened(ctx, playlist):
+    if playlist["id"] in ctx.store.get("chosen", []):
+        return {"overlay": "overlay.html"}
+```
+
+- The function gets the album, playlist or artist as the apps get it, and answers
+  `{"overlay": "…"}` or `None`. Only overlays: this hook can't open pages or play songs.
+- Shelf asks only when a plugin the person turned on has this hook, and waits only a moment
+  for the answer, so keep it quick. A plugin that fails or is slow just plays nothing.
+- Going back to a page opens it again. If that shouldn't replay your overlay, remember when
+  you last played one (in `ctx.store`) and skip it for a while.
+- The same rules as other overlays apply: taps go through, ✕, Esc and Back close it, and leaving
+  the page closes it. Ask first, and give people a setting to turn it off.
+- A plugin with `screen_opened` needs toolkit 1.3: write `toolkit = ">=1.3, <2"`.
+
 ### Events
 
 ```python
@@ -377,7 +399,7 @@ goes in as a pull request.
 
 ## Toolkit versions
 
-This is toolkit **1.2**. 1.1 added overlays and `open` to menu entries; 1.2 added
-`play.started` and `ctx.actions.overlay`. New hooks and fields
+This is toolkit **1.3**. 1.1 added overlays and `open` to menu entries; 1.2 added
+`play.started` and `ctx.actions.overlay`; 1.3 added `screen_opened`. New hooks and fields
 keep it at 1.x, so a plugin written for 1.0 keeps working. Anything changed or removed would make it 2.0, and Shelf only loads a plugin whose
 `toolkit` range includes its own version. Write `toolkit = ">=1.0, <2"`.
