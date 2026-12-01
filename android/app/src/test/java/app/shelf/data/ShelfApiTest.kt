@@ -2,6 +2,7 @@ package app.shelf.data
 
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import mockwebserver3.MockResponse
@@ -413,5 +414,28 @@ class ShelfApiTest {
     @Test fun serverRelativeAddresses() {
         assert(api.address("/plugins/x/art.png").endsWith("/plugins/x/art.png"))
         assert(api.address("plugins/x/art.png") == api.address("/plugins/x/art.png"))
+    }
+
+    @Test fun setMyPluginNeedsApproval() = runTest {
+        json("""{"detail":{"needs":[{"name":"network","text":"Talk to services on the internet."}],"plugin":"p","name":"P"}}""", 409)
+        try { api.setMyPlugin("p", on = true); fail("should throw") }
+        catch (e: ShelfError.PluginNeedsApproval) {
+            assertEquals(listOf(PluginPermission("network", "Talk to services on the internet.")), e.needs)
+        }
+    }
+
+    @Test fun setMyPluginSendsApprove() = runTest {
+        json("""{"id":"p","name":"P","on":true}""")
+        api.setMyPlugin("p", on = true, approve = listOf("network"))
+        val body = Json.parseToJsonElement(server.takeRequest().body!!.utf8()).jsonObject
+        assertEquals("network", body["approve"]!!.jsonArray[0].jsonPrimitive.content)
+    }
+
+    @Test fun pluginInfoParsesOldAndNewServers() {
+        val j = Json { ignoreUnknownKeys = true }
+        val old = j.decodeFromString(PluginInfo.serializer(), """{"id":"p","name":"P"}""")
+        assertEquals(emptyList<PluginPermission>(), old.wants); assertEquals(false, old.legacy)
+        val new = j.decodeFromString(PluginInfo.serializer(), """{"id":"p","name":"P","legacy":true,"permissions":[{"name":"a","text":"b"}],"wants":[{"name":"a","text":"b"}]}""")
+        assertEquals(true, new.legacy); assertEquals(1, new.permissions.size); assertEquals("a", new.wants[0].name)
     }
 }

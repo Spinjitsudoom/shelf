@@ -60,6 +60,42 @@ class PluginSettingsTest {
         assertTrue("a picture on the server goes through address()", "/api/plugin-icons/discord?v=1.0.0" in asked)
     }
 
+    @Test fun turnOnAsksThenAllows() {
+        val net = app.shelf.data.PluginPermission("network", "Talk to services on the internet.")
+        var approved: Triple<String, Boolean?, List<String>>? = null
+        rule.setContent {
+            ShelfTheme {
+                PluginSettings(load = { listOf(discord) },
+                    save = { _, _, _ -> throw app.shelf.data.ShelfError.PluginNeedsApproval(listOf(net)) },
+                    approve = { id, on, names -> approved = Triple(id, on, names); discord.copy(on = true) }, onPage = { _, _ -> })
+            }
+        }
+        rule.waitUntil(3000) { rule.onAllNodes(hasText("Post to my Discord channel")).fetchSemanticsNodes().isNotEmpty() }
+        rule.onNodeWithTag("plugin-on-discord").performClick()
+        rule.waitUntil(3000) { rule.onAllNodes(hasText("Turn on Post to my Discord channel?")).fetchSemanticsNodes().isNotEmpty() }
+        rule.onNodeWithText("Talk to services on the internet.").assertExists()
+        rule.onNodeWithText("Cancel").assertExists()
+        rule.onNodeWithTag("plugin-allow").performClick()
+        rule.waitUntil(3000) { approved != null }
+        assertEquals(Triple("discord", true as Boolean?, listOf("network")), approved)
+    }
+
+    @Test fun wantsRowAndLegacyNote() {
+        val p = discord.copy(on = true, legacy = true, wants = listOf(app.shelf.data.PluginPermission("playback", "Control playback.")))
+        var approved: List<String>? = null
+        rule.setContent {
+            ShelfTheme { PluginSettings(load = { listOf(p) }, save = { _, _, _ -> error("no") },
+                approve = { _, on, names -> assertEquals(null, on); approved = names; p.copy(wants = emptyList()) }, onPage = { _, _ -> }) }
+        }
+        rule.waitUntil(3000) { rule.onAllNodes(hasText("Post to my Discord channel")).fetchSemanticsNodes().isNotEmpty() }
+        rule.onNodeWithText("Made before permissions: it can do everything plugins could before Shelf 1.4.").assertExists()
+        rule.onNodeWithText("Post to my Discord channel wants to: Control playback.").assertExists()
+        rule.onNodeWithTag("plugin-allow-more-discord").performClick()
+        rule.onNodeWithTag("plugin-allow").performClick()
+        rule.waitUntil(3000) { approved != null }
+        assertEquals(listOf("playback"), approved)
+    }
+
     @Test fun turnOnAndSave() {
         val sent = mutableListOf<Triple<String, Boolean?, Map<String, JsonElement>?>>()
         var current = discord

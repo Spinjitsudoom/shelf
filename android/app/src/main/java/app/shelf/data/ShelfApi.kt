@@ -92,10 +92,12 @@ class ShelfApi(private val base: HttpUrl, private val tokenProvider: () -> Strin
             "".toRequestBody(JSON), method = "DELETE")
     }
 
-    suspend fun setMyPlugin(id: String, on: Boolean? = null, values: Map<String, kotlinx.serialization.json.JsonElement>? = null): PluginInfo {
+    suspend fun setMyPlugin(id: String, on: Boolean? = null, values: Map<String, kotlinx.serialization.json.JsonElement>? = null,
+                                approve: List<String>? = null): PluginInfo {
         val body = buildJsonObject {
             if (on != null) put("on", on)
             if (values != null) put("values", kotlinx.serialization.json.JsonObject(values))
+            if (approve != null) put("approve", kotlinx.serialization.json.JsonArray(approve.map { kotlinx.serialization.json.JsonPrimitive(it) }))
         }
         return call(url("api/plugins").newBuilder().addPathSegment(id).addPathSegment("me").build(), PluginInfo.serializer(),
             body.toString().toRequestBody(JSON), method = "PUT")
@@ -278,12 +280,19 @@ class ShelfApi(private val base: HttpUrl, private val tokenProvider: () -> Strin
             val text = try { it.body.string() } catch (e: IOException) { throw ShelfError.Offline(e) }
             when {
                 it.code == 401 -> throw ShelfError.SignedOut()
+                it.code == 409 && needs(text) != null -> throw ShelfError.PluginNeedsApproval(needs(text)!!)
                 !it.isSuccessful -> throw ShelfError.Server(it.code, detail(text) ?: "The server said no (${it.code})")
                 else -> try { json.decodeFromString(type, text) }
                     catch (e: IllegalArgumentException) { throw ShelfError.Server(it.code, "The server’s answer didn’t make sense") } // SerializationException is one
             }
         }
     }
+
+    /** A plugin's 409: `{"detail": {"needs": [{"name", "text"}]}}`; any other 409 is an ordinary error. */
+    private fun needs(text: String): List<PluginPermission>? = try {
+        val d = (json.parseToJsonElement(text) as? JsonObject)?.get("detail") as? JsonObject
+        d?.get("needs")?.let { json.decodeFromJsonElement(PluginNeeds.serializer(), JsonObject(mapOf("needs" to it))).needs }
+    } catch (e: Exception) { null }
 
     private fun detail(text: String): String? = try {
         (json.parseToJsonElement(text) as? JsonObject)?.get("detail")?.let { d -> (d as? kotlinx.serialization.json.JsonPrimitive)?.content }

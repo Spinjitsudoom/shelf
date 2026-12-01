@@ -12,7 +12,9 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
@@ -40,6 +42,7 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import app.shelf.data.PluginField
 import app.shelf.data.PluginInfo
+import app.shelf.data.PluginPermission
 import app.shelf.data.ShelfError
 import app.shelf.ui.theme.Shelf
 import coil3.compose.AsyncImage
@@ -60,9 +63,13 @@ import kotlinx.serialization.json.jsonPrimitive
 @Composable
 fun PluginSettings(load: suspend () -> List<PluginInfo>, save: suspend (id: String, on: Boolean?, values: Map<String, JsonElement>?) -> PluginInfo,
                    onPage: (id: String, page: String) -> Unit, say: (String) -> Unit = {}, address: (String) -> String = { it },
-                   remove: suspend (id: String) -> Unit = {}, onStore: (() -> Unit)? = null) {
+                   remove: suspend (id: String) -> Unit = {}, onStore: (() -> Unit)? = null,
+                   /** Turn on and/or allow these permissions (the person said OK to what the server asked). */
+                   approve: suspend (id: String, on: Boolean?, names: List<String>) -> PluginInfo = { _, _, _ -> error("no") }) {
     var list by remember { mutableStateOf<List<PluginInfo>?>(null) }
     val scope = rememberCoroutineScope()
+    // The plugin being asked about, what it wants, and whether the person was turning it on (else: allowing more).
+    var asking by remember { mutableStateOf<Triple<PluginInfo, List<PluginPermission>, Boolean>?>(null) }
     var failed by remember { mutableStateOf(false) }
     LaunchedEffect(Unit) { list = runCatching { load() }.onFailure { failed = true }.getOrDefault(emptyList()) }
     val items = list ?: return
@@ -81,16 +88,32 @@ fun PluginSettings(load: suspend () -> List<PluginInfo>, save: suspend (id: Stri
             colors = ButtonDefaults.buttonColors(containerColor = Shelf.colors.cobalt, contentColor = Shelf.colors.cobaltInk)) { Text("Open the plugin store") }
     }
     if (items.isEmpty()) { StoreRow(); return }
+    fun replace(got: PluginInfo) { list = list?.map { if (it.id == got.id) got else it } }
+    asking?.let { (p, needs, turningOn) ->
+        AlertDialog(onDismissRequest = { asking = null },
+            title = { Text(if (turningOn) "Turn on ${p.name}?" else "Allow ${p.name}?") },
+            text = { Column(verticalArrangement = Arrangement.spacedBy(6.dp)) { needs.forEach { Text(it.text) } } },
+            confirmButton = { TextButton(onClick = {
+                asking = null
+                scope.launch {
+                    try {
+                        replace(approve(p.id, if (turningOn) true else null, needs.map { it.name }))
+                        say(if (turningOn) "${p.name} is on for you" else "${p.name} is allowed")
+                    } catch (e: ShelfError) { say(e.message ?: "Couldn’t change that") }
+                }
+            }, modifier = Modifier.testTag("plugin-allow")) { Text("Allow") } },
+            dismissButton = { TextButton(onClick = { asking = null }) { Text("Cancel") } })
+    }
     Column {
         StoreRow()
         items.forEach { p ->
-            fun replace(got: PluginInfo) { list = list?.map { if (it.id == got.id) got else it } }
             PluginEntry(p, address, onSwitch = { on ->
                 scope.launch {
                     try { replace(save(p.id, on, null)); say(if (on) "${p.name} is on for you" else "${p.name} is off") }
+                    catch (e: ShelfError.PluginNeedsApproval) { asking = Triple(p, e.needs, true) }
                     catch (e: ShelfError) { say(e.message ?: "Couldn’t change that") }
                 }
-            }, onSave = { values ->
+            }, onAllow = { asking = Triple(p, p.wants, false) }, onSave = { values ->
                 scope.launch {
                     try { replace(save(p.id, null, values)); say("Saved") } catch (e: ShelfError) { say(e.message ?: "Couldn’t save that") }
                 }
@@ -111,7 +134,7 @@ private fun Tag(text: String) = Text(text, style = MaterialTheme.typography.labe
 @OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
 @Composable
 private fun PluginEntry(p: PluginInfo, address: (String) -> String, onSwitch: (Boolean) -> Unit, onSave: (Map<String, JsonElement>) -> Unit,
-                       onPage: (String) -> Unit, onRemove: () -> Unit) {
+                       onPage: (String) -> Unit, onRemove: () -> Unit, onAllow: () -> Unit = {}) {
     // Plugins from the store are each person's: installed in the store, removed here.
     val mine = p.source == "store" && !p.everyone
     Column(Modifier.padding(horizontal = 20.dp, vertical = 10.dp)) {
@@ -136,6 +159,14 @@ private fun PluginEntry(p: PluginInfo, address: (String) -> String, onSwitch: (B
             else if (p.personal) Switch(p.on, onSwitch, modifier = Modifier.testTag("plugin-on-${p.id}"),
                 colors = SwitchDefaults.colors(checkedTrackColor = Shelf.colors.cobalt, checkedThumbColor = Shelf.colors.cobaltInk))
             else Tag(if (p.theme) "Pick it in Display" else "On for everyone")  // a theme does nothing until it's picked
+        }
+        if (p.legacy) Text("Made before permissions: it can do everything plugins could before Shelf 1.4.", style = MaterialTheme.typography.bodySmall,
+            color = Shelf.colors.ink2, modifier = Modifier.padding(top = 6.dp).testTag("plugin-legacy-${p.id}"))
+        if (p.on && p.wants.isNotEmpty()) Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = 6.dp)) {
+            Text("${p.name} wants to: ${p.wants.joinToString(" ") { it.text }}", style = MaterialTheme.typography.bodySmall, color = Shelf.colors.ink,
+                modifier = Modifier.weight(1f).testTag("plugin-wants-${p.id}"))
+            Spacer(Modifier.width(8.dp))
+            OutlinedButton(onClick = onAllow, modifier = Modifier.testTag("plugin-allow-more-${p.id}")) { Text("Allow", color = Shelf.colors.ink) }
         }
         if (mine && p.theme) Text("Pick it in Settings → Display.", style = MaterialTheme.typography.bodySmall, color = Shelf.colors.ink2,
             modifier = Modifier.padding(top = 6.dp))

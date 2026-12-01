@@ -10,4 +10,6 @@ sealed class ShelfError(message: String, cause: Throwable? = null) : Exception(m
     class NotShelf : ShelfError("Not a Shelf server")
     /** The server said no, with its reason (FastAPI's `detail`). */
     class Server(val code: Int, message: String) : ShelfError(message)
+    /** Turning a plugin on (or allowing more) needs the person's OK first: what it wants to do. */
+    class PluginNeedsApproval(val needs: List<PluginPermission>) : ShelfError("This plugin needs your OK first")
 }

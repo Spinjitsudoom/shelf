@@ -140,6 +140,7 @@ fun SettingsScreen(container: AppContainer, appVersion: String, onChangeServer: 
             val menus = app.shelf.ui.common.LocalPluginMenus.current
             PluginSettings(load = { a?.plugins() ?: emptyList() },
                 save = { id, on, values -> a!!.setMyPlugin(id, on, values).also { if (on != null) menus.refresh() } },
+                approve = { id, on, names -> a!!.setMyPlugin(id, on, approve = names).also { menus.refresh() } },
                 onPage = onPluginPage, say = say, address = { path -> a?.address(path) ?: path },
                 remove = { id -> a!!.dropPlugin(id); menus.refresh() }, onStore = onStore.takeIf { a != null })
         }
