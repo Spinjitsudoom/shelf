@@ -194,23 +194,24 @@ fun AppNav(container: AppContainer, signedOut: SignedOutHandler, player: PlayerC
     fun pluginHost(plugin: String, page: String, onClose: () -> Unit): app.shelf.ui.web.ShelfHostActions = object : app.shelf.ui.web.ShelfHostActions {
         val from get() = app.shelf.playback.PlayContext(pluginNames[plugin] ?: plugin, "home")
         /** Check playback is allowed, then do it; the page hears the outcome through `done`. */
-        fun playback(done: (String?) -> Unit, block: suspend (PlayerConnection) -> Unit) {
+        /** Check, then run `block` (null: done, else its error); the page always hears back (playbackAnswer). */
+        fun playback(done: (String?) -> Unit, block: suspend (PlayerConnection) -> String?) {
             val p = player ?: return done("failed")
+            if (api == null) return done("failed")  // signed out: nothing to check with
             scope.launch {
-                playbackCheck.check(plugin, page)?.let { return@launch done(it) }
-                try { block(p); done(null) }
-                catch (e: app.shelf.data.ShelfError) { say(e.message ?: "Couldn’t reach the server"); done("failed") }
+                done(app.shelf.ui.web.playbackAnswer({ playbackCheck.check(plugin, page) }) {
+                    try { block(p) } catch (e: app.shelf.data.ShelfError) { say(e.message ?: "Couldn’t reach the server"); "failed" }
+                })
             }
         }
         override fun play(ids: List<Long>, start: Int, shuffle: Boolean, done: (String?) -> Unit) = playback(done) { p ->
-            val songs = songsFor(ids)
-            if (songs.isEmpty()) say("Couldn’t find those songs")
-            else if (shuffle) p.play(songs.shuffled(), 0, from)
-            else p.play(songs, songs.indexOfFirst { it.id.toLong() == ids.getOrNull(start) }.coerceAtLeast(0), from)
+            app.shelf.ui.web.playFromPage(ids, start, shuffle, ::songsFor) { songs, at -> p.play(songs, at, from) }
+                ?.also { say("Couldn’t find those songs") }
         }
         override fun queue(ids: List<Long>, next: Boolean, done: (String?) -> Unit) = playback(done) { p ->
             val songs = songsFor(ids)
             if (songs.isNotEmpty()) { if (next) p.playNext(songs) else p.addToQueue(songs) }
+            null
         }
         override fun control(name: String, arg: Double?, done: (String?) -> Unit) = playback(done) { p ->
             val playingNow = p.state.value.playing
@@ -221,6 +222,7 @@ fun AppNav(container: AppContainer, signedOut: SignedOutHandler, player: PlayerC
                 "previous" -> p.previous()
                 "seek" -> arg?.let { p.seekTo((it * 1000).toLong()) }
             }
+            null
         }
         override fun open(target: kotlinx.serialization.json.JsonObject) {
             fun text(k: String) = (target[k] as? kotlinx.serialization.json.JsonPrimitive)?.content

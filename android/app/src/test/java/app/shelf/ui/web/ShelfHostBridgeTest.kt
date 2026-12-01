@@ -128,6 +128,30 @@ class ShelfHostBridgeTest {
         assertEquals("No such page", check.check("quiet", "index.html"))
     }
 
+    /** Whatever goes wrong while playing, the page gets an answer: its promise never hangs. */
+    @Test fun aPlaybackFailureIsAnsweredFailed() = kotlinx.coroutines.test.runTest {
+        assertEquals("failed", playbackAnswer({ null }) { error("the player broke") })
+        assertEquals("failed", playbackAnswer({ null }) { throw app.shelf.data.ShelfError.Offline() })
+        assertEquals("failed", playbackAnswer({ throw IllegalStateException("check broke") }) { null })
+        assertEquals("x needs it", playbackAnswer({ "x needs it" }) { error("never run") })
+        assertNull(playbackAnswer({ null }) { null })
+    }
+
+    @Test fun playingSongsNoneOfWhichAreHereIsAnError() = kotlinx.coroutines.test.runTest {
+        var played: Pair<List<Int>, Int>? = null
+        val play = { songs: List<Track>, at: Int -> played = songs.map { it.id } to at }
+        assertEquals(NO_SONGS, playFromPage(listOf(1, 2), 0, false, { emptyList() }, play))
+        assertEquals("none of those songs are in this library", NO_SONGS)
+        assertNull(played)
+        // found: from the song asked to start at (the ones not found left out)
+        val found = listOf(Track(1, "A", "X", albumId = 1), Track(3, "C", "X", albumId = 1))
+        assertNull(playFromPage(listOf(1, 2, 3), 2, false, { found }, play))
+        assertEquals(listOf(1, 3) to 1, played)
+        assertNull(playFromPage(listOf(1, 2, 3), 2, true, { found }, play))
+        assertEquals(0, played!!.second)
+        assertEquals(setOf(1, 3), played!!.first.toSet())
+    }
+
     @Test fun moreThan500IdsAreRefused() {
         val many = (1..501).joinToString(",", "[", "]")
         assertEquals(refused(1, "bad arguments"), send("play", """{"ids":$many}""", id = 1))

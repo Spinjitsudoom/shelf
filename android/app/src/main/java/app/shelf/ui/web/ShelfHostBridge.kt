@@ -235,6 +235,31 @@ class PlaybackCheck(
     }
 }
 
+/**
+ * A page's playback call, answered: [allowed] first (null: go ahead, else its error), then [block] (null:
+ * done, else its error). Anything thrown on the way is "failed", so the page's promise never hangs.
+ */
+suspend fun playbackAnswer(allowed: suspend () -> String?, block: suspend () -> String?): String? =
+    try { allowed() ?: block() }
+    catch (e: kotlinx.coroutines.CancellationException) { throw e }
+    catch (e: Exception) { "failed" }
+
+/** The answer to a page asking to play songs of which none are in the library. */
+const val NO_SONGS = "none of those songs are in this library"
+
+/**
+ * A page's `play`: the songs found (by [find], in the order asked, unknown ones left out) go to [play]
+ * from the one asked to start at, or shuffled from the top. [NO_SONGS] when none are found.
+ */
+suspend fun playFromPage(ids: List<Long>, start: Int, shuffle: Boolean, find: suspend (List<Long>) -> List<Track>,
+                         play: (songs: List<Track>, at: Int) -> Unit): String? {
+    val songs = find(ids)
+    if (songs.isEmpty()) return NO_SONGS
+    if (shuffle) play(songs.shuffled(), 0)
+    else play(songs, songs.indexOfFirst { it.id.toLong() == ids.getOrNull(start) }.coerceAtLeast(0))
+    return null
+}
+
 /** An event (song, state, theme) for the frame host page, which passes it to the plugin's page: `{"event", "data"}`. */
 fun eventMessage(event: String, data: JsonObject): String = buildJsonObject { put("event", event); put("data", data) }.toString()
 
