@@ -34,6 +34,7 @@ from .plugins.jobs import Scheduler as PluginJobs
 from .plugins.library import DbLibrary
 from .plugins import TOOLKIT as PLUGIN_TOOLKIT, PERMISSIONS as PLUGIN_PERMISSIONS, PERMISSION_TEXT as PLUGIN_PERMISSION_TEXT, grants as plugin_grants, manifest as plugin_manifests
 from .plugins.state import State as PluginState
+from .plugins import pagesign as plugin_pagesign
 from .plugins.store import Store as PluginStore, StoreError as PluginStoreError, web_address
 from .proxyauth import ProxyAuth
 from .connect import Hub, same_origin
@@ -537,6 +538,7 @@ class PasswordBody(BaseModel):
 # Who the request is from (set by the sign-in check for every /api/ request).
 CURRENT: ContextVar[User | None] = ContextVar("shelf_user", default=None)
 OPEN_PATHS = {"/api/session", "/api/login", "/api/setup", "/api/ping", "/api/session/claim"}
+_SIGNED_PAGE = re.compile(r"/plugins/[^/]+/~")  # a plugin page's signed link (plugins/pagesign.py)
 
 
 def me() -> User:
@@ -720,6 +722,8 @@ def create_app(cfg: Config, start_scanner: bool = True) -> FastAPI:
         # sites see only this server's address when Shelf links out (YouTube's player needs that much).
         response.headers.setdefault("X-Content-Type-Options", "nosniff")
         response.headers.setdefault("Referrer-Policy", "strict-origin-when-cross-origin")
+        if _SIGNED_PAGE.match(path):  # every answer under a signed page link is sealed, errors too
+            response.headers.setdefault("Content-Security-Policy", "sandbox")
         return response
 
     # ---------- session ----------
@@ -4923,19 +4927,77 @@ def create_app(cfg: Config, start_scanner: bool = True) -> FastAPI:
             raise HTTPException(404, "No such file")
         return FileResponse(target, headers={"Content-Security-Policy": "sandbox", "X-Content-Type-Options": "nosniff"})
 
+    # Plugin pages are sealed: they load through signed links, every file carries the sandbox
+    # policy, and their HTML gets the bridge script. plugins/pagesign.py has the details.
+    page_key = plugin_pagesign.key(cfg.secret_key)
+    _sealed = {"Content-Security-Policy": "sandbox"}
+
+    def _page_src(pid: str, page: str, user_id: int) -> str:
+        """The signed address of one of a plugin's pages for this person, good for an hour. Callers
+        check first that the person may use the plugin."""
+        sig = plugin_pagesign.sign(page_key, user_id, pid, time.time())
+        return f"/plugins/{urllib.parse.quote(pid, safe='')}/~{sig}/{urllib.parse.quote(page, safe='/')}"
+
+    def _page_plugin(pid: str, user_id: int):
+        """The plugin, if this person may use its pages, and whether it's a personal one."""
+        found = plugin_host.get(pid)
+        personal = bool(found and found.plugin and found.plugin.personal)
+        return _plugin_for(pid, user_id, personal=personal), personal
+
+    def _page_file(item, path: str) -> Path:
+        """A file of the plugin's pages/ folder: nothing outside it, by '..', absolute paths or links."""
+        try:
+            root = (item.folder / "pages").resolve()
+            target = (root / (path or "index.html")).resolve()
+            if target.is_relative_to(root) and target.is_file():
+                return target
+        except (OSError, ValueError):
+            pass
+        raise HTTPException(404, "No such page")
+
+    @app.get("/plugins/{pid}/~{sig}/{path:path}")
+    def plugin_page_signed(pid: str, sig: str, path: str, request: Request):
+        """A plugin's page by its signed link: no cookie needed, sealed by its headers. A first
+        segment starting with ~ is always a signature here, never a file."""
+        user_id = plugin_pagesign.check(page_key, sig, pid, time.time())
+        if user_id is None:
+            raise HTTPException(403, "This page's link has run out: open the page again", headers=_sealed)
+        try:
+            if auth.get(user_id) is None:
+                raise HTTPException(404)
+            item, personal = _page_plugin(pid, user_id)  # turned off since: the link stops working
+            target = _page_file(item, path)
+        except HTTPException:
+            raise HTTPException(404, "No such page", headers=_sealed)
+        origin = plugin_pagesign.origin(request.url.scheme, request.headers.get("host", ""))
+        if origin is None:
+            raise HTTPException(400, "Bad Host header", headers=_sealed)
+        have = (plugin_grants.effective(item.manifest, plugin_host.state, pid, user_id if personal else None)
+                if item.manifest is not None else frozenset())
+        headers = {"Content-Security-Policy": plugin_pagesign.csp(origin, pid, "network" in have),
+                   "X-Content-Type-Options": "nosniff", "Referrer-Policy": "no-referrer"}
+        if target.suffix.lower() in (".html", ".htm"):
+            # Relative, so it follows the page's own scheme behind a TLS-terminating proxy.
+            try:
+                body = plugin_pagesign.inject(target.read_bytes(), b'<script src="/js/shelf-page.js"></script>')
+            except OSError:
+                raise HTTPException(404, "No such page", headers=_sealed)
+            return Response(body, media_type="text/html", headers=headers | {"Cache-Control": "no-store"})
+        return FileResponse(target, headers=headers)
+
     @app.get("/plugins/{pid}/{path:path}")
     def plugin_page(pid: str, path: str, request: Request):
-        """A plugin's pages (its pages/ folder), for signed-in people who may use it."""
+        """A plugin's page by its plain address: for signed-in people who may use it, sent on to a
+        signed link."""
         user = auth.user_for(token_from(request.headers, request.cookies)) or proxy_auth.user_for(request)
         if user is None:
             raise HTTPException(401, "Not signed in")
-        item = _plugin_for(pid, user.id, personal=bool(plugin_host.get(pid) and plugin_host.get(pid).plugin
-                                                       and plugin_host.get(pid).plugin.personal))
-        root = (item.folder / "pages").resolve()
-        target = (root / (urllib.parse.unquote(path) or "index.html")).resolve()
-        if not target.is_relative_to(root) or not target.is_file():
-            raise HTTPException(404, "No such page")
-        return FileResponse(target)
+        item, _ = _page_plugin(pid, user.id)
+        _page_file(item, path)
+        to = _page_src(pid, path or "index.html", user.id)
+        if request.url.query:
+            to += "?" + request.url.query
+        return RedirectResponse(to, status_code=307, headers={"Cache-Control": "no-store"})
 
     # The web app itself: last, so the addresses above come first.
     app.mount("/", StaticFiles(directory=WEB_DIR, html=True), name="web")
