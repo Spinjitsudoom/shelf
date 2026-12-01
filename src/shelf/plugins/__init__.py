@@ -98,6 +98,8 @@ class Plugin:
 
         def factory(*args, **kwargs):
             self._skip(name)
+            if len(args) == 1 and not kwargs and callable(args[0]):
+                return args[0]   # used bare: @plugin.future_thing
             return lambda fn: fn
         return factory
 
@@ -199,9 +201,10 @@ class Plugin:
         Once for the server, or with per_person=True once for each person who turned it on."""
         if not every and not on:
             raise ValueError("A job needs every=… or on=…")
-        if on is not None and on not in SERVER_EVENTS:
-            raise ValueError(f"A job can run on {', '.join(SERVER_EVENTS)}")
         seconds = parse_every(every) if every else None
+        if on is not None and on not in SERVER_EVENTS:
+            self._skip(on)   # an event from a newer Shelf
+            return lambda fn: fn
         return lambda fn: self._add("job", fn.__name__, fn, every=seconds, on=on, per_person=bool(per_person))
 
 

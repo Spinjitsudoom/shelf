@@ -75,3 +75,24 @@ def test_fake_library_playlist_for():
     ctx = fake_context(permissions=["history"], playlists=[{"id": 7, "name": "Mine"}])
     assert ctx.library.playlist_for(7) == {"id": 7, "name": "Mine"}
     assert ctx.library.playlist_for(8) is None
+
+
+def test_bare_unknown_hook_keeps_the_function():
+    p = Plugin()
+
+    @p.future_thing
+    def fn(ctx):
+        return 5
+
+    assert fn(None) == 5 and p.skipped == ["future_thing"] and p.hooks == []
+
+
+def test_job_on_unknown_event_is_skipped():
+    p = Plugin()
+    fn = lambda ctx: None
+    assert p.job(on="future.event")(fn) is fn
+    assert p.hooks == [] and p.skipped == ["future.event"]
+    with pytest.raises(ValueError):
+        p.job()
+    with pytest.raises(ValueError):
+        p.job(every="bogus")
