@@ -4922,6 +4922,26 @@ def create_app(cfg: Config, start_scanner: bool = True) -> FastAPI:
         missing = [p for p in PLUGIN_PERMISSIONS if p in _PERSONAL_DATA and p in m.wants and p not in own]
         return [p for p in PLUGIN_PERMISSIONS if p in have], missing
 
+    @app.get("/api/tracks")
+    def tracks_by_id(ids: str = Query("", max_length=4000)):
+        """Songs by id, in the order asked (unknown ids left out): what shelf.play and shelf.queue hand
+        the player. At most 500."""
+        try:
+            wanted = [int(x) for x in ids.split(",") if x.strip()][:500]
+        except ValueError:
+            raise HTTPException(422, "ids is a comma-separated list of song ids")
+        if not wanted:
+            return []
+        with db() as conn:
+            rows = {r["id"]: r for r in conn.execute(
+                f"{TRACK_SELECT} WHERE t.id IN ({','.join('?' * len(set(wanted)))})", list(set(wanted)))}
+        return [track_json(rows[i]) for i in wanted if i in rows]
+
+    @app.get("/api/history")
+    def play_history(since: float | None = None, limit: int = Query(1000, ge=1, le=20000)):
+        """This person's plays, newest first: [{"song", "at"}], the same as ctx.history.plays."""
+        return plugin_lib.plays(uid(), since, limit)
+
     @app.get("/api/plugin-frames/{pid}")
     def plugin_frame(pid: str, page: str = Query("index.html", max_length=500)):
         """What the host needs to show one of a plugin's pages: its signed link, what it may do, what
@@ -5162,7 +5182,10 @@ def create_app(cfg: Config, start_scanner: bool = True) -> FastAPI:
         have = (plugin_grants.effective(item.manifest, plugin_host.state, pid, user_id if personal else None)
                 if item.manifest is not None else frozenset())
         headers = {"Content-Security-Policy": plugin_pagesign.csp(origin, pid, "network" in have),
-                   "X-Content-Type-Options": "nosniff", "Referrer-Policy": "no-referrer"}
+                   "X-Content-Type-Options": "nosniff", "Referrer-Policy": "no-referrer",
+                   # The sealed page's origin is opaque, so its module scripts and fonts load as
+                   # cross-origin (Origin: null) requests. The signature is what guards these files.
+                   "Access-Control-Allow-Origin": "*"}
         if target.suffix.lower() in (".html", ".htm"):
             # Relative, so it follows the page's own scheme behind a TLS-terminating proxy.
             try:

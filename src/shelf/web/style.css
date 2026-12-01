@@ -2760,8 +2760,8 @@ input.range.balance::-moz-range-progress { background: transparent; }
 .plugin-card-art { position: relative; display: grid; place-items: center; aspect-ratio: 1; border-radius: 8px; overflow: hidden;
   background: var(--tile); color: #fff; font-size: 42px; font-weight: 800; box-shadow: var(--shadow); }
 .plugin-card-art img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
-.plugin-page { padding: 0; height: 100%; max-width: none; }
-.plugin-frame { display: block; width: 100%; height: 100%; min-height: 70vh; border: 0; background: var(--tray); }
+.plugin-page { padding: 0; height: 100%; max-width: none; display: flex; flex-direction: column; }
+.plugin-frame { display: block; width: 100%; flex: 1 1 auto; min-height: 70vh; border: 0; background: var(--tray); }
 
 /* ---------- plugin overlays: over the app, but clicked through (only the ✕ takes a click) ---------- */
 .plugin-overlay {
@@ -2779,6 +2779,23 @@ input.range.balance::-moz-range-progress { background: transparent; }
   background: rgba(0, 0, 0, .55); color: #fff; font-size: 16px; line-height: 36px;
 }
 .plugin-overlay-close:hover { background: rgba(0, 0, 0, .75); }
+.plugin-overlay-stage { position: absolute; inset: 0; pointer-events: none; }
+
+/* A sealed plugin page asking for a permission it could still have: "<name> wants to: … [Allow]" */
+.plugin-approve {
+  display: flex; gap: 10px; align-items: center; flex-wrap: wrap; padding: 10px 14px;
+  background: var(--sleeve); color: var(--ink); border-bottom: 1px solid var(--rule); font-size: 13px;
+}
+.plugin-approve span { flex: 1 1 220px; }
+.plugin-overlay .plugin-approve {
+  position: absolute; left: 50%; bottom: calc(env(safe-area-inset-bottom, 0px) + 96px); transform: translateX(-50%);
+  width: min(560px, calc(100% - 32px)); border: 1px solid var(--rule); border-radius: 12px;
+  box-shadow: 0 8px 28px rgba(0, 0, 0, .35); pointer-events: auto;
+}
+.plugin-left { padding: 24px 16px; color: var(--ink-2); text-align: center; }
+/* Panels (album, playlist, artist, Now Playing): a small header, then the page's frame */
+.plugin-panel-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 6px 2px; font-size: 12px; color: var(--ink-2); }
+.plugin-panel-frame { display: block; width: 100%; height: 160px; max-height: 60vh; border: 0; background: transparent; }
 
 /* Plugin permissions: the approval dialog and the "wants to" row */
 .perm-list { margin: 8px 0 12px; padding-left: 20px; display: grid; gap: 6px; }

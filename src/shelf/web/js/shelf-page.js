@@ -1,3 +1,215 @@
-// The page side of the plugin bridge, put into every plugin page Shelf serves (toolkit 1.4).
-// A stub for now: the bridge itself arrives with the frame host.
-window.shelf = {version: "1.4"};
+// The page side of the plugin bridge (toolkit 1.4), put by Shelf at the start of every plugin page
+// it serves. A plugin page is sealed: it runs in a sandboxed frame with no cookie, no Shelf storage
+// and no way to the app around it. It reaches Shelf only through window.shelf, which sends each call
+// to the app (js/bridge.js), where the plugin's permissions and rate limits are checked.
+//
+// Old pages keep working: fetch("/api/plugins/<own id>/…") goes through the bridge and gets a real
+// Response back; other /api addresses are refused with a pointer to shelf.call. localStorage, which
+// a sealed page can't have, is kept in memory instead, with one console hint to use shelf.store.
+(() => {
+  "use strict";
+  if (window.shelf && typeof window.shelf.call === "function") return;
+
+  const VERSION = "1.4";
+  const NO_API = "Plugin pages reach Shelf through shelf.call; see the guide";
+  const ALONE = "This page needs Shelf around it: open it from Shelf";
+  const here = new URL(location.href);
+  const ORIGIN = here.origin; // the server's address (the document's own origin is opaque)
+  const own = /^\/plugins\/([^/]+)\/~[^/]+\//.exec(here.pathname);
+  const PID = own ? decodeURIComponent(own[1]) : "";
+  const PREFIX = `/api/plugins/${PID}/`;
+  const host = window.parent; // kept before the page's own code runs
+  const nativeFetch = window.fetch;
+  const post = (msg) => host.postMessage(msg, "*"); // an opaque origin can't be named
+
+  let ch = null;          // the channel the host gave this page
+  let context = null;
+  let permissions = [];
+  let alone = host === window;
+  let nextId = 1;
+  const waiting = new Map(); // call id -> { resolve, reject }
+  let queued = [];           // calls made before the host answered
+  const listeners = { song: new Set(), state: new Set(), theme: new Set() };
+  const warned = new Set();
+
+  const toError = (e) => new Error(typeof e === "string" ? e : (e && e.message) || "The bridge said no");
+
+  function send(call, args) {
+    if (alone) return Promise.reject(new Error(ALONE));
+    return new Promise((resolve, reject) => {
+      const id = nextId++;
+      waiting.set(id, { resolve, reject });
+      const msg = { shelf: 1, id, call, args };
+      if (ch) post({ ...msg, ch });
+      else queued.push(msg);
+    });
+  }
+
+  function giveUp() { // no host answered: everything waiting fails rather than hangs
+    alone = true;
+    queued = [];
+    for (const [, w] of waiting) w.reject(new Error(ALONE));
+    waiting.clear();
+  }
+
+  addEventListener("message", (e) => {
+    if (alone || e.source !== host) return;
+    const d = e.data;
+    if (!d || typeof d !== "object" || d.shelf !== 1) return;
+    if (d.welcome === true) {
+      if (ch || typeof d.ch !== "string") return;
+      ch = d.ch;
+      context = d.context && typeof d.context === "object" ? d.context : null;
+      permissions = Array.isArray(d.permissions) ? d.permissions.slice() : [];
+      clearTimeout(lonely);
+      for (const m of queued) post({ ...m, ch });
+      queued = [];
+      if (context && context.slot === "panel") watchSize();
+      return;
+    }
+    if (!ch || d.ch !== ch) return;
+    if (typeof d.event === "string") {
+      if (d.event === "permissions" && Array.isArray(d.data)) { permissions = d.data.slice(); return; }
+      if (d.event === "theme" && context) context = { ...context, theme: d.data };
+      for (const fn of listeners[d.event] || []) {
+        try { fn(d.data); } catch (err) { console.error(err); }
+      }
+      return;
+    }
+    const w = waiting.get(d.id);
+    if (!w) return;
+    waiting.delete(d.id);
+    if (d.ok) w.resolve(d.value);
+    else w.reject(toError(d.error));
+  });
+
+  const lonely = alone ? 0 : setTimeout(giveUp, 10000);
+  if (!alone) post({ shelf: 1, hello: true });
+
+  // ---- the size of a panel follows its page ----
+  function watchSize() {
+    let last = -1, timer = 0;
+    const measure = () => {
+      timer = 0;
+      const h = Math.ceil(document.documentElement.scrollHeight);
+      if (h !== last) { last = h; send("resize", [h]).catch(() => {}); }
+    };
+    const start = () => {
+      if (typeof ResizeObserver !== "function" || !document.body) return;
+      new ResizeObserver(() => { if (!timer) timer = setTimeout(measure, 150); }).observe(document.body);
+      measure();
+    };
+    if (document.body) start();
+    else addEventListener("DOMContentLoaded", start, { once: true });
+  }
+
+  // ---- window.shelf ----
+  const list = (x) => (Array.isArray(x) ? x : [x]);
+  const orElse = (fallback) => (v) => (v === null || v === undefined ? (fallback === undefined ? null : fallback) : v);
+
+  const shelf = {
+    version: VERSION,
+    can: (name) => permissions.includes(name),
+    get context() { return context; },
+    call: (method, path, body) => send("call", [String(method || "GET").toUpperCase(), String(path || "/"),
+                                                body === undefined ? null : body]),
+    store: {
+      get: (key, fallback) => send("store.get", [String(key)]).then(orElse(fallback)),
+      set: (key, value) => send("store.set", [String(key), value === undefined ? null : value]).then(() => undefined),
+    },
+    shared: {
+      get: (key, fallback) => send("shared.get", [String(key)]).then(orElse(fallback)),
+    },
+    nowPlaying: () => send("nowPlaying", []),
+    on(name, fn) {
+      const set = listeners[name];
+      if (!set) {
+        if (!warned.has(name)) { warned.add(name); console.warn(`needs a newer Shelf: ${name}`); }
+        return () => {};
+      }
+      set.add(fn);
+      return () => set.delete(fn);
+    },
+    play: (songIds, opts) => send("play", [list(songIds), opts || {}]),
+    queue: (songIds, opts) => send("queue", [list(songIds), opts || {}]),
+    pause: () => send("pause", []),
+    resume: () => send("resume", []),
+    next: () => send("next", []),
+    previous: () => send("previous", []),
+    seek: (seconds) => send("seek", [Number(seconds)]),
+    history: {
+      plays: (opts) => send("history.plays", [opts || {}]),
+      likes: () => send("history.likes", []),
+    },
+    like: (songId) => send("like", [songId]),
+    addToPlaylist: (playlistId, songIds) => send("addToPlaylist", [playlistId, list(songIds)]),
+    open: (target) => send("open", [target]),
+    openLink: (url) => send("openLink", [String(url)]),
+    message: (text) => send("message", [String(text)]),
+    close: () => send("close", []),
+    cover: (what) => send("cover", [what]),
+    resize: (px) => send("resize", [Math.round(Number(px))]),
+  };
+  Object.freeze(shelf.store); Object.freeze(shelf.shared); Object.freeze(shelf.history);
+  Object.defineProperty(window, "shelf", { value: Object.freeze(shelf), configurable: false, writable: false });
+
+  // ---- fetch: its own routes through the bridge, the rest of /api refused ----
+  async function viaBridge(req, url) {
+    const body = req.method === "GET" || req.method === "HEAD" ? null : await req.text();
+    let r;
+    try {
+      r = await send("fetch", [{ method: req.method, path: url.pathname.slice(PREFIX.length) + url.search,
+                                 body, type: req.headers.get("content-type") }]);
+    } catch (err) {
+      throw new TypeError(err.message); // what fetch throws when it can't get an answer
+    }
+    const empty = req.method === "HEAD" || [101, 204, 205, 304].includes(r.status);
+    return new Response(empty ? null : r.body, { status: r.status, statusText: r.statusText || "", headers: r.headers || {} });
+  }
+
+  window.fetch = function fetch(input, init) {
+    let req, url;
+    try {
+      req = new Request(input, init); // a string, URL or Request; relative ones against this page
+      url = new URL(req.url);
+    } catch {
+      return nativeFetch.apply(window, arguments);
+    }
+    if (url.origin === ORIGIN) {
+      if (PID && url.pathname.startsWith(PREFIX)) return viaBridge(req, url); // credentials don't matter here
+      if (url.pathname === "/api" || url.pathname.startsWith("/api/") || url.pathname.startsWith("/rest/")) {
+        return Promise.reject(new TypeError(NO_API));
+      }
+    }
+    return nativeFetch.apply(window, arguments);
+  };
+
+  // ---- localStorage: a sealed page has none; keep it in memory, and say where to keep things ----
+  let hinted = false;
+  const hint = () => {
+    if (hinted) return;
+    hinted = true;
+    console.info("This plugin page is sealed, so localStorage only lasts until it closes. Keep things with shelf.store (see the guide).");
+  };
+  function memoryStorage() {
+    const m = new Map();
+    return {
+      get length() { hint(); return m.size; },
+      key: (i) => { hint(); return [...m.keys()][i] ?? null; },
+      getItem: (k) => { hint(); return m.has(String(k)) ? m.get(String(k)) : null; },
+      setItem: (k, v) => { hint(); m.set(String(k), String(v)); },
+      removeItem: (k) => { hint(); m.delete(String(k)); },
+      clear: () => { hint(); m.clear(); },
+    };
+  }
+  try { void document.cookie; } catch { // sealed: no cookies, so an old page reading them sees none
+    try { Object.defineProperty(document, "cookie", { configurable: true, get: () => "", set: () => {} }); } catch { /* left */ }
+  }
+  for (const name of ["localStorage", "sessionStorage"]) {
+    try { void window[name]; continue; } catch { /* sealed: it throws */ }
+    const store = memoryStorage();
+    try {
+      Object.defineProperty(window, name, { configurable: true, enumerable: true, get() { hint(); return store; } });
+    } catch { /* left as it is */ }
+  }
+})();

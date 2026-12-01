@@ -1,0 +1,9 @@
+# A test plugin for the sealed-page browser check (tests/browser/sealed_check.py).
+id = "sealer"
+name = "Sealer"
+version = "1.0.0"
+author = "tests"
+toolkit = ">=1.4, <2"
+summary = "Tries everything a sealed page shouldn't be able to do, and the bridge it should."
+# history is approved by the check; my_music is left for the approval bar; playback isn't asked for.
+permissions = ["history", "my_music"]

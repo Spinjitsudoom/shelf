@@ -321,3 +321,38 @@ def test_proxy_sign_in_refused_for_sealed_and_cross_site(tmp_path, library):
     assert ok(proxy.get("/rest/ping", params=json_ | {"u": "pat", "p": "pat-pass"}, headers={"Sec-Fetch-Site": "cross-site"}))
     # Shelf Lite's file:// first screen
     assert proxy.get("/api/ping", headers={"Origin": "null"}).status_code == 200
+
+
+# ---- what the web host side uses for shelf.play / shelf.queue and shelf.history.plays (task 11) ----
+
+def test_tracks_by_id(client):
+    login(client)
+    assert client.get("/api/tracks?ids=").json() == []
+    got = client.get("/api/tracks?ids=3,1,999,3")
+    assert got.status_code == 200
+    assert [t["id"] for t in got.json()] == [3, 1, 3]  # in the order asked, unknown ids left out
+    assert got.json()[1]["title"] and got.json()[1]["albumId"]
+    assert client.get("/api/tracks?ids=1,x").status_code == 422
+    assert TestClient(client.app).get("/api/tracks?ids=1").status_code == 401
+
+
+def test_history_plays(client):
+    login(client)
+    assert client.get("/api/history").json() == []
+    assert client.post("/api/tracks/2/played").status_code == 200
+    plays = client.get("/api/history").json()
+    assert [p["song"]["id"] for p in plays] == [2] and plays[0]["at"] > 0
+    assert client.get(f"/api/history?since={plays[0]['at'] + 1}").json() == []
+    assert client.get("/api/history?limit=0").status_code == 422
+    other = sam(client)
+    assert other.get("/api/history").json() == []  # only your own
+
+
+def test_signed_page_files_load_from_a_sealed_page(client):
+    """A sealed page's origin is opaque: its module scripts and fonts are cross-origin requests."""
+    login(client)
+    pages_plugin(client)
+    src = frame(client, "flip").json()["src"]
+    page = TestClient(client.app).get(src.replace("index.html", "app.js"), headers={"Origin": "null"})
+    assert page.status_code == 200 and page.headers["access-control-allow-origin"] == "*"
+    assert "credentials" not in str(page.headers).lower()

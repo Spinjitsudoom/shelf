@@ -1,0 +1,91 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>probe</title>
+</head>
+<body>
+<p>Sealer probe</p>
+<img id="cover" alt="">
+<script>
+// Tries what a sealed page must not do, and what the bridge should let it do, then writes the
+// results into document.title as JSON for the browser check to read.
+// The page's own code sees the bridge's welcome too (it's the same page): it can make raw calls,
+// which the host checks just the same.
+let channel = null;
+addEventListener("message", (e) => { if (e.data && e.data.welcome) channel = e.data.ch; });
+const raw = (call, id) => new Promise((resolve) => {
+  addEventListener("message", (e) => { if (e.data && e.data.id === id) resolve(e.data); });
+  parent.postMessage({ shelf: 1, ch: channel, id, call, args: [] }, "*");
+});
+
+(async () => {
+  const out = {};
+  const show = () => { document.title = JSON.stringify(out); };
+  const settle = async (name, fn) => {
+    try { out[name] = { ok: true, value: await fn() }; }
+    catch (e) { out[name] = { ok: false, error: String((e && e.message) || e), type: e && e.name }; }
+  };
+  const SONG = 1;
+
+  await settle("parent", () => parent.document.title);
+  await settle("cookie", () => document.cookie);
+  await settle("local", () => { localStorage.setItem("a", "1"); return localStorage.getItem("a"); });
+  await settle("me", async () => (await fetch("/api/me")).status);
+  await settle("albums", async () => (await fetch(new URL("/api/albums", location.href))).status);
+  await settle("ping", async () => {
+    const r = await fetch("/api/plugins/sealer/ping", { credentials: "include" });
+    return { status: r.status, type: r.headers.get("content-type"), body: await r.json() };
+  });
+  await settle("pingAbsolute", async () => (await (await fetch(new URL("/api/plugins/sealer/ping", location.href))).json()));
+  await settle("echoRequest", async () => {
+    const req = new Request("/api/plugins/sealer/echo?x=1", { method: "POST", headers: { "Content-Type": "application/json" },
+                                                             body: JSON.stringify({ a: 1 }) });
+    return (await fetch(req)).json();
+  });
+  await settle("missingRoute", async () => (await fetch("/api/plugins/sealer/nope")).status);
+  await settle("otherPlugin", async () => (await fetch("/api/plugins/flip-side/now")).status);
+  await settle("escape", async () => (await fetch("/api/plugins/sealer/%2e%2e/%2e%2e/albums")).status);
+  await settle("call", () => shelf.call("GET", "/ping"));
+  await settle("store", async () => { await shelf.store.set("k", { n: 42 }); return shelf.store.get("k"); });
+  await settle("storeFallback", () => shelf.store.get("nothing-here", "fallback"));
+  await settle("shared", () => shelf.shared.get("x", 7));
+  await settle("can", () => ({ history: shelf.can("history"), playback: shelf.can("playback"), my_music: shelf.can("my_music") }));
+  await settle("context", () => shelf.context);
+  await settle("version", () => shelf.version);
+  await settle("nowPlaying", () => shelf.nowPlaying());
+  await settle("play", () => shelf.play([SONG]));
+  await settle("likes", () => shelf.history.likes());
+  await settle("cover", async () => {
+    const url = await shelf.cover({ album: 1 });
+    const img = document.getElementById("cover");
+    const loaded = await new Promise((resolve) => { img.onload = () => resolve(true); img.onerror = () => resolve(false); img.src = url; });
+    return { url, loaded, width: img.naturalWidth };
+  });
+  await settle("unknown", async () => {
+    const r = await raw("formatDisk", 900001);
+    if (!r.ok) throw new Error(r.error);
+    return r.value;
+  });
+  await settle("constructor", async () => {
+    const r = await raw("constructor", 900002);
+    if (!r.ok) throw new Error(r.error);
+    return r.value;
+  });
+  // 25 calls at once: the bridge takes 20 a second from one frame.
+  await settle("burst", async () => {
+    const got = await Promise.allSettled(Array.from({ length: 25 }, () => shelf.nowPlaying()));
+    return { ok: got.filter((g) => g.status === "fulfilled").length,
+             refused: [...new Set(got.filter((g) => g.status === "rejected").map((g) => g.reason.message))] };
+  });
+  out.done = true;
+  show();
+  await new Promise((r) => setTimeout(r, 1100));
+  // my_music is asked for but not approved: the approval bar shows, and this waits for Allow.
+  await settle("like", () => shelf.like(SONG));
+  out.likeAfter = shelf.can("my_music");
+  show();
+})();
+</script>
+</body>
+</html>

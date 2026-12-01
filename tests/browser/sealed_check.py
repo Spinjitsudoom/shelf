@@ -1,0 +1,415 @@
+"""Sealed plugin pages in a real browser (headless Chromium): what a page can't do, the bridge it
+can use, the approval bar, the watchdog, and the Flip Side's pages working unchanged.
+
+Run it by name (it isn't part of the normal suite):
+
+    UV_PROJECT_ENVIRONMENT=~/.local/share/shelf/venv UV_LINK_MODE=copy uv run pytest -q -p no:cacheprovider tests/browser/sealed_check.py -s
+
+It starts its own Shelf on a free port with a temporary data folder and a two-song temporary
+library (never real music folders), drives `chromium-browser --headless=new --no-sandbox
+--disable-gpu --mute-audio` over the DevTools protocol, and stops both at the end. Skipped when
+chromium-browser isn't installed. Set FLIP_SIDE to another copy of the Flip Side to use that one.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import shutil
+import socket
+import subprocess
+import tempfile
+import threading
+import time
+import urllib.request
+from pathlib import Path
+
+import pytest
+
+CHROMIUM = shutil.which("chromium-browser")
+HERE = Path(__file__).resolve().parent
+SEALER = HERE.parent / "fixtures" / "sealer"
+FLIP_SIDE = Path(os.environ.get("FLIP_SIDE", "/var/mnt/nas/Projects/Shelf plugins/flip-side"))
+
+pytestmark = pytest.mark.skipif(CHROMIUM is None, reason="chromium-browser isn't installed")
+
+
+# ---------- the server ----------
+
+def free_port() -> int:
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        return s.getsockname()[1]
+
+
+def port_free(port: int) -> bool:
+    """Nothing listens there any more."""
+    with socket.socket() as s:
+        s.settimeout(1)
+        return s.connect_ex(("127.0.0.1", port)) != 0
+
+
+def make_track(path: Path, title: str, track: int, cover: Path) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", "sine=frequency=440:duration=2",
+                    "-i", str(cover), "-map", "0:a", "-map", "1:v", "-c:v", "mjpeg", "-disposition:v", "attached_pic",
+                    "-metadata", f"title={title}", "-metadata", "artist=Band", "-metadata", "album=First",
+                    "-metadata", f"track={track}", "-c:a", "libmp3lame", "-id3v2_version", "3", str(path)], check=True)
+
+
+class HeaderLog:
+    """Notes every request's path and headers (and the approval bar's grant bodies), so the check
+    can see what the server was sent."""
+
+    def __init__(self, app):
+        self.app, self.seen, self.grants = app, [], []
+
+    async def __call__(self, scope, receive, send):
+        if scope["type"] == "http":
+            self.seen.append((scope["method"], scope["path"],
+                              {k.decode().lower(): v.decode(errors="replace") for k, v in scope["headers"]}))
+            if scope["path"].startswith("/api/plugin-grants/"):
+                inner = receive
+
+                async def receive():
+                    m = await inner()
+                    if m.get("body"):
+                        self.grants.append(json.loads(m["body"]))
+                    return m
+        await self.app(scope, receive, send)
+
+
+class Server:
+    def __init__(self, root: Path):
+        import uvicorn
+
+        from shelf.app import create_app
+        from shelf.config import Config
+        from shelf.db import session, set_meta
+
+        music, data, img = root / "music", root / "data", root / "img"
+        img.mkdir()
+        cover = img / "cover.jpg"
+        subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", "color=c=0xc02020:s=300x300",
+                        "-frames:v", "1", str(cover)], check=True)
+        make_track(music / "Band" / "2001 - First" / "01 Opening.mp3", "Opening", 1, cover)
+        make_track(music / "Band" / "2001 - First" / "02 Closer.mp3", "Closer", 2, cover)
+        self.port = free_port()
+        cfg = Config(music_dirs=[music], data_dir=data, password="hunter2", host="127.0.0.1", port=self.port,
+                     online_lyrics=False, music_videos=False, artist_info=False, analyze_tempo=False,
+                     check_updates=False)
+        self.app = create_app(cfg, start_scanner=False)
+        self.app.state.scanner.run_once()
+        dev = data / "plugins-dev"
+        shutil.copytree(SEALER, dev / "sealer")
+        if FLIP_SIDE.is_dir():  # read only: copied, never changed where it lives
+            shutil.copytree(FLIP_SIDE, dev / "flip-side",
+                            ignore=shutil.ignore_patterns("__pycache__", "tests", "docs", "mockups", ".git"))
+        with session(cfg.db_path) as conn:
+            set_meta(conn, "plugins_dev", "1")
+        host = self.host = self.app.state.plugins
+        host.scan()
+        for pid in ("sealer", "flip-side"):
+            if host.get(pid) is None:
+                continue
+            assert host.get(pid).error is None, host.get(pid).error
+            host.state.set_server(pid, on=True)
+            host.state.set_person(pid, 1, on=True)
+        host.state.grant("sealer", 1, ["history"])  # my_music stays asked-for: the approval bar's job
+        if host.get("flip-side"):
+            host.state.store_set("flip-side", 1, "now", {"kind": "album", "id": 1, "title": "First", "subtitle": "Band",
+                                                          "covers": [], "songs": [{"title": "Opening", "duration": 2}],
+                                                          "count": 2})
+        self.log = HeaderLog(self.app)
+        self.server = uvicorn.Server(uvicorn.Config(self.log, host="127.0.0.1", port=self.port, log_level="warning"))
+        self.thread = threading.Thread(target=self.server.run, daemon=True)
+        self.thread.start()
+        end = time.monotonic() + 20
+        while not self.server.started:
+            assert time.monotonic() < end, "the test server didn't start"
+            time.sleep(0.05)
+        self.base = f"http://127.0.0.1:{self.port}"
+
+    def stop(self):
+        self.server.should_exit = True
+        self.thread.join(15)
+        assert port_free(self.port), f"port {self.port} still in use after stopping"
+
+    def login(self) -> str:
+        req = urllib.request.Request(self.base + "/api/login", method="POST", headers={"Content-Type": "application/json"},
+                                     data=json.dumps({"username": "admin", "password": "hunter2"}).encode())
+        with urllib.request.urlopen(req) as r:
+            return json.loads(r.read())["token"]
+
+    def get(self, path: str, token: str):
+        req = urllib.request.Request(self.base + path, headers={"Cookie": f"shelf_session={token}"})
+        with urllib.request.urlopen(req) as r:
+            return json.loads(r.read())
+
+
+# ---------- the browser ----------
+
+class Browser:
+    """Headless Chromium over the DevTools protocol: one page, and the plugin frames inside it."""
+
+    def __init__(self, profile: Path):
+        from websockets.sync.client import connect
+
+        port = free_port()
+        self.proc = subprocess.Popen([CHROMIUM, "--headless=new", "--no-sandbox", "--disable-gpu", "--mute-audio",
+                                      f"--remote-debugging-port={port}", f"--user-data-dir={profile}",
+                                      "--no-first-run", "--no-default-browser-check", "about:blank"],
+                                     stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        end = time.monotonic() + 20
+        while True:
+            try:
+                with urllib.request.urlopen(f"http://127.0.0.1:{port}/json/version") as r:
+                    ws = json.loads(r.read())["webSocketDebuggerUrl"]
+                break
+            except OSError:
+                assert time.monotonic() < end, "chromium didn't start"
+                time.sleep(0.1)
+        self.ws = connect(ws, max_size=None, open_timeout=10).__enter__()
+        self.n = 0
+        self.frames: dict[str, str] = {}   # iframe target sessions: sessionId -> targetId
+        self.console: list[str] = []
+        target = self.send("Target.createTarget", {"url": "about:blank"})["targetId"]
+        self.page = self.send("Target.attachToTarget", {"targetId": target, "flatten": True})["sessionId"]
+        self.send("Runtime.enable", session=self.page)
+        self.send("Page.enable", session=self.page)
+        self.send("Target.setAutoAttach", {"autoAttach": True, "waitForDebuggerOnStart": False, "flatten": True},
+                  session=self.page)
+
+    def _event(self, m):
+        method, params = m.get("method"), m.get("params", {})
+        if method == "Target.attachedToTarget" and params["targetInfo"]["type"] == "iframe":
+            self.frames[params["sessionId"]] = params["targetInfo"]["targetId"]
+            try:
+                self.send("Runtime.enable", session=params["sessionId"])
+            except RuntimeError:
+                pass
+        elif method == "Target.detachedFromTarget":
+            self.frames.pop(params.get("sessionId"), None)
+        elif method == "Runtime.consoleAPICalled":
+            self.console.append(" ".join(str(a.get("value", a.get("description", ""))) for a in params["args"]))
+
+    def send(self, method, params=None, session=None, timeout=15):
+        self.n += 1
+        me = self.n
+        msg = {"id": me, "method": method, "params": params or {}}
+        if session:
+            msg["sessionId"] = session
+        self.ws.send(json.dumps(msg))
+        end = time.monotonic() + timeout
+        while True:
+            m = json.loads(self.ws.recv(timeout=max(0.05, end - time.monotonic())))
+            if m.get("id") == me:
+                if "error" in m:
+                    raise RuntimeError(f"{method}: {m['error']}")
+                return m.get("result", {})
+            self._event(m)
+
+    def pump(self, seconds=0.1):
+        end = time.monotonic() + seconds
+        while time.monotonic() < end:
+            try:
+                self._event(json.loads(self.ws.recv(timeout=max(0.01, end - time.monotonic()))))
+            except TimeoutError:
+                break
+
+    def eval(self, expr, session=None, context=None):
+        params = {"expression": expr, "returnByValue": True, "awaitPromise": True}
+        if context is not None:
+            params["contextId"] = context
+        r = self.send("Runtime.evaluate", params, session=session or self.page)
+        if "exceptionDetails" in r:
+            raise RuntimeError(r["exceptionDetails"].get("exception", {}).get("description") or r["exceptionDetails"])
+        return r["result"].get("value")
+
+    def in_frame(self, url_part, expr):
+        """Evaluate `expr` in the plugin frame whose address has `url_part`; None when there's none."""
+        self.pump()
+        for sid in list(self.frames):  # a frame in its own process (Chromium isolates sandboxed frames)
+            try:
+                if url_part in (self.eval("location.href", session=sid) or ""):
+                    return self.eval(expr, session=sid)
+            except (RuntimeError, TimeoutError):
+                continue
+        tree = self.send("Page.getFrameTree", session=self.page)["frameTree"]  # or in the page's process
+        stack = list(tree.get("childFrames", []))
+        while stack:
+            f = stack.pop()
+            stack += f.get("childFrames", [])
+            if url_part in f["frame"]["url"]:
+                ctx = self.send("Page.createIsolatedWorld", {"frameId": f["frame"]["id"]}, session=self.page)
+                return self.eval(expr, context=ctx["executionContextId"])
+        return None
+
+    def wait(self, what, check, seconds=20):
+        end = time.monotonic() + seconds
+        last = None
+        while time.monotonic() < end:
+            try:
+                last = check()
+            except (RuntimeError, TimeoutError) as e:
+                last = e
+            if last and not isinstance(last, Exception):
+                return last
+            self.pump(0.2)
+        raise AssertionError(f"timed out waiting for {what}; last: {last!r}\nconsole: {self.console[-20:]}")
+
+    def close(self):
+        try:
+            self.send("Browser.close", timeout=5)
+        except Exception:
+            pass
+        try:
+            self.ws.close()
+        except Exception:
+            pass
+        try:
+            self.proc.wait(10)
+        except subprocess.TimeoutExpired:
+            self.proc.kill()
+            self.proc.wait(5)
+
+
+# ---------- the check ----------
+
+def probe_results(b):
+    def read():
+        title = b.in_frame("/plugins/sealer/", "document.title")
+        if title and title.startswith("{"):
+            got = json.loads(title)
+            return got if got.get("done") else None
+        return None
+    return b.wait("the probe's results", read)
+
+
+def test_sealed_pages_in_chromium():
+    root = Path(tempfile.mkdtemp(prefix="shelf-sealed-"))
+    server = browser = None
+    try:
+        server = Server(root)
+        token = server.login()
+        browser = b = Browser(root / "chromium")
+        b.send("Network.setCookie", {"name": "shelf_session", "value": token, "url": server.base + "/"}, session=b.page)
+
+        # ---- the probe: what a sealed page can't do, and what the bridge lets it ----
+        b.send("Page.navigate", {"url": server.base + "/#/plugins/sealer/probe.html"}, session=b.page)
+        r = probe_results(b)
+        print("\nprobe:", json.dumps(r, indent=1))
+        frame = b.eval("(() => { const f = document.querySelector('.plugin-page iframe'); "
+                       "return f && {sandbox: f.getAttribute('sandbox'), allow: f.getAttribute('allow')}; })()")
+        assert frame == {"sandbox": "allow-scripts", "allow": "autoplay"}, frame
+        assert not r["parent"]["ok"] and r["parent"]["type"] == "SecurityError", r["parent"]
+        assert r["cookie"] == {"ok": True, "value": ""}
+        assert r["local"] == {"ok": True, "value": "1"}  # caught, kept in memory, with a hint to use shelf.store
+        refused = "Plugin pages reach Shelf through shelf.call; see the guide"
+        assert r["me"] == {"ok": False, "error": refused, "type": "TypeError"}, r["me"]
+        assert r["albums"] == {"ok": False, "error": refused, "type": "TypeError"}, r["albums"]
+        assert r["ping"]["ok"] and r["ping"]["value"]["body"] == {"pong": True}, r["ping"]
+        assert r["ping"]["value"]["status"] == 200 and "json" in r["ping"]["value"]["type"]
+        assert r["pingAbsolute"]["value"] == {"pong": True}
+        assert r["echoRequest"]["value"] == {"got": {"a": 1}, "query": {"x": "1"}}, r["echoRequest"]
+        assert r["missingRoute"]["value"] == 404
+        assert r["otherPlugin"]["ok"] is False and r["otherPlugin"]["error"] == refused
+        assert r["escape"]["ok"] is False or r["escape"]["value"] == 404, r["escape"]
+        assert r["call"]["value"] == {"pong": True}
+        assert r["store"]["value"] == {"n": 42}
+        assert r["storeFallback"]["value"] == "fallback"
+        assert r["shared"]["value"] == 7
+        assert r["can"]["value"] == {"history": True, "playback": False, "my_music": False}
+        assert r["context"]["value"]["slot"] == "page" and r["context"]["value"]["user"] == {"name": "admin"}
+        assert set(r["context"]["value"]["theme"]) == {"dark", "colors"}
+        assert r["version"]["value"] == "1.4"
+        assert r["nowPlaying"]["ok"] and set(r["nowPlaying"]["value"]) >= {"song", "playing", "position", "from", "device"}
+        assert r["play"] == {"ok": False, "error": 'sealer needs the "playback" permission: add it to plugin.toml',
+                             "type": "Error"}, r["play"]
+        assert r["likes"] == {"ok": True, "value": []}
+        cover = r["cover"]["value"]
+        assert cover["loaded"] and cover["width"] > 0 and "/api/plugin-covers/album/1?" in cover["url"], cover
+        assert r["unknown"] == {"ok": False, "error": "not in this Shelf", "type": "Error"}, r["unknown"]
+        assert r["constructor"] == {"ok": False, "error": "not in this Shelf", "type": "Error"}, r["constructor"]
+        assert r["burst"]["value"]["refused"] == ["too many calls"] and 0 < r["burst"]["value"]["ok"] < 25, r["burst"]
+        assert store_value(server, "sealer", 1, "k") == {"n": 42}
+
+        # what the server was sent: the page and its cover from a cross-site (sealed) context,
+        # and never one of the refused /api requests
+        page_req = [h for m, p, h in server.log.seen if p.startswith("/plugins/sealer/~") and p.endswith("/probe.html")]
+        cover_req = [h for m, p, h in server.log.seen if p.startswith("/api/plugin-covers/")]
+        assert page_req and cover_req
+        print("probe.html request:", {k: page_req[-1].get(k) for k in ("sec-fetch-site", "sec-fetch-dest", "sec-fetch-mode")})
+        print("cover <img> request:", {k: cover_req[-1].get(k) for k in ("sec-fetch-site", "sec-fetch-dest", "sec-fetch-mode", "origin", "cookie")})
+        assert cover_req[-1].get("sec-fetch-site") == "cross-site", cover_req[-1]
+        assert cover_req[-1].get("sec-fetch-dest") == "image" and "cookie" not in cover_req[-1]
+        assert not [p for m, p, h in server.log.seen if p in ("/api/me", "/api/albums") and h.get("origin") == "null"]
+
+        # ---- the approval bar: my_music is asked for, so like() waits for Allow ----
+        bar = b.wait("the approval bar", lambda: b.eval("document.querySelector('.plugin-approve')?.textContent"))
+        print("approval bar:", " ".join(bar.split()))
+        assert "Sealer wants to:" in bar and "Make and change your playlists and likes" in bar
+        b.eval("document.querySelector('.plugin-approve [data-allow]').click()")
+        b.wait("the permission dialog", lambda: b.eval("!!document.querySelector('.perm-dialog[open]')"))
+        b.eval("document.querySelector('.perm-dialog button[value=ok]').click()")
+        liked = b.wait("like() after Allow", lambda: (lambda r: r if "like" in r else None)(
+            json.loads(b.in_frame("/plugins/sealer/", "document.title") or "{}")))
+        assert liked["like"]["ok"] and liked["likeAfter"] is True, liked
+        assert server.get("/api/likes/ids", token) == [1]
+        assert server.log.grants == [{"approve": ["my_music"]}], server.log.grants  # only what was clicked
+        assert b.eval("!document.querySelector('.plugin-approve')")
+
+        # ---- the watchdog: a page that sends its frame elsewhere is closed and logged ----
+        b.send("Page.navigate", {"url": server.base + "/#/plugins/sealer/leave.html"}, session=b.page)
+        b.wait("the frame to be closed", lambda: b.eval("!!document.querySelector('.plugin-left') && !document.querySelector('.plugin-page iframe')"), 12)
+        assert [p for m, p, h in server.log.seen if m == "POST" and p == "/api/plugin-frames/sealer/left"]
+        assert any("left Shelf" in line["message"] for line in server.host.state.logs("sealer")), server.host.state.logs("sealer")
+        # each time a page is shown, its frame info (and so a fresh signed link) is fetched again
+        assert len([p for m, p, h in server.log.seen if p == "/api/plugin-frames/sealer"]) >= 2
+
+        # ---- an overlay that ends itself with shelf.close() ----
+        b.send("Page.navigate", {"url": server.base + "/#/albums"}, session=b.page)
+        b.wait("the albums page", lambda: b.eval("location.hash === '#/albums' && !document.querySelector('.plugin-page')"))
+        b.eval("import('/js/overlay.js').then((m) => m.showOverlay({plugin: 'sealer', page: 'close.html'}))")
+        b.wait("the close.html overlay", lambda: b.in_frame("/close.html", "document.title"))
+        b.wait("shelf.close() to close the overlay", lambda: b.eval("!document.querySelector('.plugin-overlay')"), 10)
+
+        # ---- the Flip Side, unchanged ----
+        if server.host.get("flip-side"):
+            b.send("Page.navigate", {"url": server.base + "/#/plugin/flip-side/index.html"}, session=b.page)
+            shown = b.wait("the Flip Side's effects list", lambda: b.in_frame(
+                "/index.html", "(() => { const p = document.querySelectorAll('.controls .pill'); "
+                "return p.length && {pills: [...p].map((x) => x.textContent), error: !!document.querySelector('.msg'), "
+                "kicker: document.querySelector('.kicker')?.textContent}; })()"))
+            print("flip side index.html:", shown)
+            assert not shown["error"] and "Storm" in shown["pills"] and "Flip" in shown["pills"], shown
+            assert shown["kicker"] == "from the other side · album"
+            b.eval("import('/js/overlay.js').then((m) => m.showOverlay({plugin: 'flip-side', page: 'overlay.html'}))")
+            card = b.wait("the overlay's title card", lambda: b.in_frame(
+                "/overlay.html", "document.querySelector('#card .kicker')?.textContent"))
+            print("flip side overlay.html card:", card)
+            assert card == "from the other side · album"
+            assert b.eval("getComputedStyle(document.querySelector('.plugin-overlay')).pointerEvents") == "none"
+            started = time.monotonic()
+            b.wait("the overlay to close itself (shelf:overlay-done)", lambda: b.eval("!document.querySelector('.plugin-overlay')"), 20)
+            print(f"overlay closed itself after {time.monotonic() - started:.1f} s (time limit 30 s)")
+            assert not [p for m, p, h in server.log.seen if p == "/api/plugin-frames/flip-side/left"]
+        else:
+            print("Flip Side not found at", FLIP_SIDE, "- skipped that part")
+    finally:
+        if browser:
+            browser.close()
+        if server:
+            server.stop()
+        shutil.rmtree(root, ignore_errors=True)
+
+
+def store_value(server, pid, user, key):
+    return server.host.state.store_get(pid, user, key)
+
+
+if __name__ == "__main__":
+    if CHROMIUM is None:
+        raise SystemExit("chromium-browser isn't installed")
+    test_sealed_pages_in_chromium()
+    print("PASS")

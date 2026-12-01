@@ -216,7 +216,7 @@ export class Controller extends EventTarget {
         // screen: a hidden tab skips it rather than saving it for later.
         if (document.visibilityState === "visible" && typeof msg.plugin === "string"
             && typeof msg.page === "string" && !msg.page.includes("..")) {
-          showOverlay(`/plugins/${encodeURIComponent(msg.plugin)}/${msg.page.split("/").map(encodeURIComponent).join("/")}`);
+          showOverlay({ plugin: msg.plugin, page: msg.page });
         }
         break;
     }

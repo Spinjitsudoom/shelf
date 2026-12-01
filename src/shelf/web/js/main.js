@@ -3,6 +3,7 @@
 
 import { api, invalidate, isOffline, setUnauthorizedHandler } from "./api.js";
 import { Controller } from "./connect.js";
+import { useAdapter, webAdapter } from "./bridge.js";
 import { mountLibrary } from "./library.js";
 import { likes, refreshAll as refreshHearts } from "./likes.js";
 import { mountTransitionEditor } from "./transition-editor.js";
@@ -46,6 +47,7 @@ const view = $("view");
 // through to `local`, or remote-controls another device when that one is playing.
 const local = new Player($("audio-a"), $("audio-b"));
 const player = new Controller(local);
+useAdapter(webAdapter(player)); // plugin pages control the player through this (js/bridge.js)
 // A page shown inside another app (the Android app's admin dashboard): just the page, no player,
 // tabs or library, and not one of your devices.
 const embedded = new URLSearchParams(location.search).has("embed");
@@ -112,7 +114,7 @@ function parseRoute() {
     case "blend": return { name: "mix", blend: Number(parts[1]), nav: "people" };
     case "people": return { name: "people", nav: "people" };
     case "store": return { name: "store", id: parts[1] ? decodeURIComponent(parts[1]) : null, nav: "settings" };
-    case "plugin": return { name: "plugin", id: decodeURIComponent(parts[1] || ""), page: parts.slice(2).map(decodeURIComponent).join("/") || "index.html", nav: "settings" };
+    case "plugin": case "plugins": return { name: "plugin", id: decodeURIComponent(parts[1] || ""), page: parts.slice(2).map(decodeURIComponent).join("/") || "index.html", nav: "settings" };
     case "user": return { name: "user", id: Number(parts[1]), nav: "people" };
     case "party": return { name: "party", host: Number(parts[1]), nav: "people" };
     case "stats": return { name: "stats", period: params.get("period") || "year", nav: "stats" };
@@ -178,7 +180,7 @@ async function drawRoute(route, key) {
       }
       case "search": await searchView(view, route.q, player); break;
       case "user": await profileView(view, route.id); break;
-      case "plugin": pluginPageView(view, route.id, route.page); break;
+      case "plugin": unmountPage = pluginPageView(view, route.id, route.page); break;
       case "store": unmountPage = await storeView(view, { id: route.id, dialog, admin: !!session.user?.admin }) ?? null; break;
       case "queue": queueView(view, player); break;
       case "settings": unmountPage = await settingsView(view, player, session); break;

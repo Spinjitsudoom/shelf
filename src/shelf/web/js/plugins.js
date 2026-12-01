@@ -6,6 +6,7 @@ import { api } from "./api.js";
 import { caseHtml, esc, fallbackColor, playlistCover, plural, store, toast } from "./util.js";
 import { albumCard, artistHref, personDisc } from "./views.js";
 import { showOverlay } from "./overlay.js";
+import { mountPluginFrame } from "./bridge.js";
 
 // ---------- what plugins add to Home and search ----------
 
@@ -571,12 +572,18 @@ export async function storeView(el, { id = null, dialog, admin }) {
 
 // ---------- a plugin's page, inside the app ----------
 
+/** A plugin's page, sealed (js/bridge.js). Returns what closes it when the person goes elsewhere. */
 export function pluginPageView(el, id, page) {
-  el.innerHTML = `
-    <div class="page plugin-page">
-      <iframe class="plugin-frame" src="/plugins/${encodeURIComponent(id)}/${page.split("/").map(encodeURIComponent).join("/")}"
-        title="${esc(id)}" referrerpolicy="same-origin"></iframe>
-    </div>`;
+  el.innerHTML = `<div class="page plugin-page"></div>`;
+  const box = el.firstElementChild;
+  let gone = false, mounted = null;
+  mountPluginFrame(box, { plugin: id, page, slot: "page" }).then((m) => {
+    if (gone) m.destroy();
+    else mounted = m;
+  }, (err) => {
+    if (!gone) box.innerHTML = `<div class="empty"><strong>Couldn’t open this page</strong>${esc(err.message)}. <a href="#/settings" style="text-decoration:underline">Settings → Plugins</a></div>`;
+  });
+  return () => { gone = true; mounted?.destroy(); };
 }
 
 // ---------- menu actions ----------
@@ -603,7 +610,7 @@ export function pluginScreenOpened(route) {
   const at = location.hash;
   api.pluginScreenOpened(route.name, body).then((r) => {
     if (!r?.overlay || location.hash !== at || document.visibilityState !== "visible") return;
-    showOverlay(`/plugins/${encodeURIComponent(r.plugin)}/${r.overlay.split("/").map(encodeURIComponent).join("/")}`);
+    showOverlay({ plugin: r.plugin, page: r.overlay });
   }, () => {});
 }
 
@@ -622,7 +629,7 @@ export function pluginMenuItems(kind, target, player) {
           : r.open.playlist != null ? `#/playlist/${r.open.playlist}`
           : r.open.artist ? artistHref(r.open.artist) : null);
         if (open && location.hash !== open) location.hash = open;
-        if (r.overlay) showOverlay(`/plugins/${encodeURIComponent(a.plugin)}/${r.overlay.split("/").map(encodeURIComponent).join("/")}`);
+        if (r.overlay) showOverlay({ plugin: a.plugin, page: r.overlay });
         else if (r.page) location.hash = `#/plugin/${encodeURIComponent(a.plugin)}/${r.page}`;
       } catch (err) { toast(err.message); }
     },
