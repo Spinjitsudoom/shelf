@@ -1,10 +1,16 @@
 import pytest
 
+import shelf.plugins
 from shelf.plugins import PERMISSIONS, PERMISSION_TEXT, RESERVED_PERMISSIONS
+from shelf.plugins import grants as plugin_grants
 from shelf.plugins import manifest
 from shelf.plugins.grants import effective, missing
 from shelf.plugins.manifest import ManifestError
+from shelf.plugins.testing import fake_context, song as make_song
+from test_plugins_seams import install, login
+from test_plugins_stage2 import two
 from test_plugins_state import state
+from test_plugins_store import FakeStore, a_zip, toml as store_toml
 
 BASE = '''
 id = "p"
@@ -97,10 +103,6 @@ def test_forget_clears_grants(tmp_path):
 
 
 # ---- Task 3: ctx refuses what a plugin wasn't allowed ----
-
-from shelf.plugins.testing import fake_context, song as make_song
-import shelf.plugins
-from test_plugins_seams import install, login
 
 
 def test_http_needs_network():
@@ -218,9 +220,6 @@ def test_server_part_uses_the_server_grant(client):
 
 # ---- Task 5: turning on, installing and the admin's switches ask for approval ----
 
-from shelf.plugins import grants as plugin_grants
-from test_plugins_stage2 import two
-from test_plugins_store import FakeStore, a_zip, toml as store_toml
 
 ROW = '''
 from shelf.plugins import Plugin
@@ -387,3 +386,48 @@ def test_admin_switch_for_personal_plugins_asks_nothing(client):
     r = client.put("/api/admin/plugins/pers", json={"on": True})
     assert r.status_code == 200 and r.json()["serverOn"] is True
     assert host.state.granted("pers", 0) == frozenset()  # written, so the old no-row rule never applies
+
+
+def test_store_never_turns_anything_on_by_itself(client):
+    login(client)
+    s = store_with(client, '["network"]')
+    host = client.app.state.plugins
+    assert s.install("lyr") == "1.0.0"
+    assert host.state.server("lyr")[0] is False  # the caller turns it on, after approval
+    s.remove("lyr", data=True)
+    # Removed between the update check and the update: nothing comes back, nothing turns on.
+    s.updates = lambda ask=True: {"lyr": "1.0.0"}
+    s.set_auto(True)
+    assert s.check() == []
+    assert s.installed("lyr") is None and host.state.server("lyr")[0] is False
+
+
+def test_reinstall_with_the_server_still_on_asks(client):
+    login(client)
+    s = store_with(client, '["network", "history"]')
+    host = client.app.state.plugins
+    host.state.set_server("lyr", on=True)  # left on by an earlier install, with nothing recorded
+    r = client.post("/api/admin/plugins/store/lyr/install")
+    assert r.status_code == 409 and needs(r) == ["history", "network"] and s.installed("lyr") is None
+    r = client.post("/api/admin/plugins/store/lyr/install", json={"approve": ["network"]})
+    assert r.status_code == 409
+    assert client.post("/api/admin/plugins/store/lyr/install", json={"approve": ["history", "network"]}).status_code == 200
+    assert host.state.granted("lyr", 0) == {"history", "network"}
+    # Removed and installed again: what was approved is remembered, and the row stays.
+    client.delete("/api/admin/plugins/lyr")
+    assert client.post("/api/admin/plugins/store/lyr/install").status_code == 200
+    assert host.state.granted("lyr", 0) == {"history", "network"}
+    # The same for a person whose switch stayed on after an admin removed the files.
+    sam = two(client)
+    host.state.set_person("hello", 2, on=True)
+    r = sam.post("/api/plugins/store/hello/install")
+    assert r.status_code == 409 and needs(r) == ["history", "network"] and s.installed("hello") is None
+
+
+def test_server_row_for_personal_plugins_is_empty(client):
+    login(client)
+    host = install(client, "pers2", ROW, people=())  # on for the server with no row: an old turn-on
+    declare(client, "pers2", '["network"]')
+    assert plugin_grants.effective(host.get("pers2").manifest, host.state, "pers2", None) == {"network"}
+    assert client.put("/api/admin/plugins/pers2", json={"on": True}).status_code == 200
+    assert host.state.granted("pers2", 0) == frozenset()

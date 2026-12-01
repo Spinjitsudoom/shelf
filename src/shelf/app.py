@@ -4544,22 +4544,32 @@ def create_app(cfg: Config, start_scanner: bool = True) -> FastAPI:
         return {"permissions": _shown_perms(p for p in PLUGIN_PERMISSIONS if p in m.wants), "legacy": m.legacy,
                 "wants": _shown_perms(plugin_grants.missing(m, plugin_host.state, item.id, user_id)) if on else []}
 
-    def _approve(item, user_id: int | None, approve: list[str] | None, cover: bool = True) -> None:
+    def _approve(item, user_id: int | None, approve: list[str] | None, cover: bool = True, fresh: bool = False) -> None:
         """Record what's approved for a person (user_id None: the server, row 0): what it already had,
         plus what's in `approve` that it asks for. With `cover`, `approve` must cover everything it asks
         for that isn't approved yet, else 409 with that list and nothing is recorded. Always writes the
-        row, so the rule for turn-ons from before permissions never applies to a new one."""
+        row, so the rule for turn-ons from before permissions never applies to a new one. `fresh`: a
+        new download, where no row means nothing was approved (whatever switch was left on)."""
         m = item.manifest
         if m is None:
             return
         state = plugin_host.state
+        row = 0 if user_id is None else user_id
         given = set(approve or ())
+        if fresh and not m.legacy and state.granted(item.id, row) is None:
+            have = frozenset()
+        else:
+            have = plugin_grants.effective(m, state, item.id, user_id)
         if cover:
-            needs = plugin_grants.missing(m, state, item.id, user_id)
+            needs = [p for p in PLUGIN_PERMISSIONS if p in m.wants and p not in have]
             if any(p not in given for p in needs):
                 raise HTTPException(409, detail={"needs": _shown_perms(needs), "plugin": item.id, "name": item.name})
-        have = plugin_grants.effective(m, state, item.id, user_id)
-        state.grant(item.id, 0 if user_id is None else user_id, have | (m.wants & given))
+        state.grant(item.id, row, have | (m.wants & given))
+
+    def _no_server_grant(pid: str) -> None:
+        """A plugin with no server parts: the server's row approves nothing (so the rule for turn-ons
+        from before permissions can't hand everything to server parts a later version adds)."""
+        plugin_host.state.grant(pid, 0, [])
 
     def _person_item(item, user_id: int) -> dict:
         on, values = plugin_host.state.person(item.id, user_id)
@@ -4674,13 +4684,14 @@ def create_app(cfg: Config, start_scanner: bool = True) -> FastAPI:
         if not on and before is not None and not user.admin:
             raise HTTPException(403, "An admin turned this plugin off on this server")
         approve = body.approve if body else None
+        fresh = before is None
         try:
             if everyone:  # an admin's install: the server's grant
-                _approve(item, None, approve, cover=not on)
+                _approve(item, None, approve, cover=fresh or not on, fresh=fresh)
             else:
-                _approve(item, user.id, approve, cover=not plugin_host.state.person(pid, user.id)[0])
+                _approve(item, user.id, approve, cover=fresh or not plugin_host.state.person(pid, user.id)[0], fresh=fresh)
         except HTTPException:
-            if before is None and everyone:
+            if fresh:  # downloaded just now, so nobody had these files (whatever switches were left on)
                 try:
                     plugin_store.remove(pid)  # downloaded just now, for nobody: don't keep it
                 except PluginStoreError:
@@ -4688,9 +4699,9 @@ def create_app(cfg: Config, start_scanner: bool = True) -> FastAPI:
             else:
                 _last_one_out(item)
             raise
+        if not everyone and (fresh or not on):
+            _no_server_grant(pid)
         if not on:
-            if not everyone:
-                _approve(item, None, None, cover=False)  # the server's row, before it's on: nothing by default
             plugin_host.state.set_server(pid, on=True)
         if not everyone:
             plugin_host.state.set_person(pid, user.id, on=True)
@@ -4755,20 +4766,17 @@ def create_app(cfg: Config, start_scanner: bool = True) -> FastAPI:
             mine = not server_parts  # installed: the admin's own, as anyone's would be
             server_on = plugin_host.state.server(pid)[0]
             approve = body.approve if body else None
-            try:
-                if mine:
-                    _approve(item, user.id, approve, cover=not plugin_host.state.person(pid, user.id)[0])
-                elif not server_on:
-                    _approve(item, None, approve)
+            try:  # a fresh download: asks even when a switch was left on by an earlier install
+                _approve(item, user.id if mine else None, approve, fresh=True)
             except HTTPException:
                 try:
                     plugin_store.remove(pid)  # downloaded just now, for nobody: don't keep it
                 except PluginStoreError:
                     pass
                 raise
+            if mine:
+                _no_server_grant(pid)
             if not server_on:
-                if mine:
-                    _approve(item, None, None, cover=False)  # the server's row, before it's on: nothing by default
                 plugin_host.state.set_server(pid, on=True)
             if mine:
                 plugin_host.state.set_person(pid, user.id, on=True)
@@ -4825,8 +4833,10 @@ def create_app(cfg: Config, start_scanner: bool = True) -> FastAPI:
         if body.on or body.approve is not None:
             # The server's grant (row 0), for its server parts: never anyone's own data. Turning those
             # on asks; on already, `approve` adds to it. (Not known while it's unloaded: ask.)
-            server_parts = item.plugin is None or bool(item.plugin.server_parts)
-            _approve(item, None, body.approve if server_parts else None, cover=bool(server_parts and body.on and not was_on))
+            if item.plugin is None or item.plugin.server_parts:
+                _approve(item, None, body.approve, cover=bool(body.on and not was_on))
+            else:
+                _no_server_grant(pid)
         plugin_host.state.set_server(pid, on=body.on, settings=values)
         if body.on and item.plugin is None and not item.error:
             plugin_host.reload(pid)  # it had been switched off after failures: load it again

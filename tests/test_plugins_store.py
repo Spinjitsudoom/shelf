@@ -73,7 +73,7 @@ def test_install_update_remove(shop, client):
     [item] = s.listing()
     assert (item["id"], item["version"], item["installed"], item["fits"], item["update"]) == ("hello", "1.0.0", None, True, False)
 
-    assert s.install("hello") == "1.0.0"
+    assert s.install("hello", turn_on=True) == "1.0.0"
     loaded = host.get("hello")
     assert loaded.plugin is not None and loaded.source == "store" and loaded.folder.name == "1.0.0"
     assert host.state.server("hello")[0] is True  # a fresh install is on for the server

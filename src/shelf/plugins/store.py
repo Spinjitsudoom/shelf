@@ -237,13 +237,13 @@ class Store:
 
     # ---- installing ----
 
-    def install(self, pid: str, reuse: bool = False, turn_on: bool = True) -> str:
+    def install(self, pid: str, reuse: bool = False, turn_on: bool = False) -> str:
         """Install (or update to) the newest version the store offers for this Shelf. Returns the
         version. Raises StoreError saying what went wrong; the version that was there stays.
 
         `reuse`: when any version is already on the server, use it (someone else installed it:
-        nothing is downloaded). `turn_on`: a fresh install is turned on for the server (the
-        caller decides when it may be)."""
+        nothing is downloaded). `turn_on`: a fresh install is turned on for the server. Off unless
+        asked: the caller turns it on once its permissions are approved."""
         with self._lock:
             if reuse and self.installed(pid):
                 return self.installed(pid)
@@ -323,8 +323,10 @@ class Store:
         done = []
         if self.auto():
             for pid in self.updates():
+                if self.installed(pid) is None:
+                    continue  # removed since: an update never installs anything afresh
                 try:
-                    self.install(pid)
+                    self.install(pid, turn_on=False)  # never turns anything on (that needs approval)
                     done.append(pid)
                 except StoreError as e:
                     self.host.state.log(pid, "error", f"Couldn’t update by itself: {e}")
