@@ -430,6 +430,12 @@ class DevMode(BaseModel):
     on: bool
 
 
+class PluginPanelHideBody(BaseModel):
+    plugin: str = Field(..., max_length=100)
+    kind: str = Field(..., max_length=20)
+    hidden: bool
+
+
 class PluginScreenBody(BaseModel):
     id: int | None = None
     name: str | None = Field(None, max_length=300)
@@ -4450,17 +4456,42 @@ def create_app(cfg: Config, start_scanner: bool = True) -> FastAPI:
         return {"on": plugin_seams.screen_kinds(plugin_host, uid())}
 
     @app.post("/api/plugin-screens/{on}")
-    def plugin_screen_opened(on: str, body: PluginScreenBody):
-        """The person opened this page: an overlay from one of their plugins to play over it, or {}."""
-        if on not in ("album", "playlist", "artist"):
-            raise HTTPException(422, "Pages are album, playlist or artist")
+    def plugin_screen_opened(on: str, body: PluginScreenBody | None = None):
+        """The person opened this page (or Now Playing): an overlay from one of their plugins to play
+        over it (or nothing), and the panels to show on it."""
+        if on not in ("album", "playlist", "artist", "now_playing"):
+            raise HTTPException(422, "Pages are album, playlist, artist or now_playing")
         user_id = uid()
-        thing = {"album": lambda: plugin_lib.album(body.id, tracks=False),
-                 "playlist": lambda: plugin_lib.playlist_for(user_id, body.id),
-                 "artist": lambda: plugin_lib.artist(body.name) if body.name else None}[on]()
+        body = body or PluginScreenBody()
+        if on == "now_playing":
+            thing = {}
+        else:
+            thing = {"album": lambda: plugin_lib.album(body.id, tracks=False),
+                     "playlist": lambda: plugin_lib.playlist_for(user_id, body.id),
+                     "artist": lambda: plugin_lib.artist(body.name) if body.name else None}[on]()
         if thing is None:
             raise HTTPException(404, f"No such {on}")
-        return plugin_seams.screen_answer(plugin_host, user_id, on, thing)
+        answer = plugin_seams.screen_answer(plugin_host, user_id, on, thing) if on != "now_playing" else {}
+        answer["panels"] = plugin_seams.panel_answers(plugin_host, user_id, on, thing, lambda pid, page: _page_src(pid, page, user_id))
+        return answer
+
+    @app.get("/api/plugin-sidebar")
+    def plugin_sidebar():
+        """The sidebar entries of the plugins this person turned on (toolkit 1.4)."""
+        return plugin_seams.sidebar_entries(plugin_host, uid())
+
+    @app.get("/api/plugin-panels/hidden")
+    def plugin_panels_hidden():
+        return [{"plugin": p, "kind": k} for p, k in sorted(plugin_host.state.hidden(uid()))]
+
+    @app.put("/api/plugin-panels/hidden")
+    def plugin_panels_hide(body: PluginPanelHideBody):
+        if body.kind not in ("album", "playlist", "artist", "now_playing"):
+            raise HTTPException(422, "Panels are on album, playlist, artist or now_playing")
+        if plugin_host.get(body.plugin) is None:
+            raise HTTPException(404, "No such plugin")
+        plugin_host.state.hide(uid(), body.plugin, body.kind, body.hidden)
+        return {"ok": True}
 
     @app.post("/api/plugin-actions/{pid}/{action}")
     def run_plugin_action(pid: str, action: str, body: PluginActionBody):

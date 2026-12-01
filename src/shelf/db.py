@@ -201,6 +201,13 @@ CREATE TABLE IF NOT EXISTS plugin_grants (
     perms       TEXT NOT NULL DEFAULT '[]',   -- JSON list of permission names
     PRIMARY KEY (plugin, user_id)
 );
+-- Panels a person hid: one plugin's panels on one kind of screen.
+CREATE TABLE IF NOT EXISTS plugin_hidden (
+    user_id     INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    plugin      TEXT NOT NULL,
+    kind        TEXT NOT NULL,
+    PRIMARY KEY (user_id, plugin, kind)
+);
 CREATE TABLE IF NOT EXISTS plugin_store (
     plugin      TEXT NOT NULL,
     user_id     INTEGER NOT NULL DEFAULT 0,

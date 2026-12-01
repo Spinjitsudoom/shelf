@@ -167,11 +167,11 @@ def test_overlay_answer_dropped_without_permission(client):
     folder = client.app.state.cfg.data_dir / "plugins-dev" / "ovl"
     songs = client.get("/api/tracks/random?limit=2").json()
     pid = client.post("/api/playlists", json={"name": "N", "trackIds": [s["id"] for s in songs]}).json()["id"]
-    assert client.post("/api/plugin-screens/playlist", json={"id": pid}).json() == {"plugin": "ovl", "overlay": "o.html"}
+    assert client.post("/api/plugin-screens/playlist", json={"id": pid}).json() == {"plugin": "ovl", "overlay": "o.html", "panels": []}
     (folder / "plugin.toml").write_text((folder / "plugin.toml").read_text() + 'permissions = []\n')
     host.reload("ovl")
     assert host.get("ovl").error is None
-    assert client.post("/api/plugin-screens/playlist", json={"id": pid}).json() == {}
+    assert client.post("/api/plugin-screens/playlist", json={"id": pid}).json() == {"panels": []}
 
 
 def test_library_is_an_allow_list_and_playlist_is_bound_to_the_person():

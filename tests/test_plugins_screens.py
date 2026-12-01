@@ -56,14 +56,14 @@ def test_opening_a_playlist_plays_its_overlay(client):
     assert sam.get("/api/plugin-screens").json() == {"on": []}   # sam didn't turn it on
 
     pid = make_playlist(client, "Night drive")
-    assert client.post("/api/plugin-screens/playlist", json={"id": pid}).json() == {"plugin": "scr", "overlay": "o.html"}
+    assert client.post("/api/plugin-screens/playlist", json={"id": pid}).json() == {"plugin": "scr", "overlay": "o.html", "panels": []}
     assert client.app.state.plugins.state.store_get("scr", 1, "opened", None) == "Night drive"
 
     quiet = make_playlist(client, "Quiet")
-    assert client.post("/api/plugin-screens/playlist", json={"id": quiet}).json() == {}   # nothing for this one
+    assert client.post("/api/plugin-screens/playlist", json={"id": quiet}).json() == {"panels": []}   # nothing for this one
     artist = client.get("/api/tracks/random?limit=1").json()[0]["artist"]
-    assert client.post("/api/plugin-screens/artist", json={"name": artist}).json() == {}  # a page outside its folder: dropped
-    assert client.post("/api/plugin-screens/album", json={"id": 1}).json() == {}          # no hook for albums
+    assert client.post("/api/plugin-screens/artist", json={"name": artist}).json() == {"panels": []}  # a page outside its folder: dropped
+    assert client.post("/api/plugin-screens/album", json={"id": 1}).json() == {"panels": []}          # no hook for albums
 
 
 def test_only_what_the_person_may_see(client):
@@ -79,4 +79,4 @@ def test_a_broken_plugin_just_plays_nothing(client):
     login(client)
     install(client, "broken", BROKEN, people=(1,))
     pid = make_playlist(client, "Night drive")
-    assert client.post("/api/plugin-screens/playlist", json={"id": pid}).json() == {}
+    assert client.post("/api/plugin-screens/playlist", json={"id": pid}).json() == {"panels": []}
