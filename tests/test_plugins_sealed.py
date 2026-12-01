@@ -26,7 +26,7 @@ BARE = b"<p>bare</p>"
 APP_JS = b"console.log('<head>');\n"
 STYLE = b"body { color: red } /* <html> */\n"
 PNG = b"\x89PNG\r\n\x1a\n" + bytes(range(256))
-SCRIPT = '<script src="http://testserver/js/shelf-page.js"></script>'
+SCRIPT = '<script src="/js/shelf-page.js"></script>'  # relative: right behind a TLS-terminating proxy too
 
 
 def pages_plugin(client, id="flip", permissions=None):
@@ -184,6 +184,24 @@ def test_only_html_injected(client):
     assert index.headers["cache-control"] == "no-store"
     bare = anon.get(signed(client, "flip", "bare.html"))
     assert bare.text == SCRIPT + "<p>bare</p>"
+    # behind https proxies the request may look like http: the script address takes no scheme or host
+    assert '<script src="/js/shelf-page.js">' in index.text and "http://testserver/js/" not in index.text
+
+
+def test_csp_on_odd_answers(client):
+    """Range refusals and HEAD come from outside the route's own code: still sealed."""
+    login(client)
+    pages_plugin(client)
+    anon = TestClient(client.app)
+    link = signed(client, "flip", "app.js")
+    for headers, code in (({"Range": "bytes=99999-"}, 416), ({"Range": "bytes=abc"}, None), ({}, None)):
+        r = anon.get(link, headers=headers)
+        assert code is None or r.status_code == code, (headers, r.status_code)
+        assert r.headers["content-security-policy"].startswith("sandbox"), (headers, r.status_code)
+    for url in (link, signed(client, "flip", "index.html"), signed(client, "flip", "nope.html"),
+                link.replace("/~", "/~x"), "/plugins/flip/~bad/app.js"):
+        r = anon.head(url)
+        assert r.headers.get("content-security-policy", "").startswith("sandbox"), (url, r.status_code)
 
 
 def test_injection_places():

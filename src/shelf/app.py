@@ -538,6 +538,7 @@ class PasswordBody(BaseModel):
 # Who the request is from (set by the sign-in check for every /api/ request).
 CURRENT: ContextVar[User | None] = ContextVar("shelf_user", default=None)
 OPEN_PATHS = {"/api/session", "/api/login", "/api/setup", "/api/ping", "/api/session/claim"}
+_SIGNED_PAGE = re.compile(r"/plugins/[^/]+/~")  # a plugin page's signed link (plugins/pagesign.py)
 
 
 def me() -> User:
@@ -721,6 +722,8 @@ def create_app(cfg: Config, start_scanner: bool = True) -> FastAPI:
         # sites see only this server's address when Shelf links out (YouTube's player needs that much).
         response.headers.setdefault("X-Content-Type-Options", "nosniff")
         response.headers.setdefault("Referrer-Policy", "strict-origin-when-cross-origin")
+        if _SIGNED_PAGE.match(path):  # every answer under a signed page link is sealed, errors too
+            response.headers.setdefault("Content-Security-Policy", "sandbox")
         return response
 
     # ---------- session ----------
@@ -4964,9 +4967,9 @@ def create_app(cfg: Config, start_scanner: bool = True) -> FastAPI:
         headers = {"Content-Security-Policy": plugin_pagesign.csp(origin, pid, "network" in have),
                    "X-Content-Type-Options": "nosniff", "Referrer-Policy": "no-referrer"}
         if target.suffix.lower() in (".html", ".htm"):
-            tag = f'<script src="{origin}/js/shelf-page.js"></script>'.encode()
+            # Relative, so it follows the page's own scheme behind a TLS-terminating proxy.
             try:
-                body = plugin_pagesign.inject(target.read_bytes(), tag)
+                body = plugin_pagesign.inject(target.read_bytes(), b'<script src="/js/shelf-page.js"></script>')
             except OSError:
                 raise HTTPException(404, "No such page", headers=_sealed)
             return Response(body, media_type="text/html", headers=headers | {"Cache-Control": "no-store"})
