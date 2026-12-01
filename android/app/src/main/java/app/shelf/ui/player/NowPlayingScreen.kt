@@ -10,6 +10,7 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -76,7 +77,9 @@ fun NowPlayingScreen(state: PlayerUi, source: LibrarySource, player: PlayerConne
                      liked: Boolean = false, onLike: () -> Unit = {}, lyrics: (suspend (Int) -> app.shelf.data.Lyrics)? = null,
                      device: String? = null, onDevices: (() -> Unit)? = null,
                      sleep: app.shelf.playback.SleepState? = null, onSleep: (() -> Unit)? = null,
-                     video: (suspend (Int) -> app.shelf.data.VideoInfo)? = null, onVisualizer: (() -> Unit)? = null) {
+                     video: (suspend (Int) -> app.shelf.data.VideoInfo)? = null, onVisualizer: (() -> Unit)? = null,
+                     /** Plugins' panels (toolkit 1.4): below the controls, scrolled to past them. */
+                     panels: (@Composable () -> Unit)? = null) {
     val t = state.current ?: return onClose()
     // The album's own colour (the song doesn't carry it), fetched once per album.
     val color by produceState(fallbackColor(t.album), t.albumId) {
@@ -91,8 +94,8 @@ fun NowPlayingScreen(state: PlayerUi, source: LibrarySource, player: PlayerConne
     var showLyrics by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(false) }
     val cover = { tr: Track -> source.coverUrl(tr.albumId, tr.cover, 640) }
 
-    Column(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(color.copy(alpha = .85f), Shelf.colors.tray), endY = 2400f))
-        .statusBarsPadding().navigationBarsPadding().padding(horizontal = 22.dp)) {
+    val backdrop = Brush.verticalGradient(listOf(color.copy(alpha = .85f), Shelf.colors.tray), endY = 2400f)
+    val body: @Composable androidx.compose.foundation.layout.ColumnScope.() -> Unit = {
         Row(Modifier.fillMaxWidth().padding(top = 4.dp), verticalAlignment = Alignment.CenterVertically) {
             IconButton(onClick = onClose) { Icon(painterResource(R.drawable.ic_back), "Close", tint = Shelf.colors.ink, modifier = Modifier.rotate(-90f)) }
             Column(Modifier.weight(1f).clickable(enabled = state.context != null) { state.context?.let { onContext(it.route) } },
@@ -173,6 +176,17 @@ fun NowPlayingScreen(state: PlayerUi, source: LibrarySource, player: PlayerConne
             }
         }
         Spacer(Modifier.height(10.dp))
+    }
+    val inset = Modifier.statusBarsPadding().navigationBarsPadding().padding(horizontal = 22.dp)
+    if (panels == null) Column(Modifier.fillMaxSize().background(backdrop).then(inset), content = body)
+    else BoxWithConstraints(Modifier.fillMaxSize().background(backdrop)) {
+        // The player fills the screen as always; the panels are below it, a scroll away.
+        val screen = maxHeight
+        Column(Modifier.fillMaxSize().then(Modifier.verticalScroll(androidx.compose.foundation.rememberScrollState()))) {
+            Column(Modifier.fillMaxWidth().height(screen).then(inset), content = body)
+            panels()
+            Spacer(Modifier.navigationBarsPadding().height(16.dp))
+        }
     }
 
     if (queueOpen) {

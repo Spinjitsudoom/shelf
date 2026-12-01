@@ -1,7 +1,11 @@
 package app.shelf.ui.web
 
 import app.shelf.ui.Routes
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
+import okhttp3.HttpUrl.Companion.toHttpUrl
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -15,16 +19,41 @@ class PluginOverlayTest {
         assertEquals("plugins/x/index.html", Routes.pluginFile("x", ""))
     }
 
-    @Test fun theWrapperFramesThePageAndPassesDoneOn() {
-        val html = overlayWrapper("plugins/flip-side/overlay.html")
-        assertTrue(html.contains("""<iframe src="/plugins/flip-side/overlay.html""""))
-        assertTrue(html.contains("background:transparent"))
-        assertTrue(html.contains("e.data===\"shelf:overlay-done\")ShelfOverlay.done()"))
-        // only the framed page may end it
-        assertTrue(html.contains("e.source===document.querySelector(\"iframe\").contentWindow"))
+    @Test fun theFrameHostPageCarriesPluginPageSlotAndItem() {
+        val u = frameUrl("http://192.168.1.20:4533", "flip-side", "fx/a b.html", "panel", buildJsonObject { put("id", 3) }).toHttpUrl()
+        assertEquals("/plugin-frame.html", u.encodedPath)
+        assertEquals("flip-side", u.queryParameter("plugin"))
+        assertEquals("fx/a b.html", u.queryParameter("page"))
+        assertEquals("panel", u.queryParameter("slot"))
+        assertEquals("""{"id":3}""", u.queryParameter("item"))
+        val o = frameUrl("https://shelf.example/music/", "x", "", "overlay", null).toHttpUrl()
+        assertEquals("/music/plugin-frame.html", o.encodedPath)
+        assertEquals("index.html", o.queryParameter("page"))
+        assertEquals(null, o.queryParameter("item"))
     }
 
-    @Test fun aQuoteCantLeaveTheSrc() {
-        assertTrue(!overlayWrapper("plugins/x/a\"b.html").contains("a\"b"))
+    @Test fun theFrameNeverNavigatesAway() {
+        val s = "http://192.168.1.20:4533"
+        // the host page itself, and the plugin's own signed pages inside it
+        assertTrue(mayLoad(s, "flip-side", "$s/plugin-frame.html?plugin=flip-side&page=index.html&slot=page", mainFrame = true))
+        assertTrue(mayLoad(s, "flip-side", "$s/plugins/flip-side/~abc123/index.html", mainFrame = false))
+        assertTrue(mayLoad(s, "flip-side", "about:blank", mainFrame = false))
+        // the whole view away: anywhere else, even on the same server
+        assertFalse(mayLoad(s, "flip-side", "$s/plugins/flip-side/~abc123/index.html", mainFrame = true))
+        assertFalse(mayLoad(s, "flip-side", "$s/", mainFrame = true))
+        assertFalse(mayLoad(s, "flip-side", "https://evil.example/plugin-frame.html", mainFrame = true))
+        assertFalse(mayLoad(s, "flip-side", "about:blank", mainFrame = true))
+        // a frame to another site, another plugin, or Shelf's own pages
+        assertFalse(mayLoad(s, "flip-side", "https://evil.example/x.html", mainFrame = false))
+        assertFalse(mayLoad(s, "flip-side", "$s/plugins/other/~abc123/index.html", mainFrame = false))
+        assertFalse(mayLoad(s, "flip-side", "$s/plugins/flip-side/index.html", mainFrame = false))
+        assertFalse(mayLoad(s, "flip-side", "$s/api/me", mainFrame = false))
+        assertFalse(mayLoad(s, "flip-side", "http://192.168.1.20:9999/plugins/flip-side/~a/index.html", mainFrame = false))
+        assertFalse(mayLoad(s, "flip-side", "intent://x#Intent;end", mainFrame = false))
+        assertFalse(mayLoad(s, "flip-side", "javascript:alert(1)", mainFrame = false))
+        assertFalse(mayLoad(s, "flip-side", "not a url", mainFrame = false))
+        // under a path
+        assertTrue(mayLoad("https://h.example/music", "x", "https://h.example/music/plugin-frame.html?plugin=x", mainFrame = true))
+        assertFalse(mayLoad("https://h.example/music", "x", "https://h.example/plugin-frame.html?plugin=x", mainFrame = true))
     }
 }

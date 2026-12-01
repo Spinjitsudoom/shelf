@@ -40,6 +40,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
+import app.shelf.data.HiddenPanel
 import app.shelf.data.PluginField
 import app.shelf.data.PluginInfo
 import app.shelf.data.PluginPermission
@@ -65,9 +66,14 @@ fun PluginSettings(load: suspend () -> List<PluginInfo>, save: suspend (id: Stri
                    onPage: (id: String, page: String) -> Unit, say: (String) -> Unit = {}, address: (String) -> String = { it },
                    remove: suspend (id: String) -> Unit = {}, onStore: (() -> Unit)? = null,
                    /** Turn on and/or allow these permissions (the person said OK to what the server asked). */
-                   approve: suspend (id: String, on: Boolean?, names: List<String>) -> PluginInfo = { _, _, _ -> error("no") }) {
+                   approve: suspend (id: String, on: Boolean?, names: List<String>) -> PluginInfo = { _, _, _ -> error("no") },
+                   /** The panels this person hid ("Hide on albums"…), and showing one again. */
+                   hiddenPanels: suspend () -> List<HiddenPanel> = { emptyList() },
+                   showPanel: suspend (plugin: String, kind: String) -> Unit = { _, _ -> }) {
     var list by remember { mutableStateOf<List<PluginInfo>?>(null) }
+    var hidden by remember { mutableStateOf(emptyList<HiddenPanel>()) }
     val scope = rememberCoroutineScope()
+    LaunchedEffect(Unit) { hidden = runCatching { hiddenPanels() }.getOrDefault(emptyList()) }
     // The plugin being asked about, what it wants, and whether the person was turning it on (else: allowing more).
     var asking by remember { mutableStateOf<Triple<PluginInfo, List<PluginPermission>, Boolean>?>(null) }
     var failed by remember { mutableStateOf(false) }
@@ -113,7 +119,15 @@ fun PluginSettings(load: suspend () -> List<PluginInfo>, save: suspend (id: Stri
                     catch (e: ShelfError.PluginNeedsApproval) { asking = Triple(p, e.needs, true) }
                     catch (e: ShelfError) { say(e.message ?: "Couldn’t change that") }
                 }
-            }, onAllow = { asking = Triple(p, p.wants, false) }, onSave = { values ->
+            }, onAllow = { asking = Triple(p, p.wants, false) }, hidden = hidden.filter { it.plugin == p.id }.map { it.kind }, onShow = { kind ->
+                scope.launch {
+                    try {
+                        showPanel(p.id, kind)
+                        hidden = hidden.filterNot { it.plugin == p.id && it.kind == kind }
+                        say("${p.name} shows on ${app.shelf.ui.web.panelPlaces(kind)} again")
+                    } catch (e: ShelfError) { say(e.message ?: "Couldn’t change that") }
+                }
+            }, onSave = { values ->
                 scope.launch {
                     try { replace(save(p.id, null, values)); say("Saved") } catch (e: ShelfError) { say(e.message ?: "Couldn’t save that") }
                 }
@@ -134,7 +148,8 @@ private fun Tag(text: String) = Text(text, style = MaterialTheme.typography.labe
 @OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
 @Composable
 private fun PluginEntry(p: PluginInfo, address: (String) -> String, onSwitch: (Boolean) -> Unit, onSave: (Map<String, JsonElement>) -> Unit,
-                       onPage: (String) -> Unit, onRemove: () -> Unit, onAllow: () -> Unit = {}) {
+                       onPage: (String) -> Unit, onRemove: () -> Unit, onAllow: () -> Unit = {},
+                       hidden: List<String> = emptyList(), onShow: (kind: String) -> Unit = {}) {
     // Plugins from the store are each person's: installed in the store, removed here.
     val mine = p.source == "store" && !p.everyone
     Column(Modifier.padding(horizontal = 20.dp, vertical = 10.dp)) {
@@ -167,6 +182,17 @@ private fun PluginEntry(p: PluginInfo, address: (String) -> String, onSwitch: (B
                 modifier = Modifier.weight(1f).testTag("plugin-wants-${p.id}"))
             Spacer(Modifier.width(8.dp))
             OutlinedButton(onClick = onAllow, modifier = Modifier.testTag("plugin-allow-more-${p.id}")) { Text("Allow", color = Shelf.colors.ink) }
+        }
+        // Its panels hidden with "Hide on albums" (and the rest), kept on the server for every device.
+        hidden.forEach { kind ->
+            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = 6.dp)) {
+                Text("Hidden on ${app.shelf.ui.web.panelPlaces(kind)}", style = MaterialTheme.typography.bodySmall, color = Shelf.colors.ink2,
+                    modifier = Modifier.weight(1f))
+                Spacer(Modifier.width(8.dp))
+                OutlinedButton(onClick = { onShow(kind) }, modifier = Modifier.testTag("plugin-show-${p.id}-$kind")) {
+                    Text("Show again", color = Shelf.colors.ink)
+                }
+            }
         }
         if (mine && p.theme) Text("Pick it in Settings → Display.", style = MaterialTheme.typography.bodySmall, color = Shelf.colors.ink2,
             modifier = Modifier.padding(top = 6.dp))

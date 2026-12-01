@@ -1,0 +1,242 @@
+package app.shelf.ui.web
+
+import android.annotation.SuppressLint
+import android.graphics.Color
+import android.view.ViewGroup
+import android.webkit.CookieManager
+import android.webkit.WebResourceRequest
+import android.webkit.WebView
+import android.webkit.WebViewClient
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.compositionLocalOf
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.layout.boundsInWindow
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.viewinterop.AndroidView
+import app.shelf.R
+import app.shelf.data.PluginPanel
+import app.shelf.ui.theme.Shelf
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.emptyFlow
+import kotlinx.serialization.json.JsonObject
+import okhttp3.HttpUrl
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
+
+/** Panels start this tall (dp, which is a page's CSS px), grow with their page up to [PANEL_MAX_SHARE] of the screen. */
+const val PANEL_START_DP = 160
+const val PANEL_MAX_SHARE = 0.6f
+/** At most this many panels on one screen, in plugin-name order (the server sends them so). */
+const val MAX_PANELS = 3
+
+/** The server's address with a path that ends in "/" (so relative addresses resolve under it). */
+private fun base(server: String): HttpUrl? = server.trim().let { if (it.endsWith("/")) it else "$it/" }.toHttpUrlOrNull()
+
+/** The frame host page for one of a plugin's pages: `plugin-frame.html?plugin=…&page=…&slot=…&item=…` on the server. */
+fun frameUrl(server: String, plugin: String, page: String, slot: String, item: JsonObject?): String {
+    val b = base(server) ?: return "about:blank"
+    return b.newBuilder().addPathSegment("plugin-frame.html")
+        .addQueryParameter("plugin", plugin)
+        .addQueryParameter("page", page.trimStart('/').ifBlank { "index.html" })
+        .addQueryParameter("slot", slot)
+        .apply { if (item != null) addQueryParameter("item", item.toString()) }
+        .build().toString()
+}
+
+/**
+ * Whether a frame may go to `url`. The whole view stays on the frame host page; the frame inside it
+ * may only hold this plugin's own signed pages (`/plugins/<id>/~<sig>/…`) or a blank page. Nothing
+ * from another site, another plugin or the rest of Shelf.
+ */
+fun mayLoad(server: String, plugin: String, url: String, mainFrame: Boolean): Boolean {
+    if (!mainFrame && (url == "about:blank" || url == "about:srcdoc")) return true
+    val b = base(server) ?: return false
+    val u = url.toHttpUrlOrNull() ?: return false
+    if (u.scheme != b.scheme || u.host != b.host || u.port != b.port) return false
+    if (mainFrame) return u.encodedPath == b.encodedPath + "plugin-frame.html"
+    val own = b.newBuilder().addPathSegment("plugins").addPathSegment(plugin).build().encodedPath + "/~"
+    return u.encodedPath.startsWith(own) && ".." !in u.pathSegments
+}
+
+/** An event for the frames: its name (song, state) and data. */
+data class HostEvent(val event: String, val data: JsonObject)
+
+/** What plugin frames need from the app around them. */
+class PluginFrames(
+    val server: String,
+    val token: String?,
+    /** The app's side of `ShelfHost` for one plugin's frame; `onClose` is what `shelf.close()` does there. */
+    val host: (plugin: String, onClose: () -> Unit) -> ShelfHostActions,
+    /** The player's song and state events, for every open frame. */
+    val events: Flow<HostEvent> = emptyFlow(),
+    /** The panels on a screen, by [panelKey]: filled when the screen opens. */
+    val panels: (key: String) -> List<PluginPanel> = { emptyList() },
+    /** Plugins' names, by id, for the panels' headers. */
+    val names: Map<String, String> = emptyMap(),
+    /** Hide a plugin's panel on every page of this kind. */
+    val hide: (plugin: String, kind: String) -> Unit = { _, _ -> },
+)
+
+val LocalPluginFrames = compositionLocalOf<PluginFrames?> { null }
+
+/** The key a screen's panels are kept under: "album:3", "playlist:7", "artist:Kate Bush", "now_playing". */
+fun panelKey(kind: String, id: Int? = null, name: String? = null): String = when {
+    id != null -> "$kind:$id"
+    name != null -> "$kind:$name"
+    else -> kind
+}
+
+/** Sets up a WebView to hold a sealed frame host page: signed in, no file access, never navigating away. */
+@SuppressLint("SetJavaScriptEnabled", "JavascriptInterface")
+internal fun sealFrame(web: WebView, server: String, token: String?, plugin: String, bridge: ShelfHostBridge, onLoaded: () -> Unit = {}) {
+    if (token != null) {
+        CookieManager.getInstance().setCookie(server, "shelf_session=$token; path=/")
+        CookieManager.getInstance().flush()
+    }
+    // Like the other web pages: inspectable from a computer (chrome://inspect) when something breaks.
+    WebView.setWebContentsDebuggingEnabled(true)
+    web.settings.javaScriptEnabled = true
+    web.settings.domStorageEnabled = true
+    web.settings.mediaPlaybackRequiresUserGesture = false
+    web.settings.allowFileAccess = false
+    web.settings.allowContentAccess = false
+    web.settings.setSupportMultipleWindows(false)
+    web.setBackgroundColor(Color.TRANSPARENT)
+    web.addJavascriptInterface(bridge, "ShelfHost")
+    web.webViewClient = object : WebViewClient() {
+        override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean =
+            !mayLoad(server, plugin, request.url.toString(), request.isForMainFrame)
+
+        override fun onPageFinished(view: WebView, url: String) { if (mayLoad(server, plugin, url, true)) onLoaded() }
+    }
+    web.webChromeClient = object : android.webkit.WebChromeClient() {
+        override fun onConsoleMessage(m: android.webkit.ConsoleMessage): Boolean {
+            if (m.messageLevel() == android.webkit.ConsoleMessage.MessageLevel.ERROR)
+                android.util.Log.w("ShelfPlugin", "$plugin: ${m.message()} (${m.sourceId()}:${m.lineNumber()})")
+            return true
+        }
+    }
+}
+
+/**
+ * One of a plugin's pages, sealed: a WebView on the server's frame host page, which holds the page in
+ * a sandboxed frame and talks to the app through `ShelfHost` ([host]). `slot` is page, panel or
+ * overlay; `item` is what a panel is about ({"id": 3}, {"name": "Kate Bush"}). The page's own height
+ * requests come to [onHeight] (CSS px, which are dp here). The player's events reach it from
+ * [PluginFrames.events], and the app's colours whenever they change.
+ */
+@Composable
+fun PluginFrame(server: String, token: String?, plugin: String, page: String, slot: String, item: JsonObject?,
+                host: ShelfHostActions, modifier: Modifier = Modifier, onHeight: (Int) -> Unit = {}) {
+    val current by rememberUpdatedState(host)
+    val height by rememberUpdatedState(onHeight)
+    val events = LocalPluginFrames.current?.events
+    val colors = Shelf.colors
+    val theme by rememberUpdatedState(themeJson(colors))
+    var web by remember { mutableStateOf<WebView?>(null) }
+    var loaded by remember { mutableIntStateOf(0) }
+    val url = remember(server, plugin, page, slot, item) { frameUrl(server, plugin, page, slot, item) }
+    key(url) {
+        AndroidView(
+            modifier = modifier,
+            factory = { ctx ->
+                WebView(ctx).apply {
+                    // Without this the WebView is "wrap content" and gives the page a 0 px tall window.
+                    layoutParams = ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
+                    sealFrame(this, server, token, plugin, ShelfHostBridge(ForwardingHost { current }, onResize = { height(it) }),
+                        onLoaded = { loaded++ })
+                    loadUrl(url)
+                    web = this
+                }
+            },
+            onRelease = { it.destroy(); if (web === it) web = null },
+        )
+    }
+    // The colours: once the host page is up, and again when they change.
+    LaunchedEffect(web, loaded, colors) { if (loaded > 0) web?.evaluateJavascript(emitJs("theme", theme), null) }
+    LaunchedEffect(web, events) {
+        val w = web ?: return@LaunchedEffect
+        events?.collect { e -> w.evaluateJavascript(emitJs(e.event, e.data), null) }
+    }
+}
+
+/**
+ * The panels plugins show on a screen (album, playlist, artist, now_playing), each under a small header
+ * with its plugin's name and a ⋯ menu to hide it on every page of this kind. A panel's page loads only
+ * once it's been on screen; it starts [PANEL_START_DP] tall and follows its page's height, up to
+ * [PANEL_MAX_SHARE] of the screen. A page that asks for no height (or closes) leaves no gap.
+ */
+@Composable
+fun PluginPanels(kind: String, item: JsonObject?, panels: List<PluginPanel>, modifier: Modifier = Modifier) {
+    val frames = LocalPluginFrames.current ?: return
+    if (panels.isEmpty()) return
+    Column(modifier.fillMaxWidth()) {
+        panels.take(MAX_PANELS).forEach { p -> key(p.plugin, p.page) { Panel(frames, kind, item, p) } }
+    }
+}
+
+/** A screen's panels as the app found them when it opened ([PluginFrames.panels]). */
+@Composable
+fun ScreenPanels(kind: String, id: Int? = null, name: String? = null) {
+    val frames = LocalPluginFrames.current ?: return
+    val item = when {
+        id != null -> kotlinx.serialization.json.buildJsonObject { put("id", kotlinx.serialization.json.JsonPrimitive(id)) }
+        name != null -> kotlinx.serialization.json.buildJsonObject { put("name", kotlinx.serialization.json.JsonPrimitive(name)) }
+        else -> null
+    }
+    PluginPanels(kind, item, frames.panels(panelKey(kind, id, name)))
+}
+
+@Composable
+private fun Panel(frames: PluginFrames, kind: String, item: JsonObject?, p: PluginPanel) {
+    var seen by remember { mutableStateOf(false) }
+    var closed by remember { mutableStateOf(false) }
+    var px by remember { mutableIntStateOf(PANEL_START_DP) }
+    var menu by remember { mutableStateOf(false) }
+    if (closed) return
+    val most = (LocalConfiguration.current.screenHeightDp * PANEL_MAX_SHARE).toInt()
+    val tall = px.coerceIn(0, most)
+    Column(Modifier.fillMaxWidth().testTag("plugin-panel-${p.plugin}")) {
+        if (tall > 0) Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 4.dp, top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+            val name = frames.names[p.plugin] ?: p.plugin
+            Text(if (p.title.isNotBlank() && p.title != name) "$name · ${p.title}" else name, style = MaterialTheme.typography.labelLarge,
+                color = Shelf.colors.ink2, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+            Box {
+                IconButton(onClick = { menu = true }) { Icon(painterResource(R.drawable.ic_more), "More", tint = Shelf.colors.ink2) }
+                DropdownMenu(menu, { menu = false }, containerColor = Shelf.colors.sleeve) {
+                    DropdownMenuItem({ Text(hideLabel(kind)) }, { menu = false; frames.hide(p.plugin, kind) })
+                }
+            }
+        }
+        Box(Modifier.fillMaxWidth().height(tall.dp).onGloballyPositioned { if (!seen && it.boundsInWindow().height > 0f) seen = true }) {
+            if (seen) PluginFrame(frames.server, frames.token, p.plugin, p.page, "panel", item,
+                host = frames.host(p.plugin) { closed = true }, modifier = Modifier.fillMaxWidth().height(tall.dp),
+                onHeight = { px = it })
+        }
+    }
+}

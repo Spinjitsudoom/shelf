@@ -64,6 +64,8 @@ fun TrackListPage(
     between: (@Composable (Int) -> Unit)? = null,
     /** Shown before song i (and with i = the song count, at the end): an imported playlist's missing songs. */
     gaps: (@Composable (Int) -> Unit)? = null,
+    /** Below the header, above the songs: plugins' panels (toolkit 1.4). */
+    panels: (@Composable () -> Unit)? = null,
 ) {
     val discs = numbered && tracks.map { it.discNo ?: 1 }.distinct().size > 1
     Box(Modifier.fillMaxSize()) {
@@ -91,6 +93,7 @@ fun TrackListPage(
                     }
                 }
             }
+            if (panels != null) item(key = "plugin-panels") { panels() }
             if (tracks.isEmpty() && gaps != null) item { gaps(0) }
             else if (tracks.isEmpty()) item {
                 Text("No songs here yet.", style = MaterialTheme.typography.bodyMedium, color = Shelf.colors.ink2, modifier = Modifier.padding(20.dp))

@@ -53,6 +53,7 @@ fun AlbumScreen(id: Int, source: LibrarySource, onPlay: OnPlay, onArtist: (Strin
                 app.shelf.ui.common.ShareLinkButton("album", a.id, a.title, a.artist)
                 app.shelf.ui.common.PluginActionsButton("album", id = a.id)
             },
+            panels = { app.shelf.ui.web.ScreenPanels("album", id = id) },
         )
     }
 }
@@ -118,6 +119,7 @@ fun PlaylistScreen(id: Int, source: LibrarySource, onPlay: OnPlay, onBack: () ->
                     }
                 }
             },
+            panels = { app.shelf.ui.web.ScreenPanels("playlist", id = id) },
         )
         picking?.let { i ->
             val cur = p.tracks.getOrNull(i); val nxt = p.tracks.getOrNull(i + 1)

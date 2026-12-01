@@ -1,6 +1,8 @@
 package app.shelf.data
 
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.DeserializationStrategy
 import kotlinx.serialization.builtins.ListSerializer
@@ -109,11 +111,49 @@ class ShelfApi(private val base: HttpUrl, private val tokenProvider: () -> Strin
     /** Which pages (album, playlist, artist) a plugin wants to hear about when they open (toolkit 1.3). */
     suspend fun pluginScreens(): List<String> = orNone(emptyList()) { call("api/plugin-screens", PluginScreens.serializer()).on }
 
-    /** A page just opened: the overlay a plugin answers with, if any. */
+    /** A page (album, playlist, artist) or Now Playing ("now_playing", no id or name) just opened: the overlay a
+     * plugin answers with, if any, and the panels to show on it. */
     suspend fun pluginScreenOpened(on: String, id: Int? = null, name: String? = null): PluginScreenAnswer {
         val body = buildJsonObject { if (id != null) put("id", id); if (name != null) put("name", name) }
         return call(url("api/plugin-screens").newBuilder().addPathSegment(on).build(), PluginScreenAnswer.serializer(),
             body.toString().toRequestBody(JSON))
+    }
+
+    /** The plugins' entries among the Library's places (toolkit 1.4; none from an older server). */
+    suspend fun pluginSidebar(): List<PluginSidebarEntry> =
+        orNone(emptyList()) { call("api/plugin-sidebar", ListSerializer(PluginSidebarEntry.serializer())) }
+
+    /** The panels this person hid, by plugin and kind of page. */
+    suspend fun hiddenPanels(): List<HiddenPanel> =
+        orNone(emptyList()) { call("api/plugin-panels/hidden", ListSerializer(HiddenPanel.serializer())) }
+
+    /** Hide a plugin's panel on every page of this kind (or show it again), on every device. */
+    suspend fun hidePanel(plugin: String, kind: String, hidden: Boolean) =
+        send("PUT", "api/plugin-panels/hidden", buildJsonObject { put("plugin", plugin); put("kind", kind); put("hidden", hidden) }.toString())
+
+    /** What one of a plugin's pages may do for this person (its permissions), as its frame host page sees it. */
+    suspend fun pluginFrame(plugin: String, page: String = "index.html"): PluginFrameInfo =
+        call(url("api/plugin-frames").newBuilder().addPathSegment(plugin).addQueryParameter("page", page).build(),
+            PluginFrameInfo.serializer(), method = "GET")
+
+    /**
+     * Songs by id, in the order asked (a plugin page's play and queue), leaving out ones the server doesn't know.
+     * The server has no lookup by id, so each comes from the head of its own song radio (the seed is first there);
+     * a few at a time, and at most 100.
+     */
+    suspend fun songs(ids: List<Int>): List<Track> = kotlinx.coroutines.coroutineScope {
+        val gate = kotlinx.coroutines.sync.Semaphore(4)
+        val found = ids.distinct().take(100).map { id ->
+            id to async {
+                gate.withPermit {
+                    try {
+                        call(url("api/radio").newBuilder().addQueryParameter("track", "$id").addQueryParameter("limit", "5").build(),
+                            MixDetail.serializer(), method = "GET").tracks.firstOrNull { it.id == id }
+                    } catch (e: ShelfError.Server) { null }
+                }
+            }
+        }.associate { (id, job) -> id to job.await() }
+        ids.mapNotNull { found[it] }
     }
 
     suspend fun runPluginAction(plugin: String, action: String, on: String, id: Int? = null, name: String? = null): PluginActionResult {

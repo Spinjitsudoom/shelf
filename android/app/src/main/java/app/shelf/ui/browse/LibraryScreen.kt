@@ -63,7 +63,10 @@ fun LibraryScreen(source: LibrarySource, onFavourites: () -> Unit, onPlaylist: (
                   signedOut: SignedOutHandler, onNewPlaylist: ((String) -> Unit)? = null,
                   onMakePlaylist: (suspend (String) -> String?)? = null, onImport: (() -> Unit)? = null,
                   podcasts: (suspend () -> app.shelf.data.PodcastsHome)? = null, onShow: (Int) -> Unit = {}, onFindPodcasts: (() -> Unit)? = null,
-                  onEpisodes: (() -> Unit)? = null) {
+                  onEpisodes: (() -> Unit)? = null,
+                  /** Plugins' entries among the places (toolkit 1.4): each opens its page. */
+                  pluginPlaces: List<app.shelf.data.PluginSidebarEntry> = emptyList(),
+                  onPluginPlace: (app.shelf.data.PluginSidebarEntry) -> Unit = {}) {
     val shows = podcasts
     var naming by rememberSaveable { mutableStateOf(false) }
     var making by rememberSaveable { mutableStateOf(false) }
@@ -145,6 +148,13 @@ fun LibraryScreen(source: LibrarySource, onFavourites: () -> Unit, onPlaylist: (
                 }
                 item { LibraryRow("Favourites", "Playlist", onFavourites) { FavouritesCover() } }
                 if (filter == null && yourEpisodes) item { yourEpisodesRow() }
+                if (filter == null) items(pluginPlaces, key = { "x${it.plugin}/${it.page}" }) { e ->
+                    LibraryRow(e.title.ifBlank { e.name.ifBlank { e.plugin } }, "Plugin", { onPluginPlace(e) }) {
+                        Box(Modifier.fillMaxSize().background(Theme.colors.sleeve), contentAlignment = Alignment.Center) {
+                            androidx.compose.material3.Icon(androidx.compose.ui.res.painterResource(app.shelf.R.drawable.ic_sparkle), null, tint = Theme.colors.ink)
+                        }
+                    }
+                }
                 items(d.playlists, key = { "p${it.id}" }) { p ->
                     LibraryRow(p.name, "Playlist, ${plural(p.trackCount, "song")}", { onPlaylist(p.id) }) {
                         MosaicCover(p.covers.mapNotNull { source.coverUrl(it.albumId, it.cover, 160) }, p.name, albumColor(null, p.name))

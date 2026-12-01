@@ -142,7 +142,8 @@ fun SettingsScreen(container: AppContainer, appVersion: String, onChangeServer: 
                 save = { id, on, values -> a!!.setMyPlugin(id, on, values).also { if (on != null) menus.refresh() } },
                 approve = { id, on, names -> a!!.setMyPlugin(id, on, approve = names).also { menus.refresh() } },
                 onPage = onPluginPage, say = say, address = { path -> a?.address(path) ?: path },
-                remove = { id -> a!!.dropPlugin(id); menus.refresh() }, onStore = onStore.takeIf { a != null })
+                remove = { id -> a!!.dropPlugin(id); menus.refresh() }, onStore = onStore.takeIf { a != null },
+                hiddenPanels = { a?.hiddenPanels() ?: emptyList() }, showPanel = { plugin, kind -> a!!.hidePanel(plugin, kind, false) })
         }
         item { Section("About") }
         item {
