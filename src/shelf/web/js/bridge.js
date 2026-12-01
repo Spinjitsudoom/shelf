@@ -21,10 +21,13 @@
 
 const VERSION = "1.4";
 const PER_SECOND = 20;     // calls one frame may make in a second
-const PLAY_GAP = 1000;     // ms between plays
-const HELLO_WAIT = 3000;   // ms a loaded document has to say hello
+const PLAY_GAP = 1000;     // ms between plays, across all of one plugin's frames
+const HELLO_WAIT = 3000;   // ms a loaded frame has to have said hello, and that its page loaded
+const STABLE = 10000;      // ms a page has to stay put before it may be shown again twice more
+const COVER_AGE = 50 * 60 * 1000; // cover links are signed for an hour: fetch a new signature before that
+const LINK_GAP = 2000;     // ms after one "Open …?" question before another
 const MAX_SONGS = 500;
-const METHODS = ["GET", "POST", "PUT", "PATCH", "DELETE", "HEAD"];
+const METHODS = ["GET", "POST", "PUT", "PATCH", "DELETE"];
 // What each guarded call needs. Everything else is always allowed.
 const GUARDED = {
   play: "playback", queue: "playback", pause: "playback", resume: "playback", next: "playback",
@@ -36,6 +39,9 @@ const GUARDED = {
 const enc = encodeURIComponent;
 const refusal = (plugin, name) => `${plugin} needs the "${name}" permission: add it to plugin.toml`;
 const isId = (x) => Number.isSafeInteger(x) && x > 0;
+
+const lastPlay = new Map(); // plugin -> when it last played (performance.now)
+let asking = false, askedAt = -Infinity; // an "Open …?" question, for every frame
 
 let defaultAdapter = null;
 /** The adapter frames use when the caller doesn't pass one (the web app sets webAdapter at start). */
@@ -64,9 +70,11 @@ function channel() {
   return [...crypto.getRandomValues(new Uint8Array(16))].map((b) => b.toString(16).padStart(2, "0")).join("");
 }
 
-/** One of the plugin's own addresses, /api/plugins/<id>/<path>; nothing that could lead elsewhere. */
+/** One of the plugin's own routes. Pages write /api/plugins/<id>/<path>; the bridge sends them to
+ *  /api/plugin-routes/<id>/<path>, which runs the plugin's routes and nothing else (Shelf's own
+ *  /api/plugins/<id>/me and /api/plugins/store/… are out of reach), and never outside it. */
 function ownUrl(plugin, path) {
-  const base = new URL(`api/plugins/${enc(plugin)}/`, document.baseURI);
+  const base = new URL(`api/plugin-routes/${enc(plugin)}/`, document.baseURI);
   const raw = String(path ?? "").replace(/^\/+/, "");
   if (raw.includes("\\")) throw new Error("Not one of this plugin's addresses");
   const url = new URL(raw, base);
@@ -114,13 +122,20 @@ function target(plugin, t) {
   throw new Error("open takes {album}, {playlist}, {artist} or {page}");
 }
 
+/** One "Open …?" question at a time, and not again straight after: a page can't nag. */
+async function askToOpen(open, url) {
+  if (asking || performance.now() - askedAt < LINK_GAP) throw new Error("Wait a moment before opening another link");
+  asking = true;
+  try { return await open(url); } finally { asking = false; askedAt = performance.now(); }
+}
+
 function webOpenLink(url) {
   if (!confirm(`Open ${url.host}?`)) return false;
   window.open(url.href, "_blank", "noopener");
   return true;
 }
 
-const REMOUNTS = 2; // a full page that keeps leaving is shown again this often, then closed
+const REMOUNTS = 2; // a full page that keeps leaving is shown again at most this often in a row, then closed
 
 /**
  * Show one of a plugin's pages, sealed, in `container`, and answer its bridge calls.
@@ -132,7 +147,8 @@ const REMOUNTS = 2; // a full page that keeps leaving is shown again this often,
  *
  * The frame gets one document. If it loads another (the page sent it elsewhere, wherever to), or
  * says hello a second time, Shelf reports it ("left Shelf") and takes the frame away: a full page
- * is shown again from a fresh signed link, an overlay or panel is closed.
+ * is shown again from a fresh signed link (at most twice in a row; a page that then stays put for
+ * 10 s starts afresh), an overlay or panel is closed.
  */
 export async function mountPluginFrame(container, options = {}) {
   let current = null, closed = false, remounts = 0;
@@ -141,7 +157,7 @@ export async function mountPluginFrame(container, options = {}) {
     destroy() { closed = true; current?.destroy(); },
   };
   async function show() {
-    const m = await mountOnce(container, options, gone);
+    const m = await mountOnce(container, options, gone, () => { remounts = 0; });
     if (closed) { m.destroy(); return; }
     current = m;
     handle.frame = m.frame;
@@ -163,16 +179,17 @@ export async function mountPluginFrame(container, options = {}) {
 }
 
 async function mountOnce(container, { plugin, page = "index.html", slot = "page", item = null, kind = null,
-                                      adapter = defaultAdapter, onClose = null, onResize = null } = {}, gone) {
-  const info = await apiJson("GET", `plugin-frames/${enc(plugin)}?page=${enc(page)}`);
+                                      adapter = defaultAdapter, onClose = null, onResize = null } = {}, gone, stable) {
+  const frameInfo = () => apiJson("GET", `plugin-frames/${enc(plugin)}?page=${enc(page)}`);
+  let info = await frameInfo();
+  let infoAt = Date.now();
   let perms = new Set(info.permissions || []);
   let missing = info.missing || [];
   const ch = channel();
   const declined = new Set();   // asked and said no to, while this frame is open
   const pending = new Map();    // permission -> calls waiting for Allow
   const times = [];
-  let lastPlay = -Infinity;
-  let hellos = 0, loads = 0, dead = false, watchdog = 0, bar = null, unsubscribe = null;
+  let hellos = 0, loads = 0, loaded = false, dead = false, watchdog = 0, steady = 0, bar = null, unsubscribe = null;
   let port = null; // the page's own port, from its hello: calls and answers go over it only
 
   const frame = document.createElement("iframe");
@@ -213,7 +230,10 @@ async function mountOnce(container, { plugin, page = "index.html", slot = "page"
     allow.className = "btn btn-small btn-primary";
     allow.dataset.allow = "";
     allow.textContent = "Allow";
-    allow.addEventListener("click", () => allowNow(names));
+    allow.addEventListener("click", async () => {
+      allow.disabled = true; // one question at a time
+      try { await allowNow(names); } finally { allow.disabled = false; }
+    });
     const no = document.createElement("button");
     no.type = "button";
     no.className = "btn btn-small";
@@ -341,14 +361,19 @@ async function mountOnce(container, { plugin, page = "index.html", slot = "page"
       let url;
       try { url = new URL(String(link)); } catch { throw new Error("openLink takes a full https:// or http:// address"); }
       if (url.protocol !== "https:" && url.protocol !== "http:") throw new Error("openLink takes a full https:// or http:// address");
-      return !!(await (adapter?.openLink ? adapter.openLink(url.href) : webOpenLink(url)));
+      return !!(await askToOpen(adapter?.openLink ? (u) => adapter.openLink(u.href) : webOpenLink, url));
     },
     message(text) { adapter?.message?.(String(text ?? "").slice(0, 300)); },
     close() { adapter?.close?.(); onClose?.(); },
-    cover(what) {
+    async cover(what) {
       const kind = what?.album != null ? "album" : what?.song != null ? "song" : null;
       const id = kind && what[kind];
       if (!isId(id)) throw new Error("cover takes {album: id} or {song: id}");
+      if (Date.now() - infoAt > COVER_AGE) { // a panel open for a long time: a new signature first
+        const fresh = await frameInfo();
+        info = { ...info, coverSig: fresh.coverSig };
+        infoAt = Date.now();
+      }
       const url = new URL(`api/plugin-covers/${kind}/${id}`, document.baseURI);
       url.searchParams.set("plugin", plugin);
       url.searchParams.set("sig", info.coverSig);
@@ -372,8 +397,8 @@ async function mountOnce(container, { plugin, page = "index.html", slot = "page"
     while (times.length && now - times[0] >= 1000) times.shift();
     if (times.length >= PER_SECOND) return true;
     if (call === "play") {
-      if (now - lastPlay < PLAY_GAP) return true;
-      lastPlay = now;
+      if (now - (lastPlay.get(plugin) ?? -Infinity) < PLAY_GAP) return true;
+      lastPlay.set(plugin, now);
     }
     times.push(now);
     return false;
@@ -404,11 +429,13 @@ async function mountOnce(container, { plugin, page = "index.html", slot = "page"
     port = e.ports[0];
     port.onmessage = onCall;
     welcome();
+    steady = setTimeout(() => { if (!dead) stable?.(); }, STABLE);
   };
   const onCall = (e) => {
     const d = e.data;
-    if (dead || !d || typeof d !== "object" || d.shelf !== 1) return;
-    if (d.ch !== ch || typeof d.call !== "string" || !Number.isSafeInteger(d.id)) return;
+    if (dead || !d || typeof d !== "object" || d.shelf !== 1 || d.ch !== ch) return;
+    if (d.loaded === true) { loaded = true; return; } // its own document finished loading
+    if (typeof d.call !== "string" || !Number.isSafeInteger(d.id)) return;
     answer(d.id, d.call, Array.isArray(d.args) ? d.args : []);
   };
 
@@ -420,16 +447,23 @@ async function mountOnce(container, { plugin, page = "index.html", slot = "page"
     destroy();
     gone?.(info.name || plugin);
   }
+  // The frame's first load must be its page's (which said hello and, over its port, that it
+  // loaded): a page that sends its frame elsewhere before it has finished loading is caught too.
   const onLoad = () => {
     loads++;
     if (loads > 1) { left("loaded another address"); return; }
-    watchdog = setTimeout(() => { if (!hellos) left("loaded without Shelf's bridge"); }, HELLO_WAIT);
+    if (loaded) return;
+    watchdog = setTimeout(() => {
+      if (!hellos) left("loaded without Shelf's bridge");
+      else if (!loaded) left("loaded another address before it finished loading");
+    }, HELLO_WAIT);
   };
 
   function destroy() {
     if (dead) return;
     dead = true;
     clearTimeout(watchdog);
+    clearTimeout(steady);
     window.removeEventListener("message", onMessage);
     frame.removeEventListener("load", onLoad);
     try { unsubscribe?.(); } catch { /* already gone */ }

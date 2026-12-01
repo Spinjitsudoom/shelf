@@ -356,3 +356,52 @@ def test_signed_page_files_load_from_a_sealed_page(client):
     page = TestClient(client.app).get(src.replace("index.html", "app.js"), headers={"Origin": "null"})
     assert page.status_code == 200 and page.headers["access-control-allow-origin"] == "*"
     assert "credentials" not in str(page.headers).lower()
+
+
+# ---- the bridge's way to a plugin's own routes, and only those (task 11, fix round 2) ----
+
+ROUTES = '''
+from shelf.plugins import Plugin
+plugin = Plugin()
+
+@plugin.route("GET", "/ping")
+def ping(ctx, request):
+    return {"pong": True, "query": request["query"]}
+
+@plugin.route("POST", "/echo/{word}")
+def echo(ctx, request, word):
+    return {"word": word, "got": request["json"]}
+
+@plugin.route("PUT", "/me")
+def mine(ctx, request):
+    return {"plugin's own": "me"}
+'''
+
+
+def test_plugin_routes_reach_only_plugin_routes(client):
+    login(client)
+    host = install(client, "routed", ROUTES)
+    (host.get("routed").folder / "plugin.toml").write_text(
+        'id = "routed"\nname = "routed"\nversion = "1.0.0"\nauthor = "t"\ntoolkit = ">=1.0, <2"\npermissions = ["history", "playback"]\n')
+    host.reload("routed")
+    host.state.grant("routed", 1, ["history"])
+    assert client.get("/api/plugin-routes/routed/ping?x=1").json() == {"pong": True, "query": {"x": "1"}}
+    assert client.post("/api/plugin-routes/routed/echo/hi", json={"a": 1}).json() == {"word": "hi", "got": {"a": 1}}
+    # Shelf's own PUT /api/plugins/<id>/me (turn on, approve, settings) is never reached this way
+    r = client.put("/api/plugin-routes/routed/me", json={"on": True, "approve": ["playback"]})
+    assert r.status_code == 200 and r.json() == {"plugin's own": "me"}
+    r = client.put("/api/plugin-routes/routed/%6De", json={"approve": ["playback"]})
+    assert r.json() == {"plugin's own": "me"}
+    assert host.state.granted("routed", 1) == frozenset({"history"})  # nothing approved
+    assert client.get("/api/plugin-routes/routed/nope").status_code == 404
+    assert client.delete("/api/plugin-routes/routed/ping").status_code == 404
+    # a plugin without a /me route: 404, not the host's endpoint
+    install(client, "plain", "from shelf.plugins import Plugin\nplugin = Plugin()\n@plugin.route('GET', '/x')\ndef x(ctx, r):\n    return 1\n")
+    assert client.put("/api/plugin-routes/plain/me", json={"on": False}).status_code == 404
+    assert host.state.person("plain", 1)[0] is True
+    # the same people may use it as through /api/plugins/<id>/…
+    assert TestClient(client.app).get("/api/plugin-routes/routed/ping").status_code == 401
+    assert sam(client).get("/api/plugin-routes/routed/ping").status_code in (403, 404)
+    assert client.get("/api/plugin-routes/nobody/ping").status_code == 404
+    host.state.set_person("routed", 1, on=False)
+    assert client.get("/api/plugin-routes/routed/ping").status_code in (403, 404)

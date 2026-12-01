@@ -130,3 +130,13 @@ def test_icon_rules(tmp_path):
     assert manifest.icon_problem(tmp_path) is None
     (tmp_path / "icon.png").write_bytes((tmp_path / "icon.png").read_bytes() + b"0" * 500_000)
     assert "at most 500 KB" in manifest.icon_problem(tmp_path)
+
+
+def test_ids_shelf_uses_for_its_own_addresses_are_refused(tmp_path):
+    """/api/plugins/store/<id>/install is Shelf's: a plugin called "store" would share its addresses."""
+    (tmp_path / "plugin.toml").write_text('id = "store"\nname = "S"\nversion = "1"\nauthor = "t"\ntoolkit = ">=1.0, <2"\n')
+    with pytest.raises(manifest.ManifestError, match="Shelf uses for its own addresses"):
+        manifest.read(tmp_path)
+    assert "store" in manifest.RESERVED_IDS
+    (tmp_path / "plugin.toml").write_text('id = "store-front"\nname = "S"\nversion = "1"\nauthor = "t"\ntoolkit = ">=1.0, <2"\n')
+    assert manifest.read(tmp_path).id == "store-front"

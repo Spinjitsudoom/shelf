@@ -169,3 +169,8 @@ def test_check_unknown_permission_fails(tmp_path):
 def test_check_sqlite_noted(tmp_path):
     r = check.check(plugin(tmp_path, HEAD + "import sqlite3\n"), run_tests=False)
     assert any("sqlite3" in n for n in r.notes) and r.ok, r.markdown()
+
+
+def test_a_reserved_id_fails(tmp_path):
+    r = check.check(plugin(tmp_path, "from shelf.plugins import Plugin\nplugin = Plugin()\n", id="store"), run_tests=False)
+    assert not r.ok and any("Shelf uses for its own addresses" in f for f in r.failures), r.failures

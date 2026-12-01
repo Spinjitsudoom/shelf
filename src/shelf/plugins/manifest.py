@@ -31,6 +31,9 @@ from pathlib import Path
 
 TYPES = ("text", "secret", "number", "switch", "choice", "multiline")
 ID = re.compile(r"^[a-z0-9][a-z0-9-]{0,62}$")
+# Words Shelf uses for its own addresses under /api/plugins/ (/api/plugins/store/<id>/install …):
+# a plugin with one of these ids would share them.
+RESERVED_IDS = frozenset({"store"})
 KEY = re.compile(r"^[A-Za-z_][A-Za-z0-9_]{0,62}$")
 TAG = re.compile(r"^[a-z0-9][a-z0-9-]{0,19}$")
 TAGS_MAX = 5
@@ -182,6 +185,8 @@ def read(folder: Path) -> Manifest:
             raise ManifestError(f"plugin.toml needs {need}")
     if not ID.match(raw["id"]):
         raise ManifestError("The id must be lowercase letters, digits and dashes, like song-of-the-day")
+    if raw["id"] in RESERVED_IDS:
+        raise ManifestError(f"The id {raw['id']!r} is a word Shelf uses for its own addresses: pick another, like {raw['id']}-plus")
     try:
         toolkit_fits(raw["toolkit"])
     except ValueError as e:

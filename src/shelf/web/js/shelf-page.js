@@ -37,6 +37,13 @@
   let queued = [];           // calls made before the host answered
   const listeners = { song: new Set(), state: new Set(), theme: new Set() };
   const warned = new Set();
+  let finished = false; // this document has loaded; the host hears it over the port
+  // What each guarded call needs (as the host checks it), so shelf.can("play") works too.
+  const GUARDED = {
+    play: "playback", queue: "playback", pause: "playback", resume: "playback", next: "playback",
+    previous: "playback", seek: "playback", "history.plays": "history", "history.likes": "history",
+    like: "my_music", addToPlaylist: "my_music",
+  };
 
   const toError = (e) => new Error(typeof e === "string" ? e : (e && e.message) || "The bridge said no");
 
@@ -70,6 +77,7 @@
       clearTimeout(lonely);
       for (const m of queued) port.postMessage({ ...m, ch });
       queued = [];
+      if (finished) port.postMessage({ shelf: 1, ch, loaded: true });
       if (context && context.slot === "panel") watchSize();
       return;
     }
@@ -91,6 +99,10 @@
 
   const lonely = alone ? 0 : setTimeout(giveUp, 10000);
   if (!alone) host.postMessage({ shelf: 1, hello: true }, "*", [link.port2]); // an opaque origin can't be named
+  addEventListener("load", () => {
+    finished = true;
+    if (ch && !alone) port.postMessage({ shelf: 1, ch, loaded: true });
+  }, { once: true });
 
   // ---- the size of a panel follows its page ----
   function watchSize() {
@@ -115,7 +127,9 @@
 
   const shelf = {
     version: VERSION,
-    can: (name) => permissions.includes(name),
+    // A permission ("playback") or a call ("play", "history.plays"); calls nothing guards are always allowed.
+    can: (name) => (Object.prototype.hasOwnProperty.call(GUARDED, name) ? permissions.includes(GUARDED[name])
+      : CALLS.has(name) || permissions.includes(name)),
     get context() { return context; },
     call: (method, path, body) => send("call", [String(method || "GET").toUpperCase(), String(path || "/"),
                                                 body === undefined ? null : body]),
@@ -156,6 +170,8 @@
     cover: (what) => send("cover", [what]),
     resize: (px) => send("resize", [Math.round(Number(px))]),
   };
+  const CALLS = new Set(["call", "store.get", "store.set", "shared.get", "nowPlaying", "open", "openLink", "message",
+                         "close", "cover", "resize", ...Object.keys(GUARDED)]);
   Object.freeze(shelf.store); Object.freeze(shelf.shared); Object.freeze(shelf.history);
   Object.defineProperty(window, "shelf", { value: Object.freeze(shelf), configurable: false, writable: false });
 

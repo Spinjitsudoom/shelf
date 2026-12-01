@@ -5053,6 +5053,13 @@ def create_app(cfg: Config, start_scanner: bool = True) -> FastAPI:
         plugin_host.state.log(pid, "warn", "A page left Shelf: it loaded another address, so Shelf closed it")
         return Response(status_code=204)
 
+    @app.api_route("/api/plugin-routes/{pid}/{path:path}", methods=["GET", "POST", "PUT", "PATCH", "DELETE"])
+    async def plugin_route_only(pid: str, path: str, request: Request):
+        """A plugin's own addresses and nothing else: where the page bridge sends a sealed page's
+        shelf.call and fetch("/api/plugins/<id>/…"). Shelf's own /api/plugins/<id>/me and
+        /api/plugins/store/… are never reached this way."""
+        return await plugin_route(pid, path, request)
+
     @app.api_route("/api/plugins/{pid}/{path:path}", methods=["GET", "POST", "PUT", "PATCH", "DELETE"])
     async def plugin_route(pid: str, path: str, request: Request):
         """A plugin's own addresses (@plugin.route), for people who turned it on."""

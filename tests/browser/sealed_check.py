@@ -362,6 +362,13 @@ def test_sealed_pages_in_chromium():
         assert r["otherPlugin"]["ok"] is False and r["otherPlugin"]["error"] == refused
         assert r["escape"]["ok"] is False or r["escape"]["value"] == 404, r["escape"]
         assert r["call"]["value"] == {"pong": True}
+        assert r["approveSelf"]["ok"] is False and "no such address" in r["approveSelf"]["error"], r["approveSelf"]
+        assert r["approveSelfFetch"]["value"] == 404, r["approveSelfFetch"]
+        assert r["head"]["ok"] is False and r["head"]["type"] == "TypeError", r["head"]
+        assert r["canCalls"]["value"] == {"play": False, "likes": True, "message": True, "like": False, "nonsense": False}
+        assert server.host.state.granted("sealer", 1) == frozenset({"history"})  # nothing approved by the page itself
+        assert [p for m, p, h in server.log.seen if p.startswith("/api/plugin-routes/sealer/")]
+        assert not [p for m, p, h in server.log.seen if p.startswith("/api/plugins/")], "the bridge used /api/plugins/"
         assert r["store"]["value"] == {"n": 42}
         assert r["storeFallback"]["value"] == "fallback"
         assert r["shared"]["value"] == 7
@@ -390,6 +397,18 @@ def test_sealed_pages_in_chromium():
         assert cover_req[-1].get("sec-fetch-site") == "cross-site", cover_req[-1]
         assert cover_req[-1].get("sec-fetch-dest") == "image" and "cookie" not in cover_req[-1]
         assert not [p for m, p, h in server.log.seen if p in ("/api/me", "/api/albums") and h.get("origin") == "null"]
+
+        # ---- a cover asked for after 50 minutes gets a freshly signed link ----
+        b.pump(1.2)  # past the probe's burst of calls (20 a second)
+        infos = len([p for m, p, h in server.log.seen if p == "/api/plugin-frames/sealer"])
+        b.eval("window.__now = Date.now; Date.now = () => window.__now() + 51 * 60 * 1000")
+        try:
+            later = b.in_frame("/probe.html", "shelf.cover({album: 1}).then((u) => new Promise((ok) => { const i = new Image(); "
+                               "i.onload = () => ok({u, w: i.naturalWidth}); i.onerror = () => ok({u, w: 0}); i.src = u; }))")
+        finally:
+            b.eval("Date.now = window.__now")
+        assert len([p for m, p, h in server.log.seen if p == "/api/plugin-frames/sealer"]) == infos + 1, (later, b.console)
+        assert later["w"] == 300, later
 
         # ---- the approval bar: my_music is asked for, so like() waits for Allow ----
         bar = b.wait("the approval bar", lambda: b.eval("document.querySelector('.plugin-approve')?.textContent"))
@@ -455,7 +474,9 @@ def test_sealed_pages_in_chromium():
         b.wait("the host's question", lambda: b.dialogs)
         print("outside link asked:", b.dialogs)
         assert b.dialogs == ["Open example.com?"]
+        b.in_frame("/links.html", "document.getElementById('out').click(), true")  # straight again: refused, no question
         b.pump(1)
+        assert b.dialogs == ["Open example.com?"], b.dialogs
         assert b.in_frame("/links.html", "document.title") == "links"  # answered Cancel: nothing opened, still here
         assert lefts() == before
 

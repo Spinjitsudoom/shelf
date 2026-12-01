@@ -51,6 +51,13 @@ const raw = (call, id) => new Promise((resolve) => {
   await settle("otherPlugin", async () => (await fetch("/api/plugins/flip-side/now")).status);
   await settle("escape", async () => (await fetch("/api/plugins/sealer/%2e%2e/%2e%2e/albums")).status);
   await settle("call", () => shelf.call("GET", "/ping"));
+  // Shelf's own PUT /api/plugins/<id>/me (approve, settings, on/off) must stay out of reach
+  await settle("approveSelf", () => shelf.call("PUT", "me", { approve: ["my_music"], on: true }));
+  await settle("approveSelfFetch", async () => (await fetch("/api/plugins/sealer/%6De", {
+    method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ approve: ["my_music"] }) })).status);
+  await settle("head", async () => (await fetch("/api/plugins/sealer/ping", { method: "HEAD" })).status);
+  await settle("canCalls", () => ({ play: shelf.can("play"), likes: shelf.can("history.likes"), message: shelf.can("message"),
+                                    like: shelf.can("like"), nonsense: shelf.can("nonsense") }));
   await settle("store", async () => { await shelf.store.set("k", { n: 42 }); return shelf.store.get("k"); });
   await settle("storeFallback", () => shelf.store.get("nothing-here", "fallback"));
   await settle("shared", () => shelf.shared.get("x", 7));
