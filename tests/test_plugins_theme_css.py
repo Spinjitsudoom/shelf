@@ -92,3 +92,27 @@ def test_own_path_is_an_allowlist():
         assert clean(f".a{{background:{bad}}}") == '.a{background:url("")}', bad
     ok = ".a{background:url(theme/fonts/a-1_b.woff2)}"
     assert clean(ok) == ok
+
+
+def test_input_is_normalised_like_a_browser():
+    for css in ('.a{content:"x\r} .b{background:url(https://evil/cr)} .c{content:"}',
+                '.a{content:"x\f} .b{background:url(https://evil/cr)} .c{content:"}',
+                '.a{background:u\\72\r\nl(https://evil/crlf)}',
+                "@imp\\6f\r\nrt 'https://evil/imp';"):
+        assert "evil" not in clean(css), repr(css)
+
+
+def test_escaped_quotes_dont_hide_var():
+    out = clean(':root{--u:"https://evil/var.png"} .a{background-image:image-set("data:\\22" 2x, var(--u) 1x, "data:\\22" 3x)}')
+    assert "var(--u)" not in out.split("}")[1]
+
+
+def test_nbsp_is_not_whitespace_in_urls():
+    assert clean(".a{background:url(\xa0theme/a.png)}") == '.a{background:url("")}'
+
+
+def test_crlf_theme_passes_check(tmp_path):
+    folder = make_plugin(tmp_path, "from shelf.plugins import Plugin\nplugin = Plugin()\n")
+    (folder / "theme.toml").write_text(THEME)
+    (folder / "theme.css").write_bytes(b".a { color: red }\r\n.b { background: url(theme/ok.png) }\r\n")
+    assert check.check(folder, run_tests=False).ok

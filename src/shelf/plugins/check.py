@@ -171,11 +171,11 @@ def check(folder: Path, run_tests: bool = True) -> Report:
     css = folder / "theme.css"
     if css.is_file():
         try:
-            text = css.read_text(encoding="utf-8")
+            text = css.read_bytes().decode("utf-8")
         except (OSError, UnicodeDecodeError):
             r.failures.append("theme.css can't be read as UTF-8 text")
         else:
-            if themes.clean_css(text, themes.own_path) != text:
+            if themes.clean_css(text, themes.own_path) != themes.normalise_css(text):
                 r.failures.append("theme.css loads things from outside its folder: only data: and files under theme/ are allowed, and no @import")
             else:
                 r.passed.append("theme.css loads nothing from outside its folder")

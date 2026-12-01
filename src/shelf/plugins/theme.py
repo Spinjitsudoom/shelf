@@ -56,7 +56,7 @@ _WS = " \t\n\r\f"
 def own_path(value: str) -> bool:
     """A url() value that points into the plugin's theme/ folder (relative to /plugins/<id>/theme.css).
     An allowlist: plain names only, so no encoding, whitespace, query or dot-segment tricks."""
-    v = value.strip()
+    v = value.strip(_WS)
     return bool(_OWN.match(v)) and not {".", ".."} & set(v.split("/"))
 
 
@@ -146,13 +146,35 @@ def _statement_end(text: str, i: int) -> int:
 
 
 def _url_allowed(value: str, own: Callable[[str], bool]) -> bool:
-    v = value.strip()
+    v = value.strip(_WS)
     return v[:5].lower() == "data:" or bool(v and own(v))
+
+
+def _ident_end(text: str, j: int) -> int:
+    """Index just past the identifier starting at text[j]; a hex escape swallows one whitespace after it."""
+    n = len(text)
+    while j < n and _is_ident_char(text[j]):
+        if text[j] == "\\":
+            j += 1
+            m = _HEX.match(text, j)
+            if m:
+                j = m.end()
+                if j < n and text[j] in _WS:
+                    j += 1
+                continue
+        j += 1
+    return j
+
+
+def normalise_css(text: str) -> str:
+    """The preprocessing a browser does first: CRLF, CR and FF become LF, NUL becomes U+FFFD."""
+    return text.replace("\r\n", "\n").replace("\r", "\n").replace("\f", "\n").replace("\0", "�")
 
 
 def clean_css(text: str, own: Callable[[str], bool]) -> str:
     """theme.css with everything that could load from outside removed: @import rules, url()s that
     aren't data: or own(path), and expression( / -moz-binding. CSS escapes are resolved before matching."""
+    text = normalise_css(text)
     out: list[str] = []
     i, n = 0, len(text)
     while i < n:
@@ -167,26 +189,14 @@ def clean_css(text: str, own: Callable[[str], bool]) -> str:
             out.append(text[i:k])
             i = k
         elif c == "@":
-            j = i + 1
-            while j < n and _is_ident_char(text[j]):
-                j += 1
+            j = _ident_end(text, i + 1)
             if _unescape(text[i + 1:j]).lower() == "import":
                 i = _statement_end(text, j)
             else:
                 out.append("@")
                 i += 1
         elif _is_ident_char(c):
-            j = i
-            while j < n and _is_ident_char(text[j]):
-                if text[j] == "\\":
-                    j += 1
-                    m = _HEX.match(text, j)
-                    if m:
-                        j = m.end()
-                        if j < n and text[j] in " \t\n\r\f":
-                            j += 1
-                        continue
-                j += 1
+            j = _ident_end(text, i)
             raw = text[i:j]
             name = _unescape(raw).lower()
             if name == "-moz-binding":
@@ -201,7 +211,7 @@ def clean_css(text: str, own: Callable[[str], bool]) -> str:
                     b = text[k:end - 1] if text[end - 1:end] == ")" else text[k:end]
                     q = _string_end(b, 0)
                     value = _unescape(b[1:q - 1] if b[q - 1:q] == b[0] else b[1:q])
-                    ok = b[q:].strip() == "" and _url_allowed(value, own)
+                    ok = b[q:].strip(_WS) == "" and _url_allowed(value, own)
                 else:
                     # Unquoted: a browser reads to the first unescaped ')', with no comments or strings inside.
                     e = k
@@ -218,7 +228,7 @@ def clean_css(text: str, own: Callable[[str], bool]) -> str:
                 body = text[j + 1:end - 1] if end > j + 1 and text[end - 1] == ")" else text[j + 1:end]
                 if name != "expression":  # expression() is dropped
                     strings = [_unescape(m.group()[1:-1]) for m in re.finditer(_STR, body)]
-                    bare = re.sub(_STR, "", _unescape(body))
+                    bare = _unescape(re.sub(_STR, "", body))
                     funcs = {f.lower() for f in re.findall(r"([\w-]+)\s*\(", bare)}
                     if funcs - {"url"} or not all(_url_allowed(x, own) for x in strings):
                         out.append('url("")')
