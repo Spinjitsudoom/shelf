@@ -194,6 +194,13 @@ CREATE TABLE IF NOT EXISTS plugin_users (
     settings    TEXT NOT NULL DEFAULT '{}',
     PRIMARY KEY (plugin, user_id)
 );
+-- What each person (user_id 0: the server) approved a plugin to do (plugins/grants.py).
+CREATE TABLE IF NOT EXISTS plugin_grants (
+    plugin      TEXT NOT NULL,
+    user_id     INTEGER NOT NULL,
+    perms       TEXT NOT NULL DEFAULT '[]',   -- JSON list of permission names
+    PRIMARY KEY (plugin, user_id)
+);
 CREATE TABLE IF NOT EXISTS plugin_store (
     plugin      TEXT NOT NULL,
     user_id     INTEGER NOT NULL DEFAULT 0,

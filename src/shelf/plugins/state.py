@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import json
 import time
+from typing import Iterable
 
 LOG_KEEP = 500
 
@@ -49,6 +50,21 @@ class State:
         with self.db() as conn:
             return [r[0] for r in conn.execute("SELECT user_id FROM plugin_users WHERE plugin = ? AND enabled = 1 ORDER BY user_id", (plugin,))]
 
+    # ---- what was approved ----
+
+    def granted(self, plugin: str, user_id: int) -> frozenset[str] | None:
+        """The permissions approved (user 0: by the server), or None if nothing was ever recorded."""
+        with self.db() as conn:
+            r = conn.execute("SELECT perms FROM plugin_grants WHERE plugin = ? AND user_id = ?", (plugin, user_id)).fetchone()
+        return frozenset(json.loads(r["perms"])) if r else None
+
+    def grant(self, plugin: str, user_id: int, perms: Iterable[str]) -> None:
+        """Record what was approved, replacing what was stored."""
+        with self.db() as conn:
+            conn.execute("INSERT INTO plugin_grants(plugin, user_id, perms) VALUES (?, ?, ?) "
+                         "ON CONFLICT(plugin, user_id) DO UPDATE SET perms = excluded.perms",
+                         (plugin, user_id, json.dumps(sorted(set(perms)))))
+
     # ---- the plugin's own storage ----
 
     def store_get(self, plugin: str, user_id: int, key: str, default=None):
@@ -78,7 +94,7 @@ class State:
     def forget(self, plugin: str) -> None:
         """Everything about a plugin: when it's removed with its data."""
         with self.db() as conn:
-            for table in ("plugin_server", "plugin_users", "plugin_store", "plugin_log"):
+            for table in ("plugin_server", "plugin_users", "plugin_store", "plugin_log", "plugin_grants"):
                 conn.execute(f"DELETE FROM {table} WHERE plugin = ?", (plugin,))
 
     # ---- its log ----
