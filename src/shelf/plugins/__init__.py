@@ -28,7 +28,7 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass, field
 
-TOOLKIT = "1.3"
+TOOLKIT = "1.4"
 
 PERSONAL_EVENTS = ("song.played", "song.started", "play.started", "song.paused", "song.skipped", "song.liked", "playlist.changed", "user.signed_in")
 SERVER_EVENTS = ("library.scanned",)
@@ -46,6 +46,23 @@ PERMISSION_TEXT = {
     "overlay": "Show effects over the app",
     "network": "Talk to services on the internet. Pages are kept off the internet; plugin code that runs on the server is checked when it's reviewed for the store.",
 }
+
+
+HOOK_METHODS = ("on", "home_row", "autoplay", "search", "lyrics", "cover", "menu_action", "screen_opened", "route", "job")
+
+
+def supports(name: str) -> bool:
+    """Whether this Shelf knows a hook method (`"home_row"`) or an event (`"song.played"`)."""
+    return name in HOOK_METHODS or name in PERSONAL_EVENTS or name in SERVER_EVENTS
+
+
+def toolkit_at_least(version: str) -> bool:
+    """Whether this Shelf's toolkit is `version` or newer (`toolkit_at_least("1.4")`)."""
+    def parts(v):
+        return tuple(int(x) for x in v.split("."))
+    have, want = parts(TOOLKIT), parts(version)
+    n = max(len(have), len(want))
+    return have + (0,) * (n - len(have)) >= want + (0,) * (n - len(want))
 
 
 @dataclass
@@ -72,6 +89,21 @@ class Plugin:
 
     def __init__(self):
         self.hooks: list[Hook] = []
+        self.skipped: list[str] = []   # hooks and events this Shelf doesn't know (a newer toolkit's)
+
+    def __getattr__(self, name: str):
+        """A hook from a newer toolkit: skipped, so the plugin still loads. Its name is noted in `skipped`."""
+        if name.startswith("_"):
+            raise AttributeError(name)
+
+        def factory(*args, **kwargs):
+            self._skip(name)
+            return lambda fn: fn
+        return factory
+
+    def _skip(self, name: str) -> None:
+        if name not in self.skipped:
+            self.skipped.append(name)
 
     def _add(self, kind: str, name: str, fn, **options):
         self.hooks.append(Hook(kind, name, fn, options))
@@ -96,7 +128,8 @@ class Plugin:
         data {"from": {"album": id} | {"playlist": id} | {"artist": name}, "label", "item" (the
         album, playlist or {"name"} as the apps get it), "song", "device"}."""
         if event not in PERSONAL_EVENTS + SERVER_EVENTS:
-            raise ValueError(f"There's no event {event!r}: use one of {', '.join(PERSONAL_EVENTS + SERVER_EVENTS)}")
+            self._skip(event)   # an event from a newer Shelf
+            return lambda fn: fn
         return lambda fn: self._add("event", event, fn)
 
     # ---- providers: Shelf asks, and waits a moment for the answer ----

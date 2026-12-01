@@ -160,6 +160,8 @@ class Host:
             if not isinstance(plugin, Plugin):
                 raise ImportError("plugin.py needs `plugin = Plugin()` (from shelf.plugins import Plugin)")
             item = Loaded(m.id, folder, source, m, plugin, None, name, stamp, themes.read(folder))
+            for skipped in plugin.skipped:
+                self.state.log(m.id, "warn", f"needs a newer Shelf: {skipped}")
         except BaseException as e:  # a plugin's import can raise anything, even SystemExit
             self._drop_module(name)
             detail = "".join(traceback.format_exception_only(type(e), e)).strip()

@@ -1,4 +1,4 @@
-# Shelf plugin toolkit 1.3: reference
+# Shelf plugin toolkit 1.4: reference
 
 Generated from the toolkit's code by `python -m shelf.plugins.reference`; the guide
 (guide.md) explains how the pieces fit together.
@@ -287,7 +287,7 @@ ctx.actions did in `ctx.done` (messages, playlists, added, liked). `ctx.lines` i
 
 A plugin's folder, loaded as Shelf would (its manifest checked).
 
-### `fake_context(settings: 'dict | None' = None, server_settings: 'dict | None' = None, songs: 'list[dict] | None' = None, plays: 'list[dict] | None' = None, user: 'dict | None' = {'id': 1, 'name': 'tester'}, answers: 'dict | None' = None, plugin: 'LoadedPlugin | None' = None, now: 'float | None' = None, files: 'Path | None' = None, permissions: 'Iterable[str] | None' = None)`
+### `fake_context(settings: 'dict | None' = None, server_settings: 'dict | None' = None, songs: 'list[dict] | None' = None, plays: 'list[dict] | None' = None, user: 'dict | None' = {'id': 1, 'name': 'tester'}, answers: 'dict | None' = None, plugin: 'LoadedPlugin | None' = None, now: 'float | None' = None, files: 'Path | None' = None, permissions: 'Iterable[str] | None' = None, playlists: 'list[dict] | None' = None)`
 
 A ctx for tests. With `plugin`, missing settings get the plugin's defaults. `permissions` is
 what the plugin may do (None: everything); ctx.library, ctx.actions and ctx.http refuse the rest.

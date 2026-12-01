@@ -85,8 +85,8 @@ class _MemoryState:
 
 
 class FakeLibrary:
-    def __init__(self, songs: list[dict], plays: list[dict]):
-        self._songs, self._plays = songs, plays
+    def __init__(self, songs: list[dict], plays: list[dict], playlists: list[dict] | None = None):
+        self._songs, self._plays, self._playlists = songs, plays, playlists or []
 
     def song(self, song_id):
         return next((s for s in self._songs if s["id"] == song_id), None)
@@ -122,7 +122,10 @@ class FakeLibrary:
         return []
 
     def playlists(self, user_id):
-        return []
+        return list(self._playlists)
+
+    def playlist_for(self, user_id, playlist_id):
+        return next((p for p in self._playlists if p["id"] == playlist_id), None)
 
 
 class FakeActions:
@@ -199,7 +202,7 @@ class _GuardedHttp:
 def fake_context(settings: dict | None = None, server_settings: dict | None = None, songs: list[dict] | None = None,
                  plays: list[dict] | None = None, user: dict | None = {"id": 1, "name": "tester"}, answers: dict | None = None,
                  plugin: LoadedPlugin | None = None, now: float | None = None, files: Path | None = None,
-                 permissions: Iterable[str] | None = None) -> Context:
+                 permissions: Iterable[str] | None = None, playlists: list[dict] | None = None) -> Context:
     """A ctx for tests. With `plugin`, missing settings get the plugin's defaults. `permissions` is
     what the plugin may do (None: everything); ctx.library, ctx.actions and ctx.http refuse the rest."""
     if plugin is not None:
@@ -208,7 +211,7 @@ def fake_context(settings: dict | None = None, server_settings: dict | None = No
     state = _MemoryState()
     done = FakeActions()
     ctx = Context("test", user, settings or {}, server_settings or {}, state, files or Path("."),
-                  FakeLibrary(songs or [], plays or []), done,
+                  FakeLibrary(songs or [], plays or [], playlists), done,
                   permissions=PERMISSIONS if permissions is None else frozenset(permissions))
     ctx.done = done  # what it did: messages, playlists made, songs liked
     ctx.http = _GuardedHttp(FakeHttp(answers), "network" in ctx.permissions, ctx.plugin)

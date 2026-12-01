@@ -27,7 +27,7 @@ def test_decorators_record_hooks():
     job = next(h for h in plugin.hooks if h.kind == "job")
     assert job.options == {"every": 86400, "on": None, "per_person": True}
     assert played.__name__ == "played"  # decorators hand the function back
-    assert TOOLKIT == "1.3"
+    assert TOOLKIT == "1.4"
 
 
 def test_server_and_personal_parts():
@@ -41,8 +41,9 @@ def test_server_and_personal_parts():
 
 def test_unknown_names_are_refused():
     plugin = Plugin()
-    with pytest.raises(ValueError):
-        plugin.on("song.exploded")
+    fn = lambda ctx, data: None
+    assert plugin.on("song.exploded")(fn) is fn   # since 1.4: skipped, not refused
+    assert plugin.hooks == [] and plugin.skipped == ["song.exploded"]
     with pytest.raises(ValueError):
         plugin.route("FETCH", "/x")
     with pytest.raises(ValueError):
