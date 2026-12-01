@@ -2779,3 +2779,7 @@ input.range.balance::-moz-range-progress { background: transparent; }
   background: rgba(0, 0, 0, .55); color: #fff; font-size: 16px; line-height: 36px;
 }
 .plugin-overlay-close:hover { background: rgba(0, 0, 0, .75); }
+
+/* Plugin permissions: the approval dialog and the "wants to" row */
+.perm-list { margin: 8px 0 12px; padding-left: 20px; display: grid; gap: 6px; }
+.plugin-wants { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; margin: 6px 0 0; font-size: 13px; color: var(--ink-2); }

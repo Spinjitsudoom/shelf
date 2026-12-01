@@ -10,7 +10,7 @@ let onUnauthorized = () => {};
 export const setUnauthorizedHandler = (fn) => { onUnauthorized = fn; };
 
 export class ApiError extends Error {
-  constructor(status, message) { super(message); this.status = status; }
+  constructor(status, message, detail) { super(message); this.status = status; this.detail = detail; }
 }
 
 export let isOffline = false;
@@ -48,10 +48,11 @@ async function request(method, path, body) {
   if (!res.ok) {
     let detail = res.statusText;
     try { detail = (await res.json()).detail || detail; } catch { /* not JSON */ }
+    const raw = detail; // kept whole: a 409 for a plugin says what needs approving
     // A request the server didn't understand (422) says why as a list: say it in words instead,
     // usually because the server is an older Shelf than this page.
     if (typeof detail !== "string") detail = res.status === 422 ? "The server didn’t understand this. It may need updating to the latest Shelf." : "Something went wrong on the server";
-    throw new ApiError(res.status, detail);
+    throw new ApiError(res.status, detail, raw);
   }
   return res.json();
 }
@@ -232,13 +233,13 @@ export const api = {
   pluginsDevMode: (on) => request("PUT", "admin/plugins/dev-mode", { on }),
   pluginsReload: () => request("POST", "admin/plugins/reload"),
   pluginStore: (fresh = false) => request("GET", `admin/plugins/store${fresh ? "?fresh=1" : ""}`),
-  installPlugin: (id) => request("POST", `admin/plugins/store/${encodeURIComponent(id)}/install`),
+  installPlugin: (id, approve) => request("POST", `admin/plugins/store/${encodeURIComponent(id)}/install`, approve ? { approve } : undefined),
   removePlugin: (id, data) => request("DELETE", `admin/plugins/${encodeURIComponent(id)}${data ? "?data=1" : ""}`),
   pluginsAutoUpdate: (on) => request("PUT", "admin/plugins/store/auto-update", { on }),
   pluginsPeopleInstall: (on) => request("PUT", "admin/plugins/store/people", { on }),
   // The store for everyone: install for yourself (the server's copy reused), remove yours.
   storeList: (fresh = false) => request("GET", `plugins/store${fresh ? "?fresh=1" : ""}`),
-  getPlugin: (id) => request("POST", `plugins/store/${encodeURIComponent(id)}/install`),
+  getPlugin: (id, approve) => request("POST", `plugins/store/${encodeURIComponent(id)}/install`, approve ? { approve } : undefined),
   dropPlugin: (id) => request("DELETE", `plugins/store/${encodeURIComponent(id)}/mine`),
   pluginActions: (on) => request("GET", `plugin-actions?on=${on}`),
   pluginScreens: () => request("GET", "plugin-screens"),

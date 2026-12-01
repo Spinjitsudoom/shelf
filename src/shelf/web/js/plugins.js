@@ -137,6 +137,52 @@ const pluginIcon = (p) => p.icon
 const pluginTags = (p) => p.tags?.length
   ? `<span class="plugin-tags">${p.tags.map((t) => `<span class="tag tag-quiet">${esc(t)}</span>`).join("")}</span>` : "";
 
+const LEGACY_LABEL = "Made before permissions: it can do everything plugins could before Shelf 1.4.";
+
+/** Its permissions, one line each (and the legacy label), for the rows in Settings and Admin. */
+const pluginPerms = (p) => p.legacy ? `<span class="plugin-uses">${esc(LEGACY_LABEL)}</span>`
+  : p.permissions?.length ? `<span class="plugin-uses">It can: ${p.permissions.map((x) => esc(x.text)).join(" · ")}</span>` : "";
+
+/** Asks whether to allow what a plugin needs. Resolves with the permission names to approve, or null.
+ * `title` defaults to "Turn on <name>?". */
+export function confirmPermissions(plugin, needs, title = `Turn on ${plugin.name}?`) {
+  return new Promise((resolve) => {
+    const d = document.createElement("dialog");
+    d.className = "dialog perm-dialog";
+    d.innerHTML = `
+      <form method="dialog">
+        <h2>${esc(title)}</h2>
+        <ul class="perm-list">${needs.map((n) => `<li>${esc(n.text)}</li>`).join("")}</ul>
+        ${plugin.legacy ? `<p class="plugin-uses">${esc(LEGACY_LABEL)}</p>` : ""}
+        <div class="dialog-actions">
+          <button class="btn" type="button" value="cancel">Cancel</button>
+          <button class="btn btn-primary" type="submit" value="ok">Allow</button>
+        </div>
+      </form>`;
+    document.body.append(d);
+    let result = null;
+    d.querySelector('[value="cancel"]').addEventListener("click", () => d.close("cancel"));
+    d.addEventListener("close", () => { d.remove(); resolve(result); });
+    d.querySelector("form").addEventListener("submit", (e) => { e.preventDefault(); result = needs.map((n) => n.name); d.close("ok"); });
+    d.showModal();
+  });
+}
+
+/** Runs `go(approve)`; if the server answers 409 with permissions to approve, asks and tries again.
+ * Throws an Error("Cancelled") when the person says no. */
+export async function withApproval(plugin, go, title) {
+  try { return await go(undefined); } catch (err) {
+    const needs = err.status === 409 && err.detail?.needs;
+    if (!needs?.length) throw err;
+    const approve = await confirmPermissions({ ...plugin, name: err.detail.name || plugin.name }, needs, title);
+    if (!approve) throw new Error("Nothing was allowed, so nothing changed.");
+    return go(approve);
+  }
+}
+
+/** "<name> wants to: …" with an Allow button, for a plugin that gained permissions in an update. */
+const wantsRow = (p) => p.wants?.length ? `<p class="plugin-wants"><span>${esc(p.name)} wants to: ${p.wants.map((x) => esc(x.text)).join(" · ")}</span> <button class="btn btn-small btn-primary" type="button" data-plugin-allow>Allow</button></p>` : "";
+
 /** A plugin in Settings or Admin: its picture, then a settings row's name and text (and tags), then its control. */
 const pluginRow = (p, title, desc, control) => `
   <div class="setting plugin-row">
@@ -162,7 +208,8 @@ export async function mountMyPlugins(box, row) {
   const draw = () => {
     box.innerHTML = store + list.map((p) => `
       <div class="plugin-item" data-plugin="${esc(p.id)}">
-        ${pluginRow(p, `${esc(p.name)}`, `${esc(p.summary)}${p.whatItUses ? `<br><span class="plugin-uses">It uses: ${esc(p.whatItUses)}</span>` : ""}`, control(p))}
+        ${pluginRow(p, `${esc(p.name)}`, `${esc(p.summary)}${p.whatItUses ? `<br><span class="plugin-uses">It uses: ${esc(p.whatItUses)}</span>` : ""}${pluginPerms(p) ? `<br>${pluginPerms(p)}` : ""}`, control(p))}
+        ${wantsRow(p)}
         ${p.on && p.settings.length ? `<div class="plugin-form">${pluginForm(p.settings, p.values, p.set)}
           <div class="plugin-actions"><button class="btn btn-primary" type="button" data-plugin-save>Save</button></div></div>` : ""}
         ${(p.on && p.pages.length) || (mine(p) && p.theme) ? `<p class="plugin-pages">${mine(p) && p.theme ? `<a class="btn btn-small" href="#/settings?g=display">Pick it in Display</a>` : ""}${p.on ? p.pages.map((pg) => `<a class="btn btn-small" href="#/plugin/${encodeURIComponent(p.id)}/${encodeURIComponent(pg)}">${esc(pg.replace(/\.html$/, "").replace(/^index$/, "Open"))}</a>`).join("") : ""}</p>` : ""}
@@ -176,11 +223,19 @@ export async function mountMyPlugins(box, row) {
     const p = list.find((x) => x.id === item.dataset.plugin);
     try {
       if (e.target.closest("[data-plugin-on]")) {
-        const got = await api.setMyPlugin(p.id, { on: !p.on });
+        const got = p.on ? await api.setMyPlugin(p.id, { on: false })
+          : await withApproval(p, (approve) => api.setMyPlugin(p.id, approve ? { on: true, approve } : { on: true }));
         list = list.map((x) => (x.id === p.id ? got : x));
         draw();
         refreshPluginActions();
         toast(got.on ? `${got.name} is on for you` : `${got.name} is off`);
+      } else if (e.target.closest("[data-plugin-allow]")) {
+        const approve = await confirmPermissions(p, p.wants, `Allow ${p.name}?`);
+        if (!approve) return;
+        const got = await api.setMyPlugin(p.id, { approve });
+        list = list.map((x) => (x.id === p.id ? got : x));
+        draw();
+        toast(`${got.name} can now do what it asked`);
       } else if (e.target.closest("[data-plugin-drop]")) {
         await api.dropPlugin(p.id);
         list = list.filter((x) => x.id !== p.id);
@@ -215,9 +270,9 @@ async function installFlow(dialog, p) {
   const updating = !!(p.installed || p.source === "store");
   const done = await dialog({
     title: updating ? `Update ${p.name}?` : `Install ${p.name}?`,
-    text: `${p.whatItUses ? `It uses: ${p.whatItUses} ` : ""}Plugins run on this server with the same access as Shelf itself; every plugin in the store was reviewed before it was listed.`,
+    text: `${p.whatItUses ? `It uses: ${p.whatItUses} ` : ""}Its pages are sealed off and can only use what you approve. Its Python code runs on this server and was reviewed before it was listed.`,
     confirm: updating ? "Update" : "Install",
-    submit: () => api.installPlugin(p.id),
+    submit: () => withApproval(p, (approve) => api.installPlugin(p.id, approve), `${updating ? "Update" : "Install"} ${p.name}?`),
   });
   if (!done) return null;
   const got = done.plugins?.find((x) => x.id === p.id);
@@ -261,7 +316,7 @@ export function mountAdminPlugins(box, row, dialog) {
         <div class="plugin-item" data-plugin="${esc(p.id)}">
           ${pluginRow(p, `${esc(p.name)} <span class="tag tag-quiet">${esc(p.version)}${p.source === "dev" ? " · developer" : ""}</span>`,
             `${esc(p.summary)}${p.error ? `<br><b class="plugin-error">Couldn’t load: ${esc(p.error)}</b>` : ""}${p.offReason ? `<br><b class="plugin-error">${esc(p.offReason)}</b>` : ""}
-             <br><span class="plugin-uses">${whoUses(p)}${p.whatItUses ? ` · It uses: ${esc(p.whatItUses)}` : ""}</span>`,
+             <br><span class="plugin-uses">${whoUses(p)}${p.whatItUses ? ` · It uses: ${esc(p.whatItUses)}` : ""}</span>${pluginPerms(p) ? `<br>${pluginPerms(p)}` : ""}`,
             p.error ? "" : `<button class="switch" type="button" role="switch" data-plugin-server aria-checked="${p.serverOn}" aria-label="${esc(p.name)} on this server"></button>`)}
           ${p.source === "store" ? `<p class="plugin-pages">
             ${p.update ? `<button class="btn btn-small btn-primary" type="button" data-store-install="${esc(p.id)}">Update to ${esc(p.update)}</button>` : ""}
@@ -300,7 +355,8 @@ export function mountAdminPlugins(box, row, dialog) {
         const after = await removeFlow(dialog, p);
         if (after) { data = after; draw(); }
       } else if (e.target.closest("[data-plugin-server]")) {
-        const got = await api.setAdminPlugin(p.id, { on: !p.serverOn });
+        const got = p.serverOn ? await api.setAdminPlugin(p.id, { on: false })
+          : await withApproval(p, (approve) => api.setAdminPlugin(p.id, approve ? { on: true, approve } : { on: true }));
         data.plugins = data.plugins.map((x) => (x.id === p.id ? got : x));
         draw();
       } else if (e.target.closest("[data-plugin-save]")) {
@@ -338,9 +394,9 @@ function storeAction(p, big = false) {
 async function getFlow(dialog, p) {
   const done = await dialog({
     title: `Install ${p.name}?`,
-    text: `${p.whatItUses ? `It uses: ${p.whatItUses} ` : ""}It runs on this server with the same access as Shelf itself, which is why every plugin in the store was read and tested before it was listed.`,
+    text: `${p.whatItUses ? `It uses: ${p.whatItUses} ` : ""}Its pages are sealed off and can only use what you approve. Its Python code runs on this server and was reviewed before it was listed.`,
     confirm: "Install",
-    submit: () => api.getPlugin(p.id),
+    submit: () => withApproval(p, (approve) => api.getPlugin(p.id, approve), `Install ${p.name}?`),
   });
   if (!done) return null;
   const got = done.plugins?.find((x) => x.id === p.id);
@@ -449,7 +505,7 @@ export async function storeView(el, { id = null, dialog, admin }) {
           <dt>Version</dt><dd>${esc(p.version)}${p.installed && p.installed !== p.version ? ` (this server has ${esc(p.installed)})` : ""}${p.published ? `, ${esc(fmtDay(p.published))}` : ""}${p.size ? ` · ${esc(fmtSize(p.size))}` : ""}</dd>
           ${!p.fits ? `<dt>Needs</dt><dd>A newer Shelf (toolkit ${esc(p.needs)})</dd>` : ""}
         </dl>
-        <p class="people-note">Plugins run on this server with the same access as Shelf itself, which is why each one is read and tested before it’s listed.</p>
+        <p class="people-note">Its pages are sealed off and can only use what you approve. Its Python code runs on this server and was reviewed before it was listed.</p>
       </div>`;
   };
 
