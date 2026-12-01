@@ -539,6 +539,7 @@ class PasswordBody(BaseModel):
 CURRENT: ContextVar[User | None] = ContextVar("shelf_user", default=None)
 OPEN_PATHS = {"/api/session", "/api/login", "/api/setup", "/api/ping", "/api/session/claim"}
 _SIGNED_PAGE = re.compile(r"/plugins/[^/]+/~")  # a plugin page's signed link (plugins/pagesign.py)
+_SIGNED_API = ("/api/plugin-covers/",)  # checked by their own signature, not the sign-in
 
 
 def me() -> User:
@@ -709,7 +710,11 @@ def create_app(cfg: Config, start_scanner: bool = True) -> FastAPI:
                     and auth.user_for(token_from(request.headers, request.cookies)) is None \
                     and proxy_auth.user_for(request) is None:  # Shelf Lite moves itself
                 return RedirectResponse(to, status_code=307)
-        if path.startswith("/api/") and path not in OPEN_PATHS:
+        if path.startswith("/api/") and request.headers.get("origin") == "null" and path != "/api/ping":
+            # A sealed plugin page (an opaque-origin frame) reaches Shelf only through the bridge, never
+            # by itself, even where a proxy adds credentials. (/api/ping: Shelf Lite's file:// first screen.)
+            return JSONResponse({"detail": "Plugin pages reach Shelf through the bridge"}, status_code=403)
+        if path.startswith("/api/") and path not in OPEN_PATHS and not path.startswith(_SIGNED_API):
             user = auth.user_for(token_from(request.headers, request.cookies)) or proxy_auth.user_for(request)
             if user is None:
                 return JSONResponse({"detail": "Not signed in"}, status_code=401)
@@ -4845,6 +4850,149 @@ def create_app(cfg: Config, start_scanner: bool = True) -> FastAPI:
         if body.on and item.plugin is None and not item.error:
             plugin_host.reload(pid)  # it had been switched off after failures: load it again
         return _admin_item(plugin_host.get(pid))
+
+    # ---- what the page bridge asks for (the host side, js/bridge.js, on a sealed page's behalf) ----
+    # A sealed page has no cookie and its own requests to /api are refused (Origin: null, in guard).
+    # The host asks these, signed in, and they answer only about a plugin the person may use now.
+
+    _PERSONAL_DATA = frozenset({"history", "my_music", "playback"})
+    _STORE_KEY = re.compile(r"[A-Za-z0-9_.:-]{1,100}")
+    _STORE_MAX = 100 * 1024  # bytes of JSON in one stored value
+    # Cover links are signed like page links, with their own key: neither opens the other.
+    cover_key = hashlib.sha256(b"plugin-covers\n" + plugin_pagesign.key(cfg.secret_key)).digest()
+
+    def _bridge_plugin(pid: str, user_id: int):
+        """The plugin and whether it's personal, if this person may use its pages right now (the
+        rule for its pages, and shown to them); 404 otherwise, turned off since included."""
+        try:
+            item, personal = _page_plugin(pid, user_id)
+        except HTTPException:
+            raise HTTPException(404, "No such plugin")
+        if not _shown_to(item, user_id):
+            raise HTTPException(404, "No such plugin")
+        return item, personal
+
+    def _page_perms(item, user_id: int, personal: bool) -> tuple[list[str], list[str]]:
+        """What this person's page of the plugin may do, and the personal-data permissions it asks
+        for that they haven't approved. A server plugin's page has the server's approval, except for
+        the person's own data (history, my_music, playback): that takes their own approval as well."""
+        m = item.manifest
+        if m is None:
+            return [], []
+        state = plugin_host.state
+        own = plugin_grants.effective(m, state, item.id, user_id)
+        if personal:
+            have = own
+        else:
+            server = plugin_grants.effective(m, state, item.id, None)
+            have = (server - _PERSONAL_DATA) | (server & own & _PERSONAL_DATA)
+        missing = [p for p in PLUGIN_PERMISSIONS if p in _PERSONAL_DATA and p in m.wants and p not in own]
+        return [p for p in PLUGIN_PERMISSIONS if p in have], missing
+
+    @app.get("/api/plugin-frames/{pid}")
+    def plugin_frame(pid: str, page: str = Query("index.html", max_length=500)):
+        """What the host needs to show one of a plugin's pages: its signed link, what it may do, what
+        the person could still allow, and the signature for its cover links."""
+        user_id = uid()
+        item, personal = _bridge_plugin(pid, user_id)
+        page = page or "index.html"
+        _page_file(item, page)
+        perms, missing = _page_perms(item, user_id, personal)
+        return {"src": _page_src(pid, page, user_id), "permissions": perms, "missing": _shown_perms(missing),
+                "name": item.name, "toolkit": PLUGIN_TOOLKIT,
+                # /api/plugin-covers/<album|song>/<id>?plugin=<id>&sig=<coverSig>, good for an hour
+                "coverSig": plugin_pagesign.sign(cover_key, user_id, pid, time.time())}
+
+    def _store_key(key: str) -> str:
+        if not _STORE_KEY.fullmatch(key):
+            raise HTTPException(422, "A store key is 1 to 100 letters, digits, _ . : or -")
+        return key
+
+    @app.get("/api/plugin-store/{pid}/{key:path}")
+    def plugin_store_read(pid: str, key: str, shared: int = Query(0, ge=0, le=1)):
+        """A page's own store for this person (ctx.store), or with shared=1 the plugin's shared one
+        (ctx.shared_store)."""
+        user_id = uid()
+        _bridge_plugin(pid, user_id)
+        return {"value": plugin_host.state.store_get(pid, 0 if shared else user_id, _store_key(key))}
+
+    @app.put("/api/plugin-store/{pid}/{key:path}", status_code=204)
+    async def plugin_store_write(pid: str, key: str, request: Request, shared: int = Query(0, ge=0, le=1)):
+        """Keep a value in the page's own store for this person. Body: {"value": …}."""
+        user_id = uid()
+        _bridge_plugin(pid, user_id)
+        if shared:
+            raise HTTPException(403, "Pages read the shared store; writes stay in Python")
+        key = _store_key(key)
+        raw = bytearray()
+        async for chunk in request.stream():
+            raw += chunk
+            if len(raw) > 4 * _STORE_MAX:  # room for whitespace; the value itself is measured below
+                raise HTTPException(413, "A stored value is at most 100 KB of JSON")
+        try:
+            body = json.loads(raw)
+        except (ValueError, RecursionError):
+            raise HTTPException(400, "The body isn't JSON")
+        if not isinstance(body, dict) or "value" not in body:
+            raise HTTPException(400, 'The body is {"value": …}')
+        try:
+            size = len(json.dumps(body["value"]).encode())
+        except (ValueError, RecursionError):
+            raise HTTPException(400, "The body isn't JSON")
+        if size > _STORE_MAX:
+            raise HTTPException(413, "A stored value is at most 100 KB of JSON")
+        plugin_host.state.store_set(pid, user_id, key, body["value"])
+        return Response(status_code=204)
+
+    @app.post("/api/plugin-grants/{pid}")
+    def plugin_grant(pid: str, body: PluginApprove):
+        """The approval bar's Allow: this person approves these for themselves (only what the plugin
+        asks for, added to what they had). A server plugin's own grant is the admin's, never this."""
+        user_id = uid()
+        item, personal = _bridge_plugin(pid, user_id)
+        _approve(item, user_id, body.approve or [], cover=False)
+        perms, missing = _page_perms(item, user_id, personal)
+        return {"permissions": perms, "missing": _shown_perms(missing)}
+
+    @app.get("/api/plugin-covers/{kind}/{item_id}")
+    def plugin_cover(kind: str, item_id: int, plugin: str = "", sig: str = "",
+                     size: int = Query(320, ge=32, le=2000)):
+        """An album's or song's cover for a sealed page's <img>: no cookie, a signed link (coverSig
+        from the frame info). The sign-in check skips this address; the signature is the check."""
+        sealed = {"Content-Security-Policy": "sandbox"}
+        user_id = plugin_pagesign.check(cover_key, sig, plugin, time.time())
+        if user_id is None:
+            raise HTTPException(403, "This cover's link has run out", headers=sealed)
+        try:
+            if auth.get(user_id) is None:
+                raise HTTPException(404)
+            _bridge_plugin(plugin, user_id)  # turned off since: the link stops working
+        except HTTPException:
+            raise HTTPException(404, "No such plugin", headers=sealed)
+        album_id = None
+        with db() as conn:
+            if kind == "album" and not podcasts.is_show(item_id):
+                album_id = item_id
+            elif kind == "song":
+                r = conn.execute("SELECT a.id FROM tracks t JOIN albums a ON a.key = t.album_key WHERE t.id = ?",
+                                 (item_id,)).fetchone()
+                album_id = r[0] if r else None
+        if album_id is None:
+            raise HTTPException(404, "No cover", headers=sealed)
+        try:
+            response = album_cover(album_id, size)
+        except HTTPException as e:
+            raise HTTPException(e.status_code, e.detail, headers=sealed)
+        response.headers.update(sealed)
+        return response
+
+    @app.post("/api/plugins/{pid}/left", status_code=204)
+    def plugin_page_left(pid: str):
+        """The host closed a page of this plugin that loaded something without the bridge."""
+        user_id = uid()
+        _bridge_plugin(pid, user_id)
+        plugin_host.state.log(pid, "warn", "A page left Shelf: it loaded another address, so Shelf closed it")
+        return Response(status_code=204)
 
     @app.api_route("/api/plugins/{pid}/{path:path}", methods=["GET", "POST", "PUT", "PATCH", "DELETE"])
     async def plugin_route(pid: str, path: str, request: Request):
