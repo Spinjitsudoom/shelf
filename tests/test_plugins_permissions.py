@@ -214,3 +214,176 @@ def test_server_part_uses_the_server_grant(client):
     host.state.grant("srv", 0, ["network"])
     ctx = host.context("srv", None)
     assert ctx.permissions == frozenset({"network"})
+
+
+# ---- Task 5: turning on, installing and the admin's switches ask for approval ----
+
+from shelf.plugins import grants as plugin_grants
+from test_plugins_stage2 import two
+from test_plugins_store import FakeStore, a_zip, toml as store_toml
+
+ROW = '''
+from shelf.plugins import Plugin
+plugin = Plugin()
+
+@plugin.home_row("Hi")
+def hi(ctx):
+    return None
+'''
+
+LYRICS = '''
+from shelf.plugins import Plugin
+plugin = Plugin()
+
+@plugin.lyrics
+def words(ctx, song):
+    return None
+'''
+
+
+def declare(client, pid, perms):
+    """Give a dev plugin a permissions line (or take it away with None) and load it again."""
+    host = client.app.state.plugins
+    toml_file = client.app.state.cfg.data_dir / "plugins-dev" / pid / "plugin.toml"
+    lines = [l for l in toml_file.read_text().splitlines() if not l.startswith("permissions")]
+    if perms is not None:
+        lines.append("permissions = %s" % perms)
+    toml_file.write_text("\n".join(lines) + "\n")
+    host.reload(pid)
+    assert host.get(pid).error is None
+    return host
+
+
+def mine_item(c, pid):
+    return next(p for p in c.get("/api/plugins").json() if p["id"] == pid)
+
+
+def needs(r):
+    return [n["name"] for n in r.json()["detail"]["needs"]]
+
+
+def test_turn_on_needs_approval(client):
+    login(client)
+    install(client, "pn", ROW, people=())
+    host = declare(client, "pn", '["network"]')
+    r = client.put("/api/plugins/pn/me", json={"on": True})
+    assert r.status_code == 409
+    assert r.json()["detail"] == {"needs": [{"name": "network", "text": PERMISSION_TEXT["network"]}], "plugin": "pn", "name": "pn"}
+    assert host.state.person("pn", 1)[0] is False
+    r = client.put("/api/plugins/pn/me", json={"on": True, "approve": ["network", "history"]})
+    assert r.status_code == 200 and r.json()["on"] is True
+    assert host.state.granted("pn", 1) == {"network"}  # only what it asks for
+    assert r.json()["permissions"] == [{"name": "network", "text": PERMISSION_TEXT["network"]}]
+    assert r.json()["legacy"] is False and r.json()["wants"] == []
+    # Off and on again: what was approved is remembered.
+    client.put("/api/plugins/pn/me", json={"on": False})
+    assert client.put("/api/plugins/pn/me", json={"on": True}).status_code == 200
+
+
+def test_legacy_needs_no_approval(client):
+    login(client)
+    host = install(client, "old", ROW, people=())
+    r = client.put("/api/plugins/old/me", json={"on": True})
+    assert r.status_code == 200 and r.json()["on"] is True
+    assert r.json()["legacy"] is True and [p["name"] for p in r.json()["permissions"]] == list(PERMISSIONS)
+    assert host.state.granted("old", 1) == set(PERMISSIONS)  # a row, so an update can't take it away
+
+
+def test_update_asks_for_more(client):
+    login(client)
+    install(client, "old", ROW, people=())
+    assert client.put("/api/plugins/old/me", json={"on": True}).status_code == 200
+    declare(client, "old", '["network", "playback"]')
+    item = mine_item(client, "old")
+    assert item["on"] is True and item["legacy"] is False and item["wants"] == []  # legacy users keep it all
+
+    install(client, "dec", ROW, people=())
+    host = declare(client, "dec", '["network"]')
+    assert client.put("/api/plugins/dec/me", json={"on": True, "approve": ["network"]}).status_code == 200
+    declare(client, "dec", '["network", "playback"]')
+    item = mine_item(client, "dec")
+    assert item["on"] is True and item["wants"] == [{"name": "playback", "text": PERMISSION_TEXT["playback"]}]
+    assert plugin_grants.effective(host.get("dec").manifest, host.state, "dec", 1) == {"network"}  # nothing silently granted
+    r = client.put("/api/plugins/dec/me", json={"on": True})  # already on: no 409, still asks
+    assert r.status_code == 200 and [w["name"] for w in r.json()["wants"]] == ["playback"]
+    r = client.put("/api/plugins/dec/me", json={"approve": ["playback"]})
+    assert r.status_code == 200 and r.json()["wants"] == [] and r.json()["on"] is True
+    assert host.state.granted("dec", 1) == {"network", "playback"}
+
+
+def store_with(client, perms):
+    fake = FakeStore()
+    extra = "" if perms is None else "permissions = %s\n" % perms
+    fake.add("hello", "1.0.0", a_zip({"plugin.toml": store_toml("hello") + extra, "plugin.py": ROW}))
+    fake.add("lyr", "1.0.0", a_zip({"plugin.toml": store_toml("lyr") + extra, "plugin.py": LYRICS}))
+    s = client.app.state.plugin_store
+    s.url, s._fetch = "https://store.test/index.json", fake.fetch
+    return s
+
+
+def test_store_install_needs_approval(client):
+    sam = two(client)
+    s = store_with(client, '["network"]')
+    host = client.app.state.plugins
+    r = sam.post("/api/plugins/store/hello/install")
+    assert r.status_code == 409 and needs(r) == ["network"] and r.json()["detail"]["plugin"] == "hello"
+    assert s.installed("hello") is None  # downloaded for nobody: gone
+    r = sam.post("/api/plugins/store/hello/install", json={"approve": ["network"]})
+    assert r.status_code == 200
+    assert {p["id"]: p for p in r.json()["plugins"]}["hello"]["mine"] is True
+    assert host.state.granted("hello", 2) == {"network"}
+    # Someone else installing the copy already here is asked too, and nothing is removed.
+    r = client.post("/api/plugins/store/hello/install")
+    assert r.status_code == 409 and s.installed("hello") == "1.0.0"
+    assert host.state.person("hello", 1)[0] is False
+
+
+def test_admin_store_install_needs_approval(client):
+    login(client)
+    s = store_with(client, '["network", "history"]')
+    host = client.app.state.plugins
+    r = client.post("/api/admin/plugins/store/lyr/install")
+    assert r.status_code == 409 and needs(r) == ["history", "network"]
+    assert s.installed("lyr") is None and host.state.server("lyr")[0] is False
+    r = client.post("/api/admin/plugins/store/lyr/install", json={"approve": ["history", "network"]})
+    assert r.status_code == 200 and host.state.server("lyr")[0] is True
+    assert host.state.granted("lyr", 0) == {"history", "network"}
+    # A plugin with only personal parts: the admin's own turn-on is the admin's own grant.
+    assert client.post("/api/admin/plugins/store/hello/install").status_code == 409
+    r = client.post("/api/admin/plugins/store/hello/install", json={"approve": ["history", "network"]})
+    assert r.status_code == 200 and host.state.person("hello", 1)[0] is True
+    assert host.state.granted("hello", 1) == {"history", "network"}
+    assert host.state.granted("hello", 0) == frozenset()  # the server row never grants by default
+
+
+def test_admin_approval_is_server_row_only(client):
+    login(client)
+    host = install(client, "srvp", LYRICS, people=())
+    host.state.set_server("srvp", on=False)
+    declare(client, "srvp", '["history", "network"]')
+    r = client.put("/api/admin/plugins/srvp", json={"on": True})
+    assert r.status_code == 409 and needs(r) == ["history", "network"] and host.state.server("srvp")[0] is False
+    r = client.put("/api/admin/plugins/srvp", json={"on": True, "approve": ["history", "network"]})
+    assert r.status_code == 200 and r.json()["serverOn"] is True
+    assert host.state.granted("srvp", 0) == {"history", "network"}
+    m = host.get("srvp").manifest
+    assert plugin_grants.missing(m, host.state, "srvp", 2) == ["history", "network"]  # never another person's data
+    assert r.json()["permissions"] == [{"name": n, "text": PERMISSION_TEXT[n]} for n in ("history", "network")]
+    assert r.json()["legacy"] is False and r.json()["wants"] == []
+    # An update asking for more: the admin sees "wants to" and allows it.
+    declare(client, "srvp", '["history", "network", "overlay"]')
+    item = next(p for p in client.get("/api/admin/plugins").json()["plugins"] if p["id"] == "srvp")
+    assert item["serverOn"] is True and [w["name"] for w in item["wants"]] == ["overlay"]
+    r = client.put("/api/admin/plugins/srvp", json={"approve": ["overlay"]})
+    assert r.status_code == 200 and r.json()["wants"] == []
+    assert host.state.granted("srvp", 0) == {"history", "network", "overlay"}
+
+
+def test_admin_switch_for_personal_plugins_asks_nothing(client):
+    login(client)
+    host = install(client, "pers", ROW, people=())
+    host.state.set_server("pers", on=False)
+    declare(client, "pers", '["network"]')
+    r = client.put("/api/admin/plugins/pers", json={"on": True})
+    assert r.status_code == 200 and r.json()["serverOn"] is True
+    assert host.state.granted("pers", 0) == frozenset()  # written, so the old no-row rule never applies

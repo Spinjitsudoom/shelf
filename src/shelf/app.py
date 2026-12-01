@@ -32,7 +32,7 @@ from .plugins import seams as plugin_seams, theme as plugin_theme_css_rules
 from .plugins.host import Host as PluginHost, PluginFailed
 from .plugins.jobs import Scheduler as PluginJobs
 from .plugins.library import DbLibrary
-from .plugins import TOOLKIT as PLUGIN_TOOLKIT, manifest as plugin_manifests
+from .plugins import TOOLKIT as PLUGIN_TOOLKIT, PERMISSIONS as PLUGIN_PERMISSIONS, PERMISSION_TEXT as PLUGIN_PERMISSION_TEXT, grants as plugin_grants, manifest as plugin_manifests
 from .plugins.state import State as PluginState
 from .plugins.store import Store as PluginStore, StoreError as PluginStoreError, web_address
 from .proxyauth import ProxyAuth
@@ -418,6 +418,11 @@ class SuggestBody(BaseModel):
 class PluginChange(BaseModel):
     on: bool | None = None
     values: dict | None = None
+    approve: list[str] | None = Field(None, max_length=50)  # the permissions approved (turning on, or "wants to: Allow")
+
+
+class PluginApprove(BaseModel):
+    approve: list[str] | None = Field(None, max_length=50)
 
 
 class DevMode(BaseModel):
@@ -4527,12 +4532,41 @@ def create_app(cfg: Config, start_scanner: bool = True) -> FastAPI:
                 # parts that run for the whole server (lyrics, covers…): an admin installs those
                 "everyone": bool(item.plugin and item.plugin.server_parts)}
 
+    def _shown_perms(names) -> list[dict]:
+        return [{"name": p, "text": PLUGIN_PERMISSION_TEXT[p]} for p in names]
+
+    def _perm_fields(item, user_id: int | None, on: bool) -> dict:
+        """What it asks for, whether it's from before permissions, and (when it's on) what an update
+        asks for that isn't approved yet: "<name> wants to: …"."""
+        m = item.manifest
+        if m is None:
+            return {"permissions": [], "legacy": False, "wants": []}
+        return {"permissions": _shown_perms(p for p in PLUGIN_PERMISSIONS if p in m.wants), "legacy": m.legacy,
+                "wants": _shown_perms(plugin_grants.missing(m, plugin_host.state, item.id, user_id)) if on else []}
+
+    def _approve(item, user_id: int | None, approve: list[str] | None, cover: bool = True) -> None:
+        """Record what's approved for a person (user_id None: the server, row 0): what it already had,
+        plus what's in `approve` that it asks for. With `cover`, `approve` must cover everything it asks
+        for that isn't approved yet, else 409 with that list and nothing is recorded. Always writes the
+        row, so the rule for turn-ons from before permissions never applies to a new one."""
+        m = item.manifest
+        if m is None:
+            return
+        state = plugin_host.state
+        given = set(approve or ())
+        if cover:
+            needs = plugin_grants.missing(m, state, item.id, user_id)
+            if any(p not in given for p in needs):
+                raise HTTPException(409, detail={"needs": _shown_perms(needs), "plugin": item.id, "name": item.name})
+        have = plugin_grants.effective(m, state, item.id, user_id)
+        state.grant(item.id, 0 if user_id is None else user_id, have | (m.wants & given))
+
     def _person_item(item, user_id: int) -> dict:
         on, values = plugin_host.state.person(item.id, user_id)
         fields = item.manifest.settings
         shown, have = _masked(fields, plugin_host._clean(fields, values) | {k: values.get(k) for k in values})
         return _about(item) | {"on": on, "serverOn": True, "settings": [f.json() for f in fields], "values": shown, "set": have,
-                               "pages": _pages(item)}
+                               "pages": _pages(item)} | _perm_fields(item, user_id, on)
 
     @app.get("/api/plugins")
     def my_plugins():
@@ -4584,6 +4618,9 @@ def create_app(cfg: Config, start_scanner: bool = True) -> FastAPI:
         if body.on and not was_on and item.source == "store" and not me().admin and not _people_install():
             raise HTTPException(403, "Your admin has turned off installing plugins")
         values = _merged(item.manifest.settings, old, body.values) if body.values is not None else None
+        if body.on or body.approve is not None:
+            # Turning it on asks for what it needs; on already, `approve` adds to what it has.
+            _approve(item, user_id, body.approve, cover=bool(body.on and not was_on))
         plugin_host.state.set_person(pid, user_id, on=body.on, settings=values)
         if body.on is False:
             _last_one_out(item)
@@ -4610,10 +4647,11 @@ def create_app(cfg: Config, start_scanner: bool = True) -> FastAPI:
                 "admin": user.admin, "mayInstall": user.admin or _people_install()}
 
     @app.post("/api/plugins/store/{pid}/install")
-    def plugin_store_get(pid: str):
+    def plugin_store_get(pid: str, body: PluginApprove | None = None):
         """Install a plugin for yourself. When the server already has it (someone else installed
         it), the same files are used: nothing is downloaded. Plugins that change things for
-        everyone are an admin's to install."""
+        everyone are an admin's to install. `approve` lists the permissions you approved: without
+        what it asks for, 409 says what that is (and a download made just now is removed)."""
         user = me()
         if not user.admin and not _people_install():
             raise HTTPException(403, "Your admin has turned off installing plugins")
@@ -4633,9 +4671,26 @@ def create_app(cfg: Config, start_scanner: bool = True) -> FastAPI:
                 plugin_store.remove(pid)  # downloaded just now, for nobody: don't keep it
             raise HTTPException(403, "This plugin changes things for everyone on the server, so only an admin can install it")
         on, _, _ = plugin_host.state.server(pid)
+        if not on and before is not None and not user.admin:
+            raise HTTPException(403, "An admin turned this plugin off on this server")
+        approve = body.approve if body else None
+        try:
+            if everyone:  # an admin's install: the server's grant
+                _approve(item, None, approve, cover=not on)
+            else:
+                _approve(item, user.id, approve, cover=not plugin_host.state.person(pid, user.id)[0])
+        except HTTPException:
+            if before is None and everyone:
+                try:
+                    plugin_store.remove(pid)  # downloaded just now, for nobody: don't keep it
+                except PluginStoreError:
+                    pass
+            else:
+                _last_one_out(item)
+            raise
         if not on:
-            if before is not None and not user.admin:
-                raise HTTPException(403, "An admin turned this plugin off on this server")
+            if not everyone:
+                _approve(item, None, None, cover=False)  # the server's row, before it's on: nothing by default
             plugin_host.state.set_server(pid, on=True)
         if not everyone:
             plugin_host.state.set_person(pid, user.id, on=True)
@@ -4664,7 +4719,7 @@ def create_app(cfg: Config, start_scanner: bool = True) -> FastAPI:
                                "serverParts": bool(item.plugin and item.plugin.server_parts),
                                "serverSettings": [f.json() for f in fields], "values": shown, "set": have,
                                "people": len(plugin_host.state.people_on(item.id)), "pages": _pages(item),
-                               "log": plugin_host.state.logs(item.id, 50)}
+                               "log": plugin_host.state.logs(item.id, 50)} | _perm_fields(item, None, on and bool(item.plugin and item.plugin.server_parts))
 
     @app.get("/api/admin/plugins")
     def admin_plugins():
@@ -4683,17 +4738,40 @@ def create_app(cfg: Config, start_scanner: bool = True) -> FastAPI:
         return {"plugins": listing, "error": plugin_store.error, "checkedAt": plugin_store.checked_at}
 
     @app.post("/api/admin/plugins/store/{pid}/install")
-    def admin_plugin_install(pid: str):
-        """Install a plugin from the store, or update it to the store's newest version for this Shelf."""
+    def admin_plugin_install(pid: str, body: PluginApprove | None = None):
+        """Install a plugin from the store, or update it to the store's newest version for this Shelf.
+        A fresh install needs `approve` to cover what it asks for (409 says what, and the download
+        goes): for the server's parts the server's grant, else the admin's own. An update that asks
+        for more installs, and shows "wants to"."""
         user = admin_only()
         before = plugin_store.installed(pid)
         try:
-            version = plugin_store.install(pid)
+            version = plugin_store.install(pid, turn_on=False)
         except PluginStoreError as e:
             raise HTTPException(400, str(e))
         item = plugin_host.get(pid)
-        if before is None and item is not None and item.plugin is not None and not item.plugin.server_parts:
-            plugin_host.state.set_person(pid, user.id, on=True)  # installed: the admin's own, as anyone's would be
+        if before is None and item is not None:
+            server_parts = item.plugin is None or bool(item.plugin.server_parts)
+            mine = not server_parts  # installed: the admin's own, as anyone's would be
+            server_on = plugin_host.state.server(pid)[0]
+            approve = body.approve if body else None
+            try:
+                if mine:
+                    _approve(item, user.id, approve, cover=not plugin_host.state.person(pid, user.id)[0])
+                elif not server_on:
+                    _approve(item, None, approve)
+            except HTTPException:
+                try:
+                    plugin_store.remove(pid)  # downloaded just now, for nobody: don't keep it
+                except PluginStoreError:
+                    pass
+                raise
+            if not server_on:
+                if mine:
+                    _approve(item, None, None, cover=False)  # the server's row, before it's on: nothing by default
+                plugin_host.state.set_server(pid, on=True)
+            if mine:
+                plugin_host.state.set_person(pid, user.id, on=True)
         return {"installed": version, **admin_plugins()}
 
     @app.put("/api/admin/plugins/store/people")
@@ -4742,8 +4820,13 @@ def create_app(cfg: Config, start_scanner: bool = True) -> FastAPI:
         item = plugin_host.get(pid)
         if item is None or item.manifest is None:
             raise HTTPException(404, "No such plugin")
-        _, old, _ = plugin_host.state.server(pid)
+        was_on, old, _ = plugin_host.state.server(pid)
         values = _merged(item.manifest.server_settings, old, body.values) if body.values is not None else None
+        if body.on or body.approve is not None:
+            # The server's grant (row 0), for its server parts: never anyone's own data. Turning those
+            # on asks; on already, `approve` adds to it. (Not known while it's unloaded: ask.)
+            server_parts = item.plugin is None or bool(item.plugin.server_parts)
+            _approve(item, None, body.approve if server_parts else None, cover=bool(server_parts and body.on and not was_on))
         plugin_host.state.set_server(pid, on=body.on, settings=values)
         if body.on and item.plugin is None and not item.error:
             plugin_host.reload(pid)  # it had been switched off after failures: load it again
