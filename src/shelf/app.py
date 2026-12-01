@@ -28,7 +28,7 @@ from . import procs
 from . import analysis, autoplay, background, fuzzy, backups, coverfix, covers, health, smart, subsonic, credits, feedback, genres, lastfm, updates, dj, folders, local_llm, loudness, fingerprint, follows, home as home_rows, lossy, lyrics, imports, missing, webhooks, mixes, moods, party, peaks, playlist_maker, podcasts, releases, requests as wishlist, resume, ripper, secure, shares, scrobble, sound, stats, together, transcode, uploads, videos, watch
 from . import artists as artist_info
 from . import subsonic_more
-from .plugins import seams as plugin_seams
+from .plugins import seams as plugin_seams, theme as plugin_theme_css_rules
 from .plugins.host import Host as PluginHost, PluginFailed
 from .plugins.jobs import Scheduler as PluginJobs
 from .plugins.library import DbLibrary
@@ -4797,16 +4797,37 @@ def create_app(cfg: Config, start_scanner: bool = True) -> FastAPI:
                 for p in plugin_host.plugins() if p.theme and p.plugin is not None and plugin_host.state.server(p.id)[0]
                 and _shown_to(p, uid())]
 
-    @app.get("/plugins/{pid}/theme.css")
-    def plugin_theme_css(pid: str, request: Request):
+    def _theme_item(pid: str, request: Request):
         who = auth.user_for(token_from(request.headers, request.cookies)) or proxy_auth.user_for(request)
         if who is None:
             raise HTTPException(401, "Not signed in")
         item = plugin_host.get(pid)
-        if (not item or not item.theme or not item.theme["css"] or item.plugin is None or not plugin_host.state.server(pid)[0]
+        if (not item or not item.theme or item.plugin is None or not plugin_host.state.server(pid)[0]
                 or not _shown_to(item, who.id)):
             raise HTTPException(404, "No such theme")
-        return FileResponse(item.folder / "theme.css", media_type="text/css")
+        return item
+
+    @app.get("/plugins/{pid}/theme.css")
+    def plugin_theme_css(pid: str, request: Request):
+        item = _theme_item(pid, request)
+        if not item.theme["css"]:
+            raise HTTPException(404, "No such theme")
+        try:
+            text = (item.folder / "theme.css").read_text(encoding="utf-8")
+        except (OSError, UnicodeDecodeError):
+            raise HTTPException(404, "No such theme")
+        # Injected into the app, so it may only load from the plugin's own theme/ folder.
+        return Response(plugin_theme_css_rules.clean_css(text, plugin_theme_css_rules.own_path), media_type="text/css")
+
+    @app.get("/plugins/{pid}/theme/{path:path}")
+    def plugin_theme_file(pid: str, path: str, request: Request):
+        """Fonts and images a theme.css points at: only files inside <plugin>/theme/."""
+        item = _theme_item(pid, request)
+        root = (item.folder / "theme").resolve()
+        target = (root / urllib.parse.unquote(path)).resolve()
+        if not path or not target.is_relative_to(root) or not target.is_file():
+            raise HTTPException(404, "No such file")
+        return FileResponse(target, headers={"Content-Security-Policy": "sandbox"})
 
     @app.get("/plugins/{pid}/{path:path}")
     def plugin_page(pid: str, path: str, request: Request):
