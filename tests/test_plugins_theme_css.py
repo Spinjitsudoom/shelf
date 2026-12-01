@@ -107,6 +107,14 @@ def test_escaped_quotes_dont_hide_var():
     assert "var(--u)" not in out.split("}")[1]
 
 
+def test_image_function_bodies_are_blunt():
+    root = ':root{--u:"https://evil/var.png"} .a{background-image:%s}'
+    for fn in ('image-set(url(theme/a\\"data:) 2x, var(--u) 1x, "data:x" 3x)', 'image-set("data:x" 1x, \\76 ar(--u) 2x)'):
+        assert "var(--u)" not in clean(root % fn).split("}")[1] and "\\76" not in clean(root % fn), fn
+    kept = ".a{background:image-set(url(theme/a.png) 1x)}"
+    assert clean(kept) == kept
+
+
 def test_nbsp_is_not_whitespace_in_urls():
     assert clean(".a{background:url(\xa0theme/a.png)}") == '.a{background:url("")}'
 

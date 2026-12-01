@@ -227,13 +227,14 @@ def clean_css(text: str, own: Callable[[str], bool]) -> str:
                 end = _close_paren(text, j + 1)
                 body = text[j + 1:end - 1] if end > j + 1 and text[end - 1] == ")" else text[j + 1:end]
                 if name != "expression":  # expression() is dropped
-                    strings = [_unescape(m.group()[1:-1]) for m in re.finditer(_STR, body)]
-                    bare = _unescape(re.sub(_STR, "", body))
-                    funcs = {f.lower() for f in re.findall(r"([\w-]+)\s*\(", bare)}
-                    if funcs - {"url"} or not all(_url_allowed(x, own) for x in strings):
+                    # Blunt on purpose: any escape, any function but url(), or any bare string blanks the lot.
+                    funcs = {f.lower() for f in re.findall(r"([\w-]+)\s*\(", _unescape(body))}
+                    cleaned = clean_css(body, own)
+                    left = re.sub(r"url\((?:\"[^\"]*\"|[^\"')]*)\)", "", cleaned, flags=re.I)
+                    if "\\" in body or funcs - {"url"} or "'" in left or '"' in left:
                         out.append('url("")')
                     else:
-                        out.append(raw + "(" + clean_css(body, own) + ")")
+                        out.append(raw + "(" + cleaned + ")")
                 i = end
             else:
                 out.append(raw)
