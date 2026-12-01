@@ -37,6 +37,16 @@ LINKS = ("album", "artist", "playlist", "song", "page", "route")
 MENU_KINDS = ("song", "album", "playlist", "artist")
 SCREEN_KINDS = ("album", "playlist", "artist")
 
+PERMISSIONS = ("history", "my_music", "playback", "overlay", "network")
+RESERVED_PERMISSIONS = ("edit_library", "import", "outside_links")  # accepted, grant nothing
+PERMISSION_TEXT = {
+    "history": "See what you've played and liked, and your playlists",
+    "my_music": "Make and change your playlists and likes",
+    "playback": "Control what's playing",
+    "overlay": "Show effects over the app",
+    "network": "Talk to services on the internet. Pages are kept off the internet; plugin code that runs on the server is checked when it's reviewed for the store.",
+}
+
 
 @dataclass
 class Hook:
@@ -205,4 +215,5 @@ def Cover(url: str | None = None, data: bytes | None = None) -> dict:
     return {"url": url, "data": data}
 
 
-__all__ = ["TOOLKIT", "Plugin", "Hook", "HomeRow", "Card", "Lyrics", "Cover", "parse_every", "PERSONAL_EVENTS", "SERVER_EVENTS"]
+__all__ = ["TOOLKIT", "Plugin", "Hook", "HomeRow", "Card", "Lyrics", "Cover", "parse_every", "PERSONAL_EVENTS", "SERVER_EVENTS",
+           "PERMISSIONS", "RESERVED_PERMISSIONS", "PERMISSION_TEXT"]

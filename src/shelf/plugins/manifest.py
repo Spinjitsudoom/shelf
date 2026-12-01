@@ -9,6 +9,7 @@ it does with your data, and its two settings forms (each person's, and the serve
     summary = "…"
     what_it_uses = "Your listening history."
     homepage = "https://…"        # optional
+    permissions = ["history", "network"]   # history, my_music, playback, overlay, network; no key = made before permissions
 
     [[settings]]                  # each person's own
     key = "skip_recent_days"
@@ -71,6 +72,14 @@ class Manifest:
     tags: list[str] = field(default_factory=list)
     settings: list[Field] = field(default_factory=list)
     server_settings: list[Field] = field(default_factory=list)
+    permissions: list[str] = field(default_factory=list)  # as written, lowercase, no repeats
+    legacy: bool = False                                  # no `permissions` key at all
+
+    @property
+    def wants(self) -> frozenset[str]:
+        """The permissions this plugin asks for: all of them when legacy, else the known ones it lists."""
+        from . import PERMISSIONS
+        return frozenset(PERMISSIONS) if self.legacy else frozenset(self.permissions) & frozenset(PERMISSIONS)
 
 
 def _fields(raw, where: str) -> list[Field]:
@@ -122,6 +131,22 @@ def _tags(raw) -> list[str]:
     return out
 
 
+PERMISSION_NAME = re.compile(r"^[a-z_]{1,32}$")
+
+
+def _permissions(raw) -> list[str]:
+    bad = ManifestError('plugin.toml `permissions` must be a list of names, like permissions = ["network"]')
+    if not isinstance(raw, list) or not all(isinstance(p, str) for p in raw):
+        raise bad
+    out = []
+    for p in (p.strip().lower() for p in raw):
+        if not PERMISSION_NAME.match(p):
+            raise bad
+        if p not in out:
+            out.append(p)
+    return out
+
+
 def icon_problem(folder: Path) -> str | None:
     """What's wrong with the folder's icon.png as a sentence, or None when it's fine."""
     path = Path(folder) / "icon.png"
@@ -164,7 +189,8 @@ def read(folder: Path) -> Manifest:
     return Manifest(id=raw["id"], name=raw["name"].strip(), version=raw["version"].strip(), author=raw["author"].strip(),
                     toolkit=raw["toolkit"].strip(), summary=str(raw.get("summary", "")), what_it_uses=str(raw.get("what_it_uses", "")),
                     homepage=str(raw.get("homepage", "")), tags=_tags(raw.get("tags")), settings=_fields(raw.get("settings"), "settings"),
-                    server_settings=_fields(raw.get("server_settings"), "server_settings"))
+                    server_settings=_fields(raw.get("server_settings"), "server_settings"),
+                    permissions=_permissions(raw["permissions"]) if "permissions" in raw else [], legacy="permissions" not in raw)
 
 
 def _version(v: str) -> tuple[int, ...]:
