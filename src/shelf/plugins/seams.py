@@ -355,15 +355,14 @@ def screen_kinds(host: Host, user_id: int) -> list[str]:
     return sorted({hook.name for _, hook in host.hooks("screen_opened", user_id)})
 
 
-def screen_answer(host: Host, user_id: int, on: str, item: dict, perms: frozenset[str] | None = None) -> dict:
+def screen_answer(host: Host, user_id: int, on: str, item: dict) -> dict:
     """Ask this person's plugins about the page they just opened, side by side: the first overlay
     answered, as {"plugin", "overlay"}, or {}. A plugin that fails or is slow just plays nothing."""
     hooks = [(it, h) for it, h in host.hooks("screen_opened", user_id) if h.name == on]
     ctxs = [host.context(it.id, user_id) for it, _ in hooks]
     answers = _all(host, [(it.id, h, c, item) for (it, h), c in zip(hooks, ctxs)])
     for (it, _), c, a in zip(hooks, ctxs, answers):
-        allowed = c.permissions if perms is None else perms   # perms: None means each plugin's own
-        page = _page(a.get("overlay")) if isinstance(a, dict) and "overlay" in allowed else None
+        page = _page(a.get("overlay")) if isinstance(a, dict) and "overlay" in c.permissions else None
         if page:
             return {"plugin": it.id, "overlay": page}
     return {}

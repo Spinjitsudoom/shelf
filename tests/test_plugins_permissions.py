@@ -115,7 +115,7 @@ def test_http_needs_network():
 def test_history_guarded():
     plays = [{"song": make_song(1, "A", "B"), "at": 5.0}]
     ctx = fake_context(permissions=[], plays=plays)
-    for call in (ctx.library.plays, ctx.library.likes, ctx.library.playlists, lambda: ctx.library.playlist_for(1, 1)):
+    for call in (ctx.library.plays, ctx.library.likes, ctx.library.playlists, lambda: ctx.library.playlist_for(1)):
         with pytest.raises(PermissionError, match='needs the "history" permission'):
             call()
     assert fake_context(permissions=["history"], plays=plays).library.plays()
@@ -170,3 +170,47 @@ def test_overlay_answer_dropped_without_permission(client):
     host.reload("ovl")
     assert host.get("ovl").error is None
     assert client.post("/api/plugin-screens/playlist", json={"id": pid}).json() == {}
+
+
+def test_library_is_an_allow_list_and_playlist_is_bound_to_the_person():
+    ctx = fake_context()
+    with pytest.raises(AttributeError):
+        ctx.library.db
+    asked = []
+    from shelf.plugins.context import _PersonLibrary
+    class Lib:
+        def playlist_for(self, user_id, pid):
+            asked.append((user_id, pid))
+            return {"id": pid}
+    lib = _PersonLibrary(Lib(), 7, frozenset({"history"}), "p")
+    assert lib.playlist_for(3) == {"id": 3} and asked == [(7, 3)]
+    assert _PersonLibrary(Lib(), None, frozenset({"history"}), "p").playlist_for(3) is None
+
+
+def test_http_fails_closed():
+    from shelf.plugins.context import Http
+    with pytest.raises(PermissionError):
+        Http().get("https://example.com")
+
+
+def test_action_answer_drops_only_overlay():
+    from shelf.plugins.seams import action_answer
+    class Lib:
+        def song(self, i):
+            return {"id": i}
+    answer = {"overlay": "o.html", "songs": [1], "open": {"album": 1}}
+    out = action_answer(Lib(), answer, frozenset({"history"}))
+    assert "overlay" not in out and out["songs"] == [{"id": 1}]
+    assert out.get("open") == answer["open"]
+    assert action_answer(Lib(), answer, None)["overlay"] == "o.html"
+
+
+def test_server_part_uses_the_server_grant(client):
+    login(client)
+    host = install(client, "srv", OVERLAY, people=(1,))
+    folder = client.app.state.cfg.data_dir / "plugins-dev" / "srv"
+    (folder / "plugin.toml").write_text((folder / "plugin.toml").read_text() + 'permissions = ["network", "overlay"]\n')
+    host.reload("srv")
+    host.state.grant("srv", 0, ["network"])
+    ctx = host.context("srv", None)
+    assert ctx.permissions == frozenset({"network"})

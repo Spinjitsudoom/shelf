@@ -102,7 +102,7 @@ class Http:
     """A small web client with a time limit. Errors from the server come back as a Response with
     their status; no connection raises OSError."""
 
-    def __init__(self, timeout: float = 10.0, user_agent: str = "Shelf plugin", allowed: bool = True, plugin: str = ""):
+    def __init__(self, timeout: float = 10.0, user_agent: str = "Shelf plugin", allowed: bool = False, plugin: str = ""):
         self.timeout, self.user_agent = timeout, user_agent
         self._allowed, self._plugin = allowed, plugin
 
@@ -155,13 +155,17 @@ class _PersonLibrary:
         if name not in self._perms:
             raise refuse(self._plugin, name)
 
-    def __getattr__(self, name):
-        return getattr(self._lib, name)
+    _OPEN = frozenset({"songs", "song", "albums", "album", "artist", "search"})
 
-    def playlist_for(self, *args, **kwargs):
-        """One playlist as this person may see it (needs "history")."""
+    def __getattr__(self, name):
+        if name in self._OPEN:
+            return getattr(self._lib, name)
+        raise AttributeError(f"ctx.library has no {name}")
+
+    def playlist_for(self, playlist_id: int) -> dict | None:
+        """One of the playlists this person may see (theirs or shared with them), or None."""
         self._need_perm("history")
-        return self._lib.playlist_for(*args, **kwargs)
+        return self._lib.playlist_for(self._user, playlist_id) if self._user else None
 
     def plays(self, since: float | None = None, limit: int = 1000) -> list[dict]:
         """This person's plays, newest first: [{"song", "at"}] (at: seconds since 1970)."""

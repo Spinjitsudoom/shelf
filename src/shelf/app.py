@@ -4462,11 +4462,12 @@ def create_app(cfg: Config, start_scanner: bool = True) -> FastAPI:
                  "artist": lambda: plugin_lib.artist(body.name)}[body.on]()
         if thing is None:  # not there, or not theirs to see
             raise HTTPException(404, f"No such {body.on}")
+        ctx = plugin_host.context(pid, user_id)
         try:
-            answer = plugin_host.call(pid, hook, plugin_host.context(pid, user_id), thing, limit=15, raise_errors=True)
+            answer = plugin_host.call(pid, hook, ctx, thing, limit=15, raise_errors=True)
         except PluginFailed as e:
             raise HTTPException(502, f"The plugin didn't answer: {e}")
-        return plugin_seams.action_answer(plugin_lib, answer, plugin_host.context(pid, user_id).permissions)
+        return plugin_seams.action_answer(plugin_lib, answer, ctx.permissions)
 
     def _match(pattern: str, path: str) -> dict | None:
         names = re.findall(r"\{(\w+)\}", pattern)

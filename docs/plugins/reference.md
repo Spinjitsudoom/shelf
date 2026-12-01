@@ -158,9 +158,9 @@ person (a user id, usually ctx.user["id"]) since a time. At most `limit` (20,000
 
 This person's Favourites, newest first.
 
-#### `ctx.library.playlist_for(*args, **kwargs)`
+#### `ctx.library.playlist_for(playlist_id: 'int')`
 
-One playlist as this person may see it (needs "history").
+One of the playlists this person may see (theirs or shared with them), or None.
 
 #### `ctx.library.playlists()`
 
