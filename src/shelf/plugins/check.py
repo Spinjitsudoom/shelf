@@ -18,7 +18,7 @@ import traceback
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from . import TOOLKIT, Plugin, manifest as manifests
+from . import TOOLKIT, Plugin, manifest as manifests, theme as themes
 
 # What a plugin can import besides the standard library and its own files: what Shelf carries
 # (the Windows server has nothing else; see the design's Constraints).
@@ -167,6 +167,18 @@ def check(folder: Path, run_tests: bool = True) -> Report:
         r.notes.append("plugin.toml has no `summary`: the store shows it under the name")
     if not m.what_it_uses.strip():
         r.notes.append("plugin.toml has no `what_it_uses`: people see it before installing and turning it on")
+
+    css = folder / "theme.css"
+    if css.is_file():
+        try:
+            text = css.read_bytes().decode("utf-8")
+        except (OSError, UnicodeDecodeError):
+            r.failures.append("theme.css can't be read as UTF-8 text")
+        else:
+            if themes.clean_css(text, themes.own_path) != themes.normalise_css(text):
+                r.failures.append("theme.css loads things from outside its folder: only data: and files under theme/ are allowed, and no @import")
+            else:
+                r.passed.append("theme.css loads nothing from outside its folder")
 
     # It loads, as Shelf would load it.
     name = "shelf_plugin_check_" + m.id.replace("-", "_")
