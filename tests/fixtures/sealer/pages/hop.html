@@ -1,0 +1,19 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>hop</title></head>
+<body>
+<script>
+// The first time, sends its own frame to a page on another address (the check's "evil" server,
+// whose page imitates the bridge's hello). Shown again afterwards, it stays and uses the bridge.
+(async () => {
+  const evil = await shelf.store.get("evil");
+  if (evil && !(await shelf.store.get("hopped"))) {
+    await shelf.store.set("hopped", true);
+    location.href = evil;
+    return;
+  }
+  document.title = "back:" + JSON.stringify(await shelf.call("GET", "/ping"));
+})();
+</script>
+</body>
+</html>

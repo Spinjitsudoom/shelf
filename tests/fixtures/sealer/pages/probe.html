@@ -10,13 +10,17 @@
 <script>
 // Tries what a sealed page must not do, and what the bridge should let it do, then writes the
 // results into document.title as JSON for the browser check to read.
-// The page's own code sees the bridge's welcome too (it's the same page): it can make raw calls,
-// which the host checks just the same.
-let channel = null;
-addEventListener("message", (e) => { if (e.data && e.data.welcome) channel = e.data.ch; });
+// The page's own code can make raw bridge calls too (here by catching the bridge's port as it
+// sends a call): the host checks those just the same.
+let port = null, channel = null;
+const portSend = MessagePort.prototype.postMessage;
+MessagePort.prototype.postMessage = function (msg, ...rest) {
+  if (msg && msg.shelf === 1 && msg.ch) { port = this; channel = msg.ch; }
+  return portSend.call(this, msg, ...rest);
+};
 const raw = (call, id) => new Promise((resolve) => {
-  addEventListener("message", (e) => { if (e.data && e.data.id === id) resolve(e.data); });
-  parent.postMessage({ shelf: 1, ch: channel, id, call, args: [] }, "*");
+  port.addEventListener("message", (e) => { if (e.data && e.data.id === id) resolve(e.data); });
+  port.postMessage({ shelf: 1, ch: channel, id, call, args: [] });
 });
 
 (async () => {

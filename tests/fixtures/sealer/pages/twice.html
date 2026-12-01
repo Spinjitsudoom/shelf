@@ -1,0 +1,10 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>twice</title></head>
+<body>
+<script>
+// Says the bridge's hello a second time, as a document trying to take over the bridge would.
+setTimeout(() => parent.postMessage({ shelf: 1, hello: true }, "*", [new MessageChannel().port2]), 300);
+</script>
+</body>
+</html>

@@ -1,0 +1,11 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>other</title></head>
+<body>
+<p>Reached by a link</p>
+<script>
+shelf.call("GET", "/ping").then((r) => { document.title = "other:" + JSON.stringify(r); },
+                                (e) => { document.title = "other-failed:" + e.message; });
+</script>
+</body>
+</html>

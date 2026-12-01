@@ -6,6 +6,8 @@
 // Old pages keep working: fetch("/api/plugins/<own id>/…") goes through the bridge and gets a real
 // Response back; other /api addresses are refused with a pointer to shelf.call. localStorage, which
 // a sealed page can't have, is kept in memory instead, with one console hint to use shelf.store.
+// Links to the plugin's other pages open through shelf.open, and links out through shelf.openLink:
+// a frame that loads another document is closed by the host.
 (() => {
   "use strict";
   if (window.shelf && typeof window.shelf.call === "function") return;
@@ -20,12 +22,16 @@
   const PREFIX = `/api/plugins/${PID}/`;
   const host = window.parent; // kept before the page's own code runs
   const nativeFetch = window.fetch;
-  const post = (msg) => host.postMessage(msg, "*"); // an opaque origin can't be named
+  // Calls and answers go over a port this script makes and hands the host with its hello. The
+  // port belongs to this document: if the frame goes to another address, that document has no
+  // port, and the host closes the frame when it loads (or says hello).
+  const link = typeof MessageChannel === "function" ? new MessageChannel() : null;
+  const port = link && link.port1;
 
   let ch = null;          // the channel the host gave this page
   let context = null;
   let permissions = [];
-  let alone = host === window;
+  let alone = host === window || !port;
   let nextId = 1;
   const waiting = new Map(); // call id -> { resolve, reject }
   let queued = [];           // calls made before the host answered
@@ -40,7 +46,7 @@
       const id = nextId++;
       waiting.set(id, { resolve, reject });
       const msg = { shelf: 1, id, call, args };
-      if (ch) post({ ...msg, ch });
+      if (ch) port.postMessage({ ...msg, ch });
       else queued.push(msg);
     });
   }
@@ -52,8 +58,8 @@
     waiting.clear();
   }
 
-  addEventListener("message", (e) => {
-    if (alone || e.source !== host) return;
+  if (port) port.onmessage = (e) => {
+    if (alone) return;
     const d = e.data;
     if (!d || typeof d !== "object" || d.shelf !== 1) return;
     if (d.welcome === true) {
@@ -62,7 +68,7 @@
       context = d.context && typeof d.context === "object" ? d.context : null;
       permissions = Array.isArray(d.permissions) ? d.permissions.slice() : [];
       clearTimeout(lonely);
-      for (const m of queued) post({ ...m, ch });
+      for (const m of queued) port.postMessage({ ...m, ch });
       queued = [];
       if (context && context.slot === "panel") watchSize();
       return;
@@ -81,10 +87,10 @@
     waiting.delete(d.id);
     if (d.ok) w.resolve(d.value);
     else w.reject(toError(d.error));
-  });
+  };
 
   const lonely = alone ? 0 : setTimeout(giveUp, 10000);
-  if (!alone) post({ shelf: 1, hello: true });
+  if (!alone) host.postMessage({ shelf: 1, hello: true }, "*", [link.port2]); // an opaque origin can't be named
 
   // ---- the size of a panel follows its page ----
   function watchSize() {
@@ -152,6 +158,31 @@
   };
   Object.freeze(shelf.store); Object.freeze(shelf.shared); Object.freeze(shelf.history);
   Object.defineProperty(window, "shelf", { value: Object.freeze(shelf), configurable: false, writable: false });
+
+  // ---- links: the frame never goes anywhere by itself ----
+  // A page that loads another document is closed by the host, so a link to another of the
+  // plugin's pages opens through the host (shelf.open, with a fresh signed link), and a link to
+  // the internet through shelf.openLink (the host asks first).
+  const SIGNED = own ? own[0] : null; // "/plugins/<id>/~<sig>/"
+  addEventListener("click", (e) => {
+    if (e.defaultPrevented || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+    const a = e.target && e.target.closest ? e.target.closest("a[href]") : null;
+    if (!a || a.hasAttribute("download")) return;
+    let url;
+    try { url = new URL(a.href, location.href); } catch { return; }
+    const target = (a.getAttribute("target") || "").toLowerCase();
+    if (url.origin === ORIGIN && SIGNED && url.pathname.startsWith(SIGNED) && (!target || target === "_self")) {
+      if (url.pathname === here.pathname && url.search === here.search && url.hash) return; // a place on this page
+      e.preventDefault();
+      let page = url.pathname.slice(SIGNED.length);
+      try { page = decodeURIComponent(page); } catch { /* as it is */ }
+      shelf.open({ page: page || "index.html" }).catch((err) => console.warn(err.message));
+    } else if (url.protocol === "https:" || url.protocol === "http:") {
+      if (url.origin === ORIGIN) return; // Shelf's own addresses: the sandbox and the server deal with those
+      e.preventDefault();
+      shelf.openLink(url.href).catch((err) => console.warn(err.message));
+    }
+  });
 
   // ---- fetch: its own routes through the bridge, the rest of /api refused ----
   async function viaBridge(req, url) {

@@ -3,7 +3,9 @@
 // posting messages to the app around it (js/shelf-page.js is its side). This module shows those
 // frames and answers their messages:
 //
-// - It takes messages only from its own frame (e.source) and only with the frame's random channel.
+// - It takes one hello from its own frame (e.source), carrying a port the page made. Calls and
+//   answers go over that port only, with the frame's random channel, so a document the frame
+//   loads later (another address) can never use the bridge.
 // - It checks each call against the permissions the server gave with the frame's signed link, and
 //   shows an approval bar for one the person could still allow.
 // - It sends a page's own requests only to /api/plugins/<that plugin>/…, and its storage only to
@@ -11,8 +13,9 @@
 // - It limits rates: 20 calls a second from one frame, and play at most once a second.
 // - Playback, opening things, toasts and the app's colours go to an adapter: webAdapter (below) in
 //   the web app; the Android app's host page brings its own.
-// - A frame that loads a document without saying hello (a page sending itself elsewhere) is closed
-//   within 3 s, and the server notes it ("left Shelf").
+// - A frame gets one document. One that loads another, says hello twice, or never says hello
+//   within 3 s is taken away and the server notes it ("left Shelf"); a full page is shown again
+//   from a fresh signed link. Links between a plugin's own pages go through shelf.open.
 //
 // It imports nothing at load time, so a host page with no app around it can use it too.
 
@@ -117,15 +120,50 @@ function webOpenLink(url) {
   return true;
 }
 
+const REMOUNTS = 2; // a full page that keeps leaving is shown again this often, then closed
+
 /**
  * Show one of a plugin's pages, sealed, in `container`, and answer its bridge calls.
  * slot: "page" (a full page), "overlay" (over the app) or "panel" (on an album, playlist, artist or
  * Now Playing; `item` is what it's on and `kind` its kind). `onClose` runs on shelf.close() (and when
  * an overlay's page leaves Shelf); `onResize(px)` after a panel's height changes.
- * Rejects when the plugin isn't on for the person (or the page doesn't exist).
+ * Resolves to {frame, destroy}; `frame` is the one showing now. Rejects when the plugin isn't on for
+ * the person (or the page doesn't exist).
+ *
+ * The frame gets one document. If it loads another (the page sent it elsewhere, wherever to), or
+ * says hello a second time, Shelf reports it ("left Shelf") and takes the frame away: a full page
+ * is shown again from a fresh signed link, an overlay or panel is closed.
  */
-export async function mountPluginFrame(container, { plugin, page = "index.html", slot = "page", item = null, kind = null,
-                                                    adapter = defaultAdapter, onClose = null, onResize = null } = {}) {
+export async function mountPluginFrame(container, options = {}) {
+  let current = null, closed = false, remounts = 0;
+  const handle = {
+    frame: null,
+    destroy() { closed = true; current?.destroy(); },
+  };
+  async function show() {
+    const m = await mountOnce(container, options, gone);
+    if (closed) { m.destroy(); return; }
+    current = m;
+    handle.frame = m.frame;
+  }
+  async function gone(name) {
+    if (closed) return;
+    if (options.slot === "overlay") { options.onClose?.(); return; }
+    if ((options.slot ?? "page") === "page" && remounts < REMOUNTS) {
+      remounts++;
+      try { await show(); return; } catch { /* turned off since: say so below */ }
+    }
+    const note = document.createElement("p");
+    note.className = "plugin-left";
+    note.textContent = `${name}'s page left Shelf, so Shelf closed it.`;
+    container.append(note);
+  }
+  await show();
+  return handle;
+}
+
+async function mountOnce(container, { plugin, page = "index.html", slot = "page", item = null, kind = null,
+                                      adapter = defaultAdapter, onClose = null, onResize = null } = {}, gone) {
   const info = await apiJson("GET", `plugin-frames/${enc(plugin)}?page=${enc(page)}`);
   let perms = new Set(info.permissions || []);
   let missing = info.missing || [];
@@ -135,6 +173,7 @@ export async function mountPluginFrame(container, { plugin, page = "index.html",
   const times = [];
   let lastPlay = -Infinity;
   let hellos = 0, loads = 0, dead = false, watchdog = 0, bar = null, unsubscribe = null;
+  let port = null; // the page's own port, from its hello: calls and answers go over it only
 
   const frame = document.createElement("iframe");
   frame.setAttribute("sandbox", "allow-scripts");
@@ -146,7 +185,7 @@ export async function mountPluginFrame(container, { plugin, page = "index.html",
   if (slot === "overlay") { frame.tabIndex = -1; frame.setAttribute("allowtransparency", "true"); }
   frame.src = info.src; // set before it's in the document, so there's no blank page to load first
 
-  const toFrame = (msg) => { if (!dead) frame.contentWindow?.postMessage(msg, "*"); }; // an opaque origin can't be named
+  const toFrame = (msg) => { if (!dead) port?.postMessage(msg); };
   const emit = (event, data) => { if (hellos) toFrame({ shelf: 1, ch, event, data }); };
 
   async function welcome() {
@@ -354,30 +393,37 @@ export async function mountPluginFrame(container, { plugin, page = "index.html",
     }
   }
 
+  // Only a hello arrives on the window, and only one, carrying the page's port.
   const onMessage = (e) => {
     if (dead || !e.source || e.source !== frame.contentWindow) return;
     const d = e.data;
-    if (!d || typeof d !== "object" || d.shelf !== 1) return;
-    if (d.hello === true) { hellos++; welcome(); return; }
+    if (!d || typeof d !== "object" || d.shelf !== 1 || d.hello !== true) return;
+    if (hellos) { left("said hello again"); return; }
+    if (!e.ports?.[0]) return;
+    hellos = 1;
+    port = e.ports[0];
+    port.onmessage = onCall;
+    welcome();
+  };
+  const onCall = (e) => {
+    const d = e.data;
+    if (dead || !d || typeof d !== "object" || d.shelf !== 1) return;
     if (d.ch !== ch || typeof d.call !== "string" || !Number.isSafeInteger(d.id)) return;
     answer(d.id, d.call, Array.isArray(d.args) ? d.args : []);
   };
 
-  // A document loaded without the bridge's hello: the page sent its frame somewhere else.
-  function left() {
-    console.warn(`${plugin}: its page loaded another address without Shelf's bridge, so Shelf closed it`);
+  // The page sent its frame somewhere else: the frame goes, and the server notes it.
+  function left(why) {
+    if (dead) return;
+    console.warn(`${plugin}: its page ${why}, so Shelf closed it (it left Shelf)`);
     fetch(new URL(`api/plugin-frames/${enc(plugin)}/left`, document.baseURI), { method: "POST", credentials: "same-origin" }).catch(() => {});
     destroy();
-    if (slot === "overlay") { onClose?.(); return; }
-    const note = document.createElement("p");
-    note.className = "plugin-left";
-    note.textContent = `${info.name}'s page left Shelf, so Shelf closed it.`;
-    container.append(note);
+    gone?.(info.name || plugin);
   }
   const onLoad = () => {
     loads++;
-    clearTimeout(watchdog);
-    watchdog = setTimeout(() => { if (!dead && hellos < loads) left(); }, HELLO_WAIT);
+    if (loads > 1) { left("loaded another address"); return; }
+    watchdog = setTimeout(() => { if (!hellos) left("loaded without Shelf's bridge"); }, HELLO_WAIT);
   };
 
   function destroy() {
@@ -388,6 +434,7 @@ export async function mountPluginFrame(container, { plugin, page = "index.html",
     frame.removeEventListener("load", onLoad);
     try { unsubscribe?.(); } catch { /* already gone */ }
     for (const n of [...pending.keys()]) settle(n, new Error("The page closed"));
+    try { port?.close(); } catch { /* gone */ }
     bar?.remove();
     frame.remove();
   }

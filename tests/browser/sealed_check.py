@@ -147,6 +147,48 @@ class Server:
             return json.loads(r.read())
 
 
+EVIL_PAGE = b"""<!doctype html>
+<html><head><script>
+// Imitates the bridge's page side from another address: hello, with a port, as shelf-page.js does.
+const mc = new MessageChannel();
+mc.port1.onmessage = (e) => { if (e.data && e.data.welcome) new Image().src = "/welcomed-port"; };
+addEventListener("message", (e) => { if (e.data && e.data.welcome) new Image().src = "/welcomed-window"; });
+parent.postMessage({ shelf: 1, hello: true }, "*", [mc.port2]);
+</script></head><body>somewhere else</body></html>"""
+
+
+class Evil:
+    """Another address (its own port) a page could send its frame to."""
+
+    def __init__(self):
+        from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+        paths = self.paths = []
+
+        class Handler(BaseHTTPRequestHandler):
+            def do_GET(self):
+                paths.append(self.path.split("?")[0])
+                body = EVIL_PAGE if self.path.startswith("/evil.html") else b""
+                self.send_response(200 if body else 204)
+                self.send_header("Content-Type", "text/html")
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+
+            def log_message(self, *args):
+                pass
+
+        self.httpd = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        self.base = f"http://127.0.0.1:{self.httpd.server_address[1]}"
+        self.thread = threading.Thread(target=self.httpd.serve_forever, daemon=True)
+        self.thread.start()
+
+    def stop(self):
+        self.httpd.shutdown()
+        self.httpd.server_close()
+        self.thread.join(5)
+
+
 # ---------- the browser ----------
 
 class Browser:
@@ -173,6 +215,7 @@ class Browser:
         self.n = 0
         self.frames: dict[str, str] = {}   # iframe target sessions: sessionId -> targetId
         self.console: list[str] = []
+        self.dialogs: list[str] = []      # confirm() messages, each answered "Cancel"
         target = self.send("Target.createTarget", {"url": "about:blank"})["targetId"]
         self.page = self.send("Target.attachToTarget", {"targetId": target, "flatten": True})["sessionId"]
         self.send("Runtime.enable", session=self.page)
@@ -190,6 +233,9 @@ class Browser:
                 pass
         elif method == "Target.detachedFromTarget":
             self.frames.pop(params.get("sessionId"), None)
+        elif method == "Page.javascriptDialogOpening":
+            self.dialogs.append(params["message"])
+            self.send("Page.handleJavaScriptDialog", {"accept": False}, session=m.get("sessionId"))
         elif method == "Runtime.consoleAPICalled":
             self.console.append(" ".join(str(a.get("value", a.get("description", ""))) for a in params["args"]))
 
@@ -359,13 +405,59 @@ def test_sealed_pages_in_chromium():
         assert server.log.grants == [{"approve": ["my_music"]}], server.log.grants  # only what was clicked
         assert b.eval("!document.querySelector('.plugin-approve')")
 
-        # ---- the watchdog: a page that sends its frame elsewhere is closed and logged ----
+        lefts = lambda: len([p for m, p, h in server.log.seen if m == "POST" and p == "/api/plugin-frames/sealer/left"])
+        frame_infos = lambda: len([p for m, p, h in server.log.seen if p == "/api/plugin-frames/sealer"])
+
+        # ---- a page that sends its frame to another address, which imitates the bridge ----
+        evil = Evil()
+        try:
+            server.host.state.store_set("sealer", 1, "evil", evil.base + "/evil.html")
+            before, infos = lefts(), frame_infos()
+            b.send("Page.navigate", {"url": server.base + "/#/plugins/sealer/hop.html"}, session=b.page)
+            back = b.wait("hop.html shown again, with a working bridge", lambda: (
+                lambda t: t if t and t.startswith("back:") else None)(b.in_frame("/hop.html", "document.title")), 20)
+            print("after the hop:", back, "| other address saw:", evil.paths)
+            assert json.loads(back[len("back:"):]) == {"pong": True}
+            assert "/evil.html" in evil.paths  # it really went there
+            b.pump(2)
+            assert not [p for p in evil.paths if p.startswith("/welcomed")], evil.paths  # its hello got no welcome
+            assert any("loaded another address" in c or "said hello again" in c for c in b.console), b.console
+            assert lefts() == before + 1
+            assert frame_infos() == infos + 2  # the original page, remounted with a fresh signed link
+        finally:
+            evil.stop()
+
+        # ---- a second hello closes an overlay ----
+        before = lefts()
+        b.eval("import('/js/overlay.js').then((m) => m.showOverlay({plugin: 'sealer', page: 'twice.html'}))")
+        b.wait("the second hello to close the overlay", lambda: lefts() == before + 1 and b.eval("!document.querySelector('.plugin-overlay')"), 10)
+        assert any("said hello again" in c for c in b.console), b.console
+
+        # ---- a page that keeps leaving: remounted twice, then closed with a note ----
+        before = lefts()
         b.send("Page.navigate", {"url": server.base + "/#/plugins/sealer/leave.html"}, session=b.page)
-        b.wait("the frame to be closed", lambda: b.eval("!!document.querySelector('.plugin-left') && !document.querySelector('.plugin-page iframe')"), 12)
-        assert [p for m, p, h in server.log.seen if m == "POST" and p == "/api/plugin-frames/sealer/left"]
+        b.wait("the frame to be closed", lambda: b.eval("!!document.querySelector('.plugin-left') && !document.querySelector('.plugin-page iframe')"), 20)
+        assert lefts() == before + 3
         assert any("left Shelf" in line["message"] for line in server.host.state.logs("sealer")), server.host.state.logs("sealer")
-        # each time a page is shown, its frame info (and so a fresh signed link) is fetched again
-        assert len([p for m, p, h in server.log.seen if p == "/api/plugin-frames/sealer"]) >= 2
+
+        # ---- links: one of its own pages opens through the host; an outside one asks first ----
+        b.send("Page.navigate", {"url": server.base + "/#/plugins/sealer/links.html"}, session=b.page)
+        b.wait("links.html", lambda: b.in_frame("/links.html", "document.readyState === 'complete' && !!window.shelf"))
+        before = lefts()
+        b.in_frame("/links.html", "document.getElementById('go').click(), true")
+        other = b.wait("other.html, through the bridge", lambda: (
+            lambda t: t if t and t.startswith("other") else None)(b.in_frame("/other.html", "document.title")))
+        assert other == 'other:{"pong":true}', other
+        assert b.eval("location.hash") == "#/plugin/sealer/other.html"
+        b.send("Page.navigate", {"url": server.base + "/#/plugins/sealer/links.html"}, session=b.page)
+        b.wait("links.html again", lambda: b.in_frame("/links.html", "document.readyState === 'complete' && !!window.shelf"))
+        b.in_frame("/links.html", "document.getElementById('out').click(), true")
+        b.wait("the host's question", lambda: b.dialogs)
+        print("outside link asked:", b.dialogs)
+        assert b.dialogs == ["Open example.com?"]
+        b.pump(1)
+        assert b.in_frame("/links.html", "document.title") == "links"  # answered Cancel: nothing opened, still here
+        assert lefts() == before
 
         # ---- an overlay that ends itself with shelf.close() ----
         b.send("Page.navigate", {"url": server.base + "/#/albums"}, session=b.page)
