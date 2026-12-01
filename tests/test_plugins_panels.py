@@ -138,3 +138,20 @@ def test_forget_clears_hidden(client):
     assert host.state.hidden(1) == {("pan", "album")}
     host.state.forget("pan")
     assert host.state.hidden(1) == set()
+
+
+def test_hiding_an_unknown_plugin_is_404(client):
+    login(client)
+    r = client.put("/api/plugin-panels/hidden", json={"plugin": "nope", "kind": "album", "hidden": True})
+    assert r.status_code == 404
+    assert client.get("/api/plugin-panels/hidden").json() == []
+
+
+def test_a_plugin_turned_off_shows_no_panel(client):
+    login(client)
+    host = install(client, "pan", PANEL)
+    body = {"id": album_id(client)}
+    assert len(client.post("/api/plugin-screens/album", json=body).json()["panels"]) == 1
+    host.state.set_person("pan", 1, on=False)
+    assert client.post("/api/plugin-screens/album", json=body).json()["panels"] == []
+    assert client.post("/api/plugin-screens/now_playing").json()["panels"] == []

@@ -4483,6 +4483,8 @@ def create_app(cfg: Config, start_scanner: bool = True) -> FastAPI:
     def plugin_panels_hide(body: PluginPanelHideBody):
         if body.kind not in ("album", "playlist", "artist", "now_playing"):
             raise HTTPException(422, "Panels are on album, playlist, artist or now_playing")
+        if plugin_host.get(body.plugin) is None:
+            raise HTTPException(404, "No such plugin")
         plugin_host.state.hide(uid(), body.plugin, body.kind, body.hidden)
         return {"ok": True}
 
