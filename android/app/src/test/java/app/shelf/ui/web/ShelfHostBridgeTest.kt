@@ -13,14 +13,20 @@ import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /** What the page asked for, through the bridge. */
 private class Recorder : ShelfHostActions {
     val calls = mutableListOf<String>()
-    override fun play(ids: List<Long>, start: Int, shuffle: Boolean) { calls += "play $ids $start $shuffle" }
-    override fun queue(ids: List<Long>, next: Boolean) { calls += "queue $ids $next" }
-    override fun control(name: String, arg: Double?) { calls += "control $name $arg" }
+    /** What playback answers (null: it went ahead); set to hold the answer back with [later]. */
+    var playback: String? = null
+    var later: ((String?) -> Unit)? = null
+    var holding = false
+    private fun answer(done: (String?) -> Unit) { if (holding) later = done else done(playback) }
+    override fun play(ids: List<Long>, start: Int, shuffle: Boolean, done: (String?) -> Unit) { calls += "play $ids $start $shuffle"; answer(done) }
+    override fun queue(ids: List<Long>, next: Boolean, done: (String?) -> Unit) { calls += "queue $ids $next"; answer(done) }
+    override fun control(name: String, arg: Double?, done: (String?) -> Unit) { calls += "control $name $arg"; answer(done) }
     override fun open(target: JsonObject) { calls += "open $target" }
     override fun message(text: String) { calls += "message $text" }
     override fun close() { calls += "close" }
@@ -35,15 +41,27 @@ class ShelfHostBridgeTest {
     private val bridge = ShelfHostBridge(host, onResize = { heights += it }, clock = { now })
     private var nextId = 1
 
+    /** Every reply the bridge sent. */
+    private val replies = mutableListOf<JsonObject>()
+
+    /** A raw message; its reply, if one came straight away. */
+    private fun raw(b: ShelfHostBridge, text: String?): JsonObject? {
+        val before = replies.size
+        b.handle(text) { replies += it }
+        assertTrue("one reply at most", replies.size - before <= 1)
+        return replies.drop(before).firstOrNull()
+    }
+    private fun raw(text: String?) = raw(bridge, text)
+
     /** Send `{id, call, args}` as the frame host page does; the reply as JSON. */
     private fun send(call: String, args: String? = null, id: Int = nextId++): JsonObject? =
-        bridge.handle("""{"id":$id,"call":"$call"${if (args != null) ",\"args\":$args" else ""}}""")
+        raw("""{"id":$id,"call":"$call"${if (args != null) ",\"args\":$args" else ""}}""")
 
     private fun ok(id: Int, value: String = "null") = Json.parseToJsonElement("""{"id":$id,"ok":true,"value":$value}""")
-    private fun refused(id: Int, error: String) = Json.parseToJsonElement("""{"id":$id,"ok":false,"error":"$error"}""")
+    private fun refused(id: Int, error: String): JsonObject = buildJsonObject { put("id", id); put("ok", false); put("error", error) }
 
     @Test fun helloAnswersAndCountsForNothing() {
-        assertEquals(ok(0), bridge.handle("""{"id":0,"call":"hello"}"""))
+        assertEquals(ok(0), raw("""{"id":0,"call":"hello"}"""))
         assertEquals(emptyList<String>(), host.calls)
     }
 
@@ -66,6 +84,55 @@ class ShelfHostBridgeTest {
         now += 700
         send("play", """{"ids":[3]}""")
         assertEquals(listOf("play [1] 0 false", "play [3] 0 false"), host.calls)
+    }
+
+    /** The page hears about play, queue and control only once the app has checked and gone ahead. */
+    @Test fun playbackIsAnsweredWhenTheAppHasFinished() {
+        host.holding = true
+        assertNull(send("queue", """{"ids":[1]}""", id = 6))
+        host.later!!(null)
+        assertEquals(ok(6), replies.last())
+        val refusal = "liner needs the \"playback\" permission: add it to plugin.toml"
+        assertNull(send("control", """{"name":"pause"}""", id = 7))
+        host.later!!(refusal)
+        assertEquals(refused(7, refusal), replies.last())
+        host.later!!(null)  // a second answer is never sent
+        assertEquals(2, replies.size)
+    }
+
+    @Test fun aPlaybackRefusalReachesThePage() {
+        host.playback = "x needs the \"playback\" permission: add it to plugin.toml"
+        assertEquals(refused(4, host.playback!!), send("play", """{"ids":[1]}""", id = 4))
+    }
+
+    /** A panel-only plugin has no index.html: the check asks about the frame's own page, which exists. */
+    @Test fun thePlaybackCheckAsksAboutTheFramesOwnPage() = kotlinx.coroutines.test.runTest {
+        val asked = mutableListOf<String>()
+        var clock = 0L
+        val check = PlaybackCheck({ plugin, page ->
+            asked += "$plugin/$page"
+            when {
+                page == "index.html" -> throw app.shelf.data.ShelfError.Server(404, "No such page")
+                plugin == "liner" -> listOf("playback", "history")
+                else -> listOf("history")
+            }
+        }, clock = { clock })
+        assertNull(check.check("liner", "notes.html"))
+        assertEquals(listOf("liner/notes.html"), asked)
+        assertNull(check.check("liner", "notes.html"))  // a yes is kept for a minute
+        assertEquals(1, asked.size)
+        clock += 61_000
+        assertNull(check.check("liner", "notes.html"))
+        assertEquals(2, asked.size)
+        assertEquals("quiet needs the \"playback\" permission: add it to plugin.toml", check.check("quiet", "panel.html"))
+        assertEquals("No such page", check.check("quiet", "index.html"))
+    }
+
+    @Test fun moreThan500IdsAreRefused() {
+        val many = (1..501).joinToString(",", "[", "]")
+        assertEquals(refused(1, "bad arguments"), send("play", """{"ids":$many}""", id = 1))
+        assertEquals(refused(2, "bad arguments"), send("queue", """{"ids":$many}""", id = 2))
+        assertEquals(ok(3), send("queue", """{"ids":${(1..500).joinToString(",", "[", "]")}}""", id = 3))
     }
 
     @Test fun queueParsesNext() {
@@ -141,18 +208,18 @@ class ShelfHostBridgeTest {
 
     @Test fun anUnknownCallIsNotInThisShelf() {
         assertEquals(refused(3, "not in this Shelf"), send("deleteEverything", id = 3))
-        assertEquals(refused(4, "not in this Shelf"), bridge.handle("""{"id":4}"""))
+        assertEquals(refused(4, "not in this Shelf"), raw("""{"id":4}"""))
     }
 
     /** Without JSON, or without an id to answer to, there's no one to reply to: dropped. */
     @Test fun malformedMessagesAreDropped() {
         listOf(null, "", "nope", "[1]", "3", """{"call":"play","args":{"ids":[1]}}""", """{"id":null,"call":"close"}""",
-            """{"id":{"x":1},"call":"close"}""").forEach { assertNull(it, bridge.handle(it)) }
+            """{"id":{"x":1},"call":"close"}""").forEach { assertNull(it, raw(it)) }
         assertEquals(emptyList<String>(), host.calls)
     }
 
     @Test fun aStringIdIsAnsweredAsIs() {
-        assertEquals(Json.parseToJsonElement("""{"id":"a1","ok":true,"value":null}"""), bridge.handle("""{"id":"a1","call":"close"}"""))
+        assertEquals(Json.parseToJsonElement("""{"id":"a1","ok":true,"value":null}"""), raw("""{"id":"a1","call":"close"}"""))
     }
 
     @Test fun twentyCallsASecondAtMost() {
@@ -168,7 +235,7 @@ class ShelfHostBridgeTest {
         val b = ShelfHostBridge(object : ShelfHostActions by host {
             override fun nowPlaying(): JsonObject = error("boom")
         }, clock = { now })
-        assertEquals(refused(1, "failed"), b.handle("""{"id":1,"call":"nowPlaying"}"""))
+        assertEquals(refused(1, "failed"), raw(b, """{"id":1,"call":"nowPlaying"}"""))
     }
 
     @Test fun eventsGoAsEventAndData() {

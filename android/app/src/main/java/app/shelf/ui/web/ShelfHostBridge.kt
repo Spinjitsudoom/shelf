@@ -22,10 +22,12 @@ import kotlinx.serialization.json.put
  * for shape (and rate) by [ShelfHostBridge], on the main thread.
  */
 interface ShelfHostActions {
-    fun play(ids: List<Long>, start: Int, shuffle: Boolean)
-    fun queue(ids: List<Long>, next: Boolean)
+    /** Playback: each calls `done` once, with null when it went ahead, or the error to answer the page with
+     * (the app checks again that the plugin may control playback before anything plays). */
+    fun play(ids: List<Long>, start: Int, shuffle: Boolean, done: (error: String?) -> Unit)
+    fun queue(ids: List<Long>, next: Boolean, done: (error: String?) -> Unit)
     /** pause, resume, next, previous, or seek (to `arg` seconds). */
-    fun control(name: String, arg: Double?)
+    fun control(name: String, arg: Double?, done: (error: String?) -> Unit)
     /** One of {"album": id}, {"playlist": id}, {"artist": name} or {"page": "other.html"} (the plugin's own). */
     fun open(target: JsonObject)
     fun message(text: String)
@@ -38,9 +40,9 @@ interface ShelfHostActions {
 
 /** The calls to whichever [ShelfHostActions] `get` gives now (a frame outlives the composition that made it). */
 class ForwardingHost(private val get: () -> ShelfHostActions) : ShelfHostActions {
-    override fun play(ids: List<Long>, start: Int, shuffle: Boolean) = get().play(ids, start, shuffle)
-    override fun queue(ids: List<Long>, next: Boolean) = get().queue(ids, next)
-    override fun control(name: String, arg: Double?) = get().control(name, arg)
+    override fun play(ids: List<Long>, start: Int, shuffle: Boolean, done: (String?) -> Unit) = get().play(ids, start, shuffle, done)
+    override fun queue(ids: List<Long>, next: Boolean, done: (String?) -> Unit) = get().queue(ids, next, done)
+    override fun control(name: String, arg: Double?, done: (String?) -> Unit) = get().control(name, arg, done)
     override fun open(target: JsonObject) = get().open(target)
     override fun message(text: String) = get().message(text)
     override fun close() = get().close()
@@ -85,14 +87,15 @@ private val CONTROLS = setOf("pause", "resume", "next", "previous", "seek")
  *
  * - App → page, through the reply proxy of the first message (hello):
  *   - replies `{"id": <same>, "ok": true, "value": …}` or `{"id": <same>, "ok": false, "error": "…"}`, where error
- *     is `"not in this Shelf"` (unknown call), `"bad arguments"`, `"too many calls"` or `"failed"`;
+ *     is `"not in this Shelf"` (unknown call), `"bad arguments"` (including more than 500 ids), `"too many calls"`,
+ *     `"failed"`, or for play, queue and control `"<plugin> needs the \"playback\" permission: add it to plugin.toml"`;
  *   - events `{"event": "song"|"state"|"theme", "data": {…}}` ([eventMessage]): song and state carry the
  *     nowPlaying value, theme carries [themeJson].
  *
- * Accepted calls are answered `ok` at once: play, queue and control then check again, in the app, that
- * the plugin may control playback (bridge.js has already checked). As defence in depth this keeps the
- * same rate limits as the page side, per frame: 20 calls a second, and `play` at most once a second.
- * Messages arrive on the main thread, where [handle] runs the actions.
+ * Play, queue and control are answered once the app has checked again that the plugin may control
+ * playback (bridge.js checks first) and has the songs; every other call is answered at once. As defence
+ * in depth this keeps the same rate limits as the page side, per frame: 20 calls a second, and `play` at
+ * most once a second. Messages arrive on the main thread, where [handle] runs the actions.
  */
 class ShelfHostBridge(
     private val actions: ShelfHostActions,
@@ -120,46 +123,54 @@ class ShelfHostBridge(
         return true
     }
 
-    /** One message from the frame host page: the reply to send back, or null when there's no one to answer (no id, not JSON). */
-    fun handle(message: String?): JsonObject? {
-        val m = parseObject(message) ?: return null
-        val id = (m["id"] as? JsonPrimitive)?.takeIf { it !is JsonNull } ?: return null
-        fun ok(value: JsonElement = JsonNull) = buildJsonObject { put("id", id); put("ok", true); put("value", value) }
-        fun no(error: String) = buildJsonObject { put("id", id); put("ok", false); put("error", error) }
+    /**
+     * One message from the frame host page. Its answer goes to [reply], once: at once for most calls, when
+     * the app has finished for play, queue and control. Nothing is answered when there's no one to answer
+     * (not a JSON object, or no id).
+     */
+    fun handle(message: String?, reply: (JsonObject) -> Unit) {
+        val m = parseObject(message) ?: return
+        val id = (m["id"] as? JsonPrimitive)?.takeIf { it !is JsonNull } ?: return
+        fun ok(value: JsonElement = JsonNull) = reply(buildJsonObject { put("id", id); put("ok", true); put("value", value) })
+        fun no(error: String) = reply(buildJsonObject { put("id", id); put("ok", false); put("error", error) })
+        var answered = false
+        /** Playback's answer, whenever it comes (only the first counts). */
+        val done: (String?) -> Unit = { error -> if (!answered) { answered = true; if (error == null) ok() else no(error) } }
         val call = (m["call"] as? JsonPrimitive)?.takeIf { it.isString }?.content ?: return no("not in this Shelf")
         if (call == "hello") { onHello(); return ok() }
         if (call !in CALLS) return no("not in this Shelf")
         val args = m["args"] as? JsonObject ?: JsonObject(emptyMap())
-        // Shape first, so a malformed call costs nothing against the limits.
-        val run: (() -> Unit)? = when (call) {
+        // Shape first, so a malformed call costs nothing against the limits. Each returns its value, or
+        // null when it answers by itself through `done`.
+        val run: (() -> JsonElement?)? = when (call) {
             "play" -> ids(args)?.let { ids ->
                 val start = (args["start"] as? JsonPrimitive)?.takeIf { !it.isString }?.longOrNull?.takeIf { it >= 0 && it < ids.size }?.toInt() ?: 0
                 val shuffle = (args["shuffle"] as? JsonPrimitive)?.booleanOrNull ?: false
-                fun() { actions.play(ids, start, shuffle) }
+                fun(): JsonElement? { actions.play(ids, start, shuffle, done); return null }
             }
             "queue" -> ids(args)?.let { ids ->
                 val next = (args["next"] as? JsonPrimitive)?.booleanOrNull ?: false
-                fun() { actions.queue(ids, next) }
+                fun(): JsonElement? { actions.queue(ids, next, done); return null }
             }
             "control" -> (args["name"] as? JsonPrimitive)?.takeIf { it.isString }?.content?.takeIf { it in CONTROLS }?.let { name ->
-                if (name != "seek") fun() { actions.control(name, null) }
+                if (name != "seek") fun(): JsonElement? { actions.control(name, null, done); return null }
                 else (args["arg"] as? JsonPrimitive)?.takeIf { !it.isString }?.doubleOrNull?.takeIf { it.isFinite() && it >= 0 }
-                    ?.let { s -> fun() { actions.control(name, s) } }
+                    ?.let { s -> fun(): JsonElement? { actions.control(name, s, done); return null } }
             }
-            "open" -> openTarget(args)?.let { target -> fun() { actions.open(target) } }
+            "open" -> openTarget(args)?.let { target -> fun(): JsonElement? { actions.open(target); return JsonNull } }
             "message" -> (args["text"] as? JsonPrimitive)?.takeIf { it.isString }?.content?.trim()?.take(MAX_MESSAGE)?.takeIf { it.isNotBlank() }
-                ?.let { t -> fun() { actions.message(t) } }
-            "close" -> fun() { actions.close() }
+                ?.let { t -> fun(): JsonElement? { actions.message(t); return JsonNull } }
+            "close" -> fun(): JsonElement? { actions.close(); return JsonNull }
             "resize" -> (args["px"] as? JsonPrimitive)?.takeIf { !it.isString }?.doubleOrNull?.takeIf { it.isFinite() }
-                ?.let { px -> fun() { onResize(px.toInt().coerceIn(0, 10_000)) } }
-            "openLink" -> webAddress((args["url"] as? JsonPrimitive)?.takeIf { it.isString }?.content)?.let { u -> fun() { actions.openLink(u) } }
-            else -> fun() {}  // nowPlaying: its value, below
+                ?.let { px -> fun(): JsonElement? { onResize(px.toInt().coerceIn(0, 10_000)); return JsonNull } }
+            "openLink" -> webAddress((args["url"] as? JsonPrimitive)?.takeIf { it.isString }?.content)
+                ?.let { u -> fun(): JsonElement? { actions.openLink(u); return JsonNull } }
+            else -> fun(): JsonElement? = actions.nowPlaying()  // nowPlaying
         }
         if (run == null) return no("bad arguments")
         if (!allowed() || (call == "play" && !playAllowed())) return no("too many calls")
-        return try {
-            if (call == "nowPlaying") ok(actions.nowPlaying()) else { run(); ok() }
-        } catch (e: Exception) { no("failed") }
+        val value = try { run() } catch (e: Exception) { return done("failed") }
+        if (value != null) ok(value)
     }
 
     private companion object {
@@ -169,11 +180,11 @@ class ShelfHostBridge(
         fun parseObject(text: String?): JsonObject? =
             text?.takeIf { it.length <= 100_000 }?.let { runCatching { json.parseToJsonElement(it) as? JsonObject }.getOrNull() }
 
-        /** Whole positive numbers, as many as a page may play at once; anything else and the call is dropped. */
+        /** Whole positive numbers, at most as many as a page may play at once; anything else and the call is refused. */
         fun ids(o: JsonObject): List<Long>? {
             val list = o["ids"] as? JsonArray ?: return null
-            if (list.isEmpty()) return null
-            return list.take(MAX_IDS).map { e -> (e as? JsonPrimitive)?.takeIf { !it.isString }?.longOrNull?.takeIf { it > 0 } ?: return null }
+            if (list.isEmpty() || list.size > MAX_IDS) return null
+            return list.map { e -> (e as? JsonPrimitive)?.takeIf { !it.isString }?.longOrNull?.takeIf { it > 0 } ?: return null }
         }
 
         fun positive(e: JsonElement?): Long? = (e as? JsonPrimitive)?.takeIf { !it.isString }?.longOrNull?.takeIf { it in 1..Int.MAX_VALUE }
@@ -198,6 +209,29 @@ class ShelfHostBridge(
             if (parsed.scheme?.lowercase() !in setOf("http", "https") || parsed.host.isNullOrEmpty()) return null
             return u
         }
+    }
+}
+
+/**
+ * The app's own check that a plugin may control playback (bridge.js on the frame host page checks first;
+ * this is defence in depth). It asks the server about the frame's own page, since a plugin needn't have
+ * an index.html (`permissions` is GET /api/plugin-frames/<id>?page=…), and remembers a yes for a minute.
+ * [check] gives null when allowed, else the error for the page.
+ */
+class PlaybackCheck(
+    private val permissions: suspend (plugin: String, page: String) -> List<String>,
+    private val clock: () -> Long = System::currentTimeMillis,
+) {
+    private val allowedAt = HashMap<String, Long>()
+
+    suspend fun check(plugin: String, page: String): String? {
+        allowedAt[plugin]?.let { if (clock() - it < 60_000) return null }
+        val perms = try { permissions(plugin, page) } catch (e: app.shelf.data.ShelfError) {
+            allowedAt.remove(plugin); return e.message ?: "failed"
+        }
+        if ("playback" !in perms) { allowedAt.remove(plugin); return "$plugin needs the \"playback\" permission: add it to plugin.toml" }
+        allowedAt[plugin] = clock()
+        return null
     }
 }
 

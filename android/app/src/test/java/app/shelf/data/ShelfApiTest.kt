@@ -495,16 +495,45 @@ class ShelfApiTest {
 
     /** A page plays songs by id: each is found, in the order asked, and ones the server doesn't know are left out. */
     @Test fun songsById() = runTest {
+        // the server answers in the order asked, leaving out ids it doesn't know (here: 404)
+        val asked = mutableListOf<String>()
         server.dispatcher = object : mockwebserver3.Dispatcher() {
             override fun dispatch(request: mockwebserver3.RecordedRequest): MockResponse {
-                val id = request.url.queryParameter("track")?.toInt()
-                return if (id == 404) MockResponse.Builder().code(404).body("""{"detail":"Track not found"}""").build()
-                else MockResponse.Builder().addHeader("Content-Type", "application/json").body(
-                    """{"key":"radio","name":"R","tracks":[{"id":$id,"title":"T$id","artist":"A","albumId":1},{"id":99,"title":"Other","artist":"B","albumId":2}]}""").build()
+                asked += request.target
+                val ids = request.url.queryParameter("ids")!!.split(",").map { it.toInt() }.filter { it != 404 }
+                return MockResponse.Builder().addHeader("Content-Type", "application/json").body(
+                    ids.joinToString(",", "[", "]") { """{"id":$it,"title":"T$it","artist":"A","albumId":1}""" }).build()
             }
         }
         val got = api.songs(listOf(5, 404, 3, 5))
         assertEquals(listOf(5, 3, 5), got.map { it.id })
         assertEquals("T3", got[1].title)
+        assertEquals(listOf("/api/tracks?ids=5%2C404%2C3"), asked)
+    }
+
+    /** Long lists go a few hundred at a time, each address within the server's 4000 characters. */
+    @Test fun songsByIdInChunks() = runTest {
+        val asked = mutableListOf<List<Int>>()
+        server.dispatcher = object : mockwebserver3.Dispatcher() {
+            override fun dispatch(request: mockwebserver3.RecordedRequest): MockResponse {
+                val ids = request.url.queryParameter("ids")!!.split(",").map { it.toInt() }
+                asked += ids
+                return MockResponse.Builder().addHeader("Content-Type", "application/json").body(
+                    ids.joinToString(",", "[", "]") { """{"id":$it,"title":"T$it","artist":"A","albumId":1}""" }).build()
+            }
+        }
+        val ids = (1..900).toList()
+        assertEquals(ids, api.songs(ids).map { it.id })
+        assertEquals(listOf(400, 400, 100), asked.map { it.size })
+        // ten-digit ids: the characters, not the count, set the size
+        val big = (1..400).map { 1_000_000_000 + it }
+        assertTrue(idChunks(big).all { c -> c.joinToString(",").length <= 3900 })
+        assertEquals(big, idChunks(big).flatten())
+        assertEquals(2, idChunks(big).size)
+    }
+
+    @Test fun anOlderServerHasNoSongsById() = runTest {
+        json("""{"detail":"Not Found"}""", 404)
+        assertEquals(emptyList<Track>(), api.songs(listOf(1, 2)))
     }
 }

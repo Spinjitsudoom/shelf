@@ -82,7 +82,7 @@ fun mayLoad(server: String, plugin: String, url: String, mainFrame: Boolean): Bo
     val b = base(server) ?: return false
     val u = url.toHttpUrlOrNull() ?: return false
     if (u.scheme != b.scheme || u.host != b.host || u.port != b.port) return false
-    if (mainFrame) return u.encodedPath == b.encodedPath + "plugin-frame.html"
+    if (mainFrame) return u.encodedPath == b.encodedPath + "plugin-frame.html" && u.queryParameter("plugin") == plugin
     val own = b.newBuilder().addPathSegment("plugins").addPathSegment(plugin).build().encodedPath + "/~"
     return u.encodedPath.startsWith(own) && ".." !in u.pathSegments
 }
@@ -94,8 +94,8 @@ data class HostEvent(val event: String, val data: JsonObject)
 class PluginFrames(
     val server: String,
     val token: String?,
-    /** The app's side of `ShelfHost` for one plugin's frame; `onClose` is what `shelf.close()` does there. */
-    val host: (plugin: String, onClose: () -> Unit) -> ShelfHostActions,
+    /** The app's side of `ShelfHost` for one of a plugin's frames (its page); `onClose` is what `shelf.close()` does there. */
+    val host: (plugin: String, page: String, onClose: () -> Unit) -> ShelfHostActions,
     /** The player's song and state events, for every open frame. */
     val events: Flow<HostEvent> = emptyFlow(),
     /** The panels on a screen, by [panelKey]: filled when the screen opens. */
@@ -142,8 +142,8 @@ internal class FrameLink(private val bridge: ShelfHostBridge) : WebViewCompat.We
                                replyProxy: JavaScriptReplyProxy) {
         if (!isMainFrame) return
         proxy = replyProxy
-        val reply = bridge.handle(runCatching { message.data }.getOrNull()) ?: return
-        runCatching { replyProxy.postMessage(reply.toString()) }
+        // Answers may come later (playback waits for the app's own checks), on the main thread too.
+        bridge.handle(runCatching { message.data }.getOrNull()) { reply -> runCatching { replyProxy.postMessage(reply.toString()) } }
     }
 
     /** An event for the page (song, state, theme); dropped until the page has said hello. */
@@ -166,8 +166,8 @@ internal fun sealFrame(web: WebView, server: String, token: String?, plugin: Str
         CookieManager.getInstance().setCookie(server, "shelf_session=$token; path=/")
         CookieManager.getInstance().flush()
     }
-    // Like the other web pages: inspectable from a computer (chrome://inspect) when something breaks.
-    WebView.setWebContentsDebuggingEnabled(true)
+    // Inspectable from a computer (chrome://inspect) in debug builds only.
+    WebView.setWebContentsDebuggingEnabled(app.shelf.BuildConfig.DEBUG)
     web.settings.javaScriptEnabled = true
     web.settings.domStorageEnabled = true
     web.settings.mediaPlaybackRequiresUserGesture = false
@@ -223,10 +223,10 @@ fun PluginFrame(server: String, token: String?, plugin: String, page: String, sl
                     layoutParams = ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
                     val l = sealFrame(this, server, token, plugin,
                         ShelfHostBridge(ForwardingHost { current }, onResize = { height(it) }, onHello = { hello++ }))
-                    if (l != null) { link = l; loadUrl(url) }
+                    if (l != null) { tag = l; link = l; loadUrl(url) }
                 }
             },
-            onRelease = { it.destroy(); link = null },
+            onRelease = { view -> val own = view.tag; view.destroy(); if (link === own) link = null },
         )
     }
     // The colours: once the host page has said hello, and again when they change.
@@ -287,7 +287,7 @@ private fun Panel(frames: PluginFrames, kind: String, item: JsonObject?, p: Plug
         }
         Box(Modifier.fillMaxWidth().height(tall.dp).onGloballyPositioned { if (!seen && it.boundsInWindow().height > 0f) seen = true }) {
             if (seen) PluginFrame(frames.server, frames.token, p.plugin, p.page, "panel", item,
-                host = frames.host(p.plugin) { closed = true }, modifier = Modifier.fillMaxWidth().height(tall.dp),
+                host = frames.host(p.plugin, p.page) { closed = true }, modifier = Modifier.fillMaxWidth().height(tall.dp),
                 onHeight = { px = it })
         }
     }

@@ -176,15 +176,9 @@ fun AppNav(container: AppContainer, signedOut: SignedOutHandler, player: PlayerC
     }
     // ---- plugin pages, panels and overlays: sealed frames, and the app's side of their ShelfHost ----
     var linkAsk by remember { mutableStateOf<String?>(null) }  // a page's openLink, waiting for the person to say yes
-    val playbackOk = remember { mutableMapOf<String, Long>() } // plugins found allowed to control playback, and when
-    /** The JS bridge on the frame host page checks permissions first; this checks again in the app, as defence in
-     * depth (ShelfHost goes only to the server's origin, never to the sealed page). Asked again at most once a minute when allowed. */
-    suspend fun mayPlay(plugin: String): Boolean {
-        val a = api ?: return false
-        playbackOk[plugin]?.let { if (System.currentTimeMillis() - it < 60_000) return true }
-        val ok = try { "playback" in a.pluginFrame(plugin).permissions } catch (e: app.shelf.data.ShelfError) { false }
-        if (ok) playbackOk[plugin] = System.currentTimeMillis() else playbackOk.remove(plugin)
-        return ok
+    // The app's own check that a plugin may control playback (bridge.js checks first), about the frame's own page.
+    val playbackCheck = remember(api) {
+        app.shelf.ui.web.PlaybackCheck({ plugin, page -> api?.pluginFrame(plugin, page)?.permissions ?: emptyList() })
     }
     /** Songs by id, in that order: from the queue when they're in it, else from the server. */
     suspend fun songsFor(ids: List<Long>): List<app.shelf.data.Track> {
@@ -195,40 +189,37 @@ fun AppNav(container: AppContainer, signedOut: SignedOutHandler, player: PlayerC
         return wanted.mapNotNull { known[it] ?: found[it] }
     }
     fun playingDevice(): String? = container.connect.ui.value.let { u -> if (u.remote) u.activeDevice?.name?.ifBlank { "Web browser" } else null }
-    /** What a plugin's frame (page, panel or overlay) can ask of the app; `onClose` is what shelf.close() does there. */
-    fun pluginHost(plugin: String, onClose: () -> Unit): app.shelf.ui.web.ShelfHostActions = object : app.shelf.ui.web.ShelfHostActions {
+    /** What one of a plugin's frames (page, panel or overlay, showing `page`) can ask of the app; `onClose` is what
+     * shelf.close() does there. Playback answers the page only once it's checked and done. */
+    fun pluginHost(plugin: String, page: String, onClose: () -> Unit): app.shelf.ui.web.ShelfHostActions = object : app.shelf.ui.web.ShelfHostActions {
         val from get() = app.shelf.playback.PlayContext(pluginNames[plugin] ?: plugin, "home")
-        override fun play(ids: List<Long>, start: Int, shuffle: Boolean) {
-            val p = player ?: return
+        /** Check playback is allowed, then do it; the page hears the outcome through `done`. */
+        fun playback(done: (String?) -> Unit, block: suspend (PlayerConnection) -> Unit) {
+            val p = player ?: return done("failed")
             scope.launch {
-                if (!mayPlay(plugin)) return@launch
-                val songs = try { songsFor(ids) } catch (e: app.shelf.data.ShelfError) { say(e.message ?: "Couldn’t reach the server"); return@launch }
-                if (songs.isEmpty()) { say("Couldn’t find those songs"); return@launch }
-                if (shuffle) p.play(songs.shuffled(), 0, from)
-                else p.play(songs, songs.indexOfFirst { it.id.toLong() == ids.getOrNull(start) }.coerceAtLeast(0), from)
+                playbackCheck.check(plugin, page)?.let { return@launch done(it) }
+                try { block(p); done(null) }
+                catch (e: app.shelf.data.ShelfError) { say(e.message ?: "Couldn’t reach the server"); done("failed") }
             }
         }
-        override fun queue(ids: List<Long>, next: Boolean) {
-            val p = player ?: return
-            scope.launch {
-                if (!mayPlay(plugin)) return@launch
-                val songs = try { songsFor(ids) } catch (e: app.shelf.data.ShelfError) { say(e.message ?: "Couldn’t reach the server"); return@launch }
-                if (songs.isEmpty()) return@launch
-                if (next) p.playNext(songs) else p.addToQueue(songs)
-            }
+        override fun play(ids: List<Long>, start: Int, shuffle: Boolean, done: (String?) -> Unit) = playback(done) { p ->
+            val songs = songsFor(ids)
+            if (songs.isEmpty()) say("Couldn’t find those songs")
+            else if (shuffle) p.play(songs.shuffled(), 0, from)
+            else p.play(songs, songs.indexOfFirst { it.id.toLong() == ids.getOrNull(start) }.coerceAtLeast(0), from)
         }
-        override fun control(name: String, arg: Double?) {
-            val p = player ?: return
-            scope.launch {
-                if (!mayPlay(plugin)) return@launch
-                val playingNow = p.state.value.playing
-                when (name) {
-                    "pause" -> if (playingNow) p.toggle()
-                    "resume" -> if (!playingNow) p.toggle()
-                    "next" -> p.next()
-                    "previous" -> p.previous()
-                    "seek" -> arg?.let { p.seekTo((it * 1000).toLong()) }
-                }
+        override fun queue(ids: List<Long>, next: Boolean, done: (String?) -> Unit) = playback(done) { p ->
+            val songs = songsFor(ids)
+            if (songs.isNotEmpty()) { if (next) p.playNext(songs) else p.addToQueue(songs) }
+        }
+        override fun control(name: String, arg: Double?, done: (String?) -> Unit) = playback(done) { p ->
+            val playingNow = p.state.value.playing
+            when (name) {
+                "pause" -> if (playingNow) p.toggle()
+                "resume" -> if (!playingNow) p.toggle()
+                "next" -> p.next()
+                "previous" -> p.previous()
+                "seek" -> arg?.let { p.seekTo((it * 1000).toLong()) }
             }
         }
         override fun open(target: kotlinx.serialization.json.JsonObject) {
@@ -524,7 +515,7 @@ fun AppNav(container: AppContainer, signedOut: SignedOutHandler, player: PlayerC
                 val page = entry.arguments!!.getString("page")!!
                 Box(Modifier.fillMaxSize().background(Shelf.colors.tray).statusBarsPadding()) {
                     app.shelf.ui.web.PluginFrame(container.store.server ?: "", container.store.token, id, page, "page", null,
-                        host = pluginHost(id) { if (nav.currentBackStackEntry?.id == entry.id) back() }, modifier = Modifier.fillMaxSize())
+                        host = pluginHost(id, page) { if (nav.currentBackStackEntry?.id == entry.id) back() }, modifier = Modifier.fillMaxSize())
                 }
             }
             composable(Routes.CONNECTED_APPS) {
@@ -570,7 +561,7 @@ fun AppNav(container: AppContainer, signedOut: SignedOutHandler, player: PlayerC
     overlay?.let { (plugin, page) ->
         androidx.compose.runtime.key(plugin, page) {
             app.shelf.ui.web.PluginOverlay(container.store.server ?: "", container.store.token, plugin, page,
-                pluginHost(plugin) { overlay = null }) { overlay = null }
+                pluginHost(plugin, page) { overlay = null }) { overlay = null }
         }
     }
     linkAsk?.let { url ->

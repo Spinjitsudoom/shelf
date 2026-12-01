@@ -51,6 +51,9 @@ class PluginOverlayTest {
         // the whole view away: anywhere else, even on the same server
         assertFalse(mayLoad(s, "flip-side", "$s/plugins/flip-side/~abc123/index.html", mainFrame = true))
         assertFalse(mayLoad(s, "flip-side", "$s/", mainFrame = true))
+        // the host page, but for another plugin (or none)
+        assertFalse(mayLoad(s, "flip-side", "$s/plugin-frame.html?plugin=other&page=index.html&slot=page", mainFrame = true))
+        assertFalse(mayLoad(s, "flip-side", "$s/plugin-frame.html?page=index.html", mainFrame = true))
         assertFalse(mayLoad(s, "flip-side", "https://evil.example/plugin-frame.html", mainFrame = true))
         assertFalse(mayLoad(s, "flip-side", "about:blank", mainFrame = true))
         // a frame to another site, another plugin, or Shelf's own pages

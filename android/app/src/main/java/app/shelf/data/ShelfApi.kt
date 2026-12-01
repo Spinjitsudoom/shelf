@@ -1,8 +1,6 @@
 package app.shelf.data
 
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.async
-import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.DeserializationStrategy
 import kotlinx.serialization.builtins.ListSerializer
@@ -137,23 +135,19 @@ class ShelfApi(private val base: HttpUrl, private val tokenProvider: () -> Strin
             PluginFrameInfo.serializer(), method = "GET")
 
     /**
-     * Songs by id, in the order asked (a plugin page's play and queue), leaving out ones the server doesn't know.
-     * The server has no lookup by id, so each comes from the head of its own song radio (the seed is first there);
-     * a few at a time, and at most 100.
+     * Songs by id, in the order asked (a plugin page's play and queue), leaving out ones the server doesn't know
+     * (`GET /api/tracks?ids=…`, a few hundred at a time to keep each address short). None from an older server.
      */
-    suspend fun songs(ids: List<Int>): List<Track> = kotlinx.coroutines.coroutineScope {
-        val gate = kotlinx.coroutines.sync.Semaphore(4)
-        val found = ids.distinct().take(100).map { id ->
-            id to async {
-                gate.withPermit {
-                    try {
-                        call(url("api/radio").newBuilder().addQueryParameter("track", "$id").addQueryParameter("limit", "5").build(),
-                            MixDetail.serializer(), method = "GET").tracks.firstOrNull { it.id == id }
-                    } catch (e: ShelfError.Server) { null }
-                }
+    suspend fun songs(ids: List<Int>): List<Track> {
+        val found = HashMap<Int, Track>()
+        for (chunk in idChunks(ids.distinct())) {
+            val got = orNone(emptyList()) {
+                call(url("api/tracks").newBuilder().addQueryParameter("ids", chunk.joinToString(",")).build(),
+                    ListSerializer(Track.serializer()), method = "GET")
             }
-        }.associate { (id, job) -> id to job.await() }
-        ids.mapNotNull { found[it] }
+            got.forEach { found[it.id] = it }
+        }
+        return ids.mapNotNull { found[it] }
     }
 
     suspend fun runPluginAction(plugin: String, action: String, on: String, id: Int? = null, name: String? = null): PluginActionResult {
@@ -341,6 +335,21 @@ class ShelfApi(private val base: HttpUrl, private val tokenProvider: () -> Strin
     companion object {
         private val JSON = "application/json".toMediaType()
     }
+}
+
+/** Ids in groups for `GET /api/tracks?ids=`: at most 400 each, and each list at most 3900 characters (the server takes 4000). */
+fun idChunks(ids: List<Int>, most: Int = 400, chars: Int = 3900): List<List<Int>> {
+    val out = mutableListOf<List<Int>>()
+    var cur = mutableListOf<Int>()
+    var len = 0
+    for (id in ids) {
+        val add = id.toString().length + if (cur.isEmpty()) 0 else 1
+        if (cur.isNotEmpty() && (cur.size >= most || len + add > chars)) { out += cur; cur = mutableListOf(); len = 0 }
+        len += id.toString().length + if (cur.isEmpty()) 0 else 1
+        cur += id
+    }
+    if (cur.isNotEmpty()) out += cur
+    return out
 }
 
 /** What was typed ("192.168.1.20:4533", "shelf.home/") as a full address, or null. The same rules as the web app's server.js. */
