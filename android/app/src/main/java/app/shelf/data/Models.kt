@@ -130,6 +130,10 @@ data class MixDetail(
                                      val help: String = "", val choices: List<String> = emptyList(), val unit: String = "",
                                      val min: Double? = null, val max: Double? = null)
 
+/** One thing a plugin asks to do, in the words shown to the person (name is the permission, text what it means). */
+@Serializable data class PluginPermission(val name: String, val text: String)
+@Serializable data class PluginNeeds(val needs: List<PluginPermission> = emptyList())
+
 /** A plugin as this person sees it in Settings: their own switch and settings (secrets never come back: `set` says which have one). */
 @Serializable data class PluginInfo(val id: String, val name: String, val version: String = "", val summary: String = "",
                                     val whatItUses: String = "", val personal: Boolean = true, val on: Boolean = false,
@@ -139,7 +143,10 @@ data class MixDetail(
                                     val icon: String? = null, val tags: List<String> = emptyList(),
                                     val theme: Boolean = false,  // a theme: picked in Display, not switched on here
                                     val source: String = "",  // "store" (each person installs it for themselves) or "dev"
-                                    val everyone: Boolean = false)  // on for the whole server (lyrics, covers): an admin's
+                                    val everyone: Boolean = false,  // on for the whole server (lyrics, covers): an admin's
+                                    val permissions: List<PluginPermission> = emptyList(),  // what it asks for (toolkit 1.4)
+                                    val legacy: Boolean = false,  // made before permissions: it can do everything
+                                    val wants: List<PluginPermission> = emptyList())  // asked for since you turned it on, not yet allowed
 
 /** An entry a plugin adds to a menu. */
 @Serializable data class PluginAction(val plugin: String, val action: String, val label: String)
