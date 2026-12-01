@@ -438,4 +438,102 @@ class ShelfApiTest {
         val new = j.decodeFromString(PluginInfo.serializer(), """{"id":"p","name":"P","legacy":true,"permissions":[{"name":"a","text":"b"}],"wants":[{"name":"a","text":"b"}]}""")
         assertEquals(true, new.legacy); assertEquals(1, new.permissions.size); assertEquals("a", new.wants[0].name)
     }
+
+    // ---------- sealed pages: panels, sidebar entries (toolkit 1.4) ----------
+
+    @Test fun pluginPanelsAnswer() = runTest {
+        json("""{"plugin":"flip-side","overlay":"overlay.html","panels":[{"plugin":"liner","name":"album","title":"Liner notes",
+            "page":"notes.html","src":"/plugins/liner/~sig/notes.html"}]}""")
+        val r = api.pluginScreenOpened("album", id = 3)
+        assertEquals("overlay.html", r.overlay)
+        assertEquals(PluginPanel("liner", "album", "Liner notes", "notes.html", "/plugins/liner/~sig/notes.html"), r.panels.single())
+        // Now Playing needs no body
+        json("""{"panels":[]}""")
+        assertEquals(emptyList<PluginPanel>(), api.pluginScreenOpened("now_playing").panels)
+        server.takeRequest()
+        val sent = server.takeRequest()
+        assertEquals("/api/plugin-screens/now_playing", sent.target)
+        assertEquals("{}", sent.body!!.utf8())
+        // an older server's answer has no panels
+        json("""{"plugin":"flip-side","overlay":"overlay.html"}""")
+        assertEquals(emptyList<PluginPanel>(), api.pluginScreenOpened("playlist", id = 1).panels)
+        // a panel missing its title still reads
+        json("""{"panels":[{"plugin":"p","page":"a.html"}]}""")
+        assertEquals("a.html", api.pluginScreenOpened("artist", name = "X").panels.single().page)
+    }
+
+    @Test fun pluginSidebar() = runTest {
+        json("""[{"plugin":"flip-side","name":"Flip Side","title":"Flip Side","page":"index.html"}]""")
+        assertEquals(listOf(PluginSidebarEntry("flip-side", "Flip Side", "Flip Side", "index.html")), api.pluginSidebar())
+        assertEquals("/api/plugin-sidebar", server.takeRequest().target)
+        json("""{"detail":"Not Found"}""", 404)  // a server from before toolkit 1.4
+        assertEquals(emptyList<PluginSidebarEntry>(), api.pluginSidebar())
+    }
+
+    @Test fun hiddenPanels() = runTest {
+        json("""[{"plugin":"liner","kind":"album"},{"plugin":"liner","kind":"now_playing"}]""")
+        assertEquals(listOf(HiddenPanel("liner", "album"), HiddenPanel("liner", "now_playing")), api.hiddenPanels())
+        assertEquals("/api/plugin-panels/hidden", server.takeRequest().target)
+        json("""{"ok":true}""")
+        api.hidePanel("liner", "album", true)
+        val put = server.takeRequest()
+        assertEquals("PUT", put.method)
+        assertEquals("/api/plugin-panels/hidden", put.target)
+        assertEquals(Json.parseToJsonElement("""{"plugin":"liner","kind":"album","hidden":true}"""), Json.parseToJsonElement(put.body!!.utf8()))
+        json("""{"detail":"Not Found"}""", 404)
+        assertEquals(emptyList<HiddenPanel>(), api.hiddenPanels())
+    }
+
+    @Test fun pluginFrameInfo() = runTest {
+        json("""{"src":"/plugins/p/~s/index.html","permissions":["playback","overlay"],"missing":[{"name":"history","text":"See"}],
+            "name":"P","toolkit":"1.4","coverSig":"x"}""")
+        val f = api.pluginFrame("p", "fx/a b.html")
+        assertEquals(listOf("playback", "overlay"), f.permissions)
+        assertEquals("history", f.missing.single().name)
+        assertEquals("/api/plugin-frames/p?page=fx%2Fa%20b.html", server.takeRequest().target)
+    }
+
+    /** A page plays songs by id: each is found, in the order asked, and ones the server doesn't know are left out. */
+    @Test fun songsById() = runTest {
+        // the server answers in the order asked, leaving out ids it doesn't know (here: 404)
+        val asked = mutableListOf<String>()
+        server.dispatcher = object : mockwebserver3.Dispatcher() {
+            override fun dispatch(request: mockwebserver3.RecordedRequest): MockResponse {
+                asked += request.target
+                val ids = request.url.queryParameter("ids")!!.split(",").map { it.toInt() }.filter { it != 404 }
+                return MockResponse.Builder().addHeader("Content-Type", "application/json").body(
+                    ids.joinToString(",", "[", "]") { """{"id":$it,"title":"T$it","artist":"A","albumId":1}""" }).build()
+            }
+        }
+        val got = api.songs(listOf(5, 404, 3, 5))
+        assertEquals(listOf(5, 3, 5), got.map { it.id })
+        assertEquals("T3", got[1].title)
+        assertEquals(listOf("/api/tracks?ids=5%2C404%2C3"), asked)
+    }
+
+    /** Long lists go a few hundred at a time, each address within the server's 4000 characters. */
+    @Test fun songsByIdInChunks() = runTest {
+        val asked = mutableListOf<List<Int>>()
+        server.dispatcher = object : mockwebserver3.Dispatcher() {
+            override fun dispatch(request: mockwebserver3.RecordedRequest): MockResponse {
+                val ids = request.url.queryParameter("ids")!!.split(",").map { it.toInt() }
+                asked += ids
+                return MockResponse.Builder().addHeader("Content-Type", "application/json").body(
+                    ids.joinToString(",", "[", "]") { """{"id":$it,"title":"T$it","artist":"A","albumId":1}""" }).build()
+            }
+        }
+        val ids = (1..900).toList()
+        assertEquals(ids, api.songs(ids).map { it.id })
+        assertEquals(listOf(400, 400, 100), asked.map { it.size })
+        // ten-digit ids: the characters, not the count, set the size
+        val big = (1..400).map { 1_000_000_000 + it }
+        assertTrue(idChunks(big).all { c -> c.joinToString(",").length <= 3900 })
+        assertEquals(big, idChunks(big).flatten())
+        assertEquals(2, idChunks(big).size)
+    }
+
+    @Test fun anOlderServerHasNoSongsById() = runTest {
+        json("""{"detail":"Not Found"}""", 404)
+        assertEquals(emptyList<Track>(), api.songs(listOf(1, 2)))
+    }
 }

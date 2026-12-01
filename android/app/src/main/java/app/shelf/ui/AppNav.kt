@@ -4,6 +4,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
@@ -101,9 +102,9 @@ fun AppNav(container: AppContainer, signedOut: SignedOutHandler, player: PlayerC
     val nav = rememberNavController()
     val playing by (player?.state ?: kotlinx.coroutines.flow.MutableStateFlow(PlayerUi())).collectAsStateWithLifecycle()
     var nowPlaying by rememberSaveable { mutableStateOf(false) }
-    var overlay by remember { mutableStateOf<String?>(null) }   // a plugin overlay playing over the app
+    var overlay by remember { mutableStateOf<Pair<String, String>?>(null) } // a plugin overlay (plugin, page) playing over the app
     var overlayOn by remember { mutableStateOf<String?>(null) } // the page it plays over: going elsewhere closes it
-    fun showOverlay(path: String) { overlay = path; overlayOn = nav.currentBackStackEntry?.id }
+    fun showOverlay(plugin: String, page: String) { overlay = plugin to page; overlayOn = nav.currentBackStackEntry?.id }
     val onPlay: OnPlay = { tracks, index, ctx -> player?.play(tracks, index, ctx) }
     val cover = { t: app.shelf.data.Track -> source.coverUrl(t.albumId, t.cover, 160) }
     BackHandler(enabled = nowPlaying) { nowPlaying = false }
@@ -129,11 +130,17 @@ fun AppNav(container: AppContainer, signedOut: SignedOutHandler, player: PlayerC
     var pluginActions by remember { mutableStateOf(emptyMap<String, List<app.shelf.data.PluginAction>>()) }
     var pluginTick by remember { androidx.compose.runtime.mutableIntStateOf(0) }
     var screenKinds by remember { mutableStateOf(emptySet<String>()) }  // pages a plugin wants to hear about opening
+    var sidebar by remember { mutableStateOf(emptyList<app.shelf.data.PluginSidebarEntry>()) } // plugins' places in the Library
+    var pluginNames by remember { mutableStateOf(emptyMap<String, String>()) }  // for panels' headers
+    // The panels on each screen as it opened ("album:3", "now_playing"…), from the same answer as its overlay.
+    val panelsByKey = remember { androidx.compose.runtime.mutableStateMapOf<String, List<app.shelf.data.PluginPanel>>() }
     LaunchedEffect(api, pluginTick) {
+        if (api != null) pluginNames = runCatching { api.plugins().associate { it.id to it.name } }.getOrDefault(pluginNames)
         while (api != null) {
             pluginActions = listOf("song", "album", "artist", "playlist").associateWith { k ->
                 runCatching { api.pluginActions(k) }.getOrDefault(pluginActions[k].orEmpty()) }
             screenKinds = runCatching { api.pluginScreens().toSet() }.getOrDefault(screenKinds)
+            sidebar = runCatching { api.pluginSidebar() }.getOrDefault(sidebar)
             kotlinx.coroutines.delay(60_000)
         }
     }
@@ -153,7 +160,7 @@ fun AppNav(container: AppContainer, signedOut: SignedOutHandler, player: PlayerC
                     nowPlaying = false
                     nav.navigate(open) { launchSingleTop = true }
                 }
-                if (r.overlay != null) showOverlay(Routes.pluginFile(act.plugin, r.overlay))
+                if (r.overlay != null) showOverlay(act.plugin, r.overlay)
                 else r.page?.let { nowPlaying = false; nav.navigate(Routes.pluginPage(act.plugin, it)) }
             } catch (e: app.shelf.data.ShelfError) { say(e.message ?: "The plugin didn't answer") }
         }
@@ -164,8 +171,114 @@ fun AppNav(container: AppContainer, signedOut: SignedOutHandler, player: PlayerC
     val lifecycle = androidx.lifecycle.compose.LocalLifecycleOwner.current.lifecycle
     LaunchedEffect(Unit) {
         container.connect.overlays.collect { o ->
-            if (lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED)) showOverlay(Routes.pluginFile(o.plugin, o.page))
+            if (lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED)) showOverlay(o.plugin, o.page)
         }
+    }
+    // ---- plugin pages, panels and overlays: sealed frames, and the app's side of their ShelfHost ----
+    var linkAsk by remember { mutableStateOf<String?>(null) }  // a page's openLink, waiting for the person to say yes
+    // The app's own check that a plugin may control playback (bridge.js checks first), about the frame's own page.
+    val playbackCheck = remember(api) {
+        app.shelf.ui.web.PlaybackCheck({ plugin, page -> api?.pluginFrame(plugin, page)?.permissions ?: emptyList() })
+    }
+    /** Songs by id, in that order: from the queue when they're in it, else from the server. */
+    suspend fun songsFor(ids: List<Long>): List<app.shelf.data.Track> {
+        val wanted = ids.filter { it <= Int.MAX_VALUE }.map { it.toInt() }
+        val known = player?.state?.value?.queue.orEmpty().associateBy { it.id }
+        val missing = wanted.filter { it !in known }.distinct()
+        val found = if (missing.isEmpty() || api == null) emptyMap() else api.songs(missing).associateBy { it.id }
+        return wanted.mapNotNull { known[it] ?: found[it] }
+    }
+    fun playingDevice(): String? = container.connect.ui.value.let { u -> if (u.remote) u.activeDevice?.name?.ifBlank { "Web browser" } else null }
+    /** What one of a plugin's frames (page, panel or overlay, showing `page`) can ask of the app; `onClose` is what
+     * shelf.close() does there. Playback answers the page only once it's checked and done. */
+    fun pluginHost(plugin: String, page: String, onClose: () -> Unit): app.shelf.ui.web.ShelfHostActions = object : app.shelf.ui.web.ShelfHostActions {
+        val from get() = app.shelf.playback.PlayContext(pluginNames[plugin] ?: plugin, "home")
+        /** Check playback is allowed, then do it; the page hears the outcome through `done`. */
+        /** Check, then run `block` (null: done, else its error); the page always hears back (playbackAnswer). */
+        fun playback(done: (String?) -> Unit, block: suspend (PlayerConnection) -> String?) {
+            val p = player ?: return done("failed")
+            if (api == null) return done("failed")  // signed out: nothing to check with
+            scope.launch {
+                done(app.shelf.ui.web.playbackAnswer({ playbackCheck.check(plugin, page) }) {
+                    try { block(p) } catch (e: app.shelf.data.ShelfError) { say(e.message ?: "Couldn’t reach the server"); "failed" }
+                })
+            }
+        }
+        override fun play(ids: List<Long>, start: Int, shuffle: Boolean, done: (String?) -> Unit) = playback(done) { p ->
+            app.shelf.ui.web.playFromPage(ids, start, shuffle, ::songsFor) { songs, at -> p.play(songs, at, from) }
+                ?.also { say("Couldn’t find those songs") }
+        }
+        override fun queue(ids: List<Long>, next: Boolean, done: (String?) -> Unit) = playback(done) { p ->
+            val songs = songsFor(ids)
+            if (songs.isNotEmpty()) { if (next) p.playNext(songs) else p.addToQueue(songs) }
+            null
+        }
+        override fun control(name: String, arg: Double?, done: (String?) -> Unit) = playback(done) { p ->
+            val playingNow = p.state.value.playing
+            when (name) {
+                "pause" -> if (playingNow) p.toggle()
+                "resume" -> if (!playingNow) p.toggle()
+                "next" -> p.next()
+                "previous" -> p.previous()
+                "seek" -> arg?.let { p.seekTo((it * 1000).toLong()) }
+            }
+            null
+        }
+        override fun open(target: kotlinx.serialization.json.JsonObject) {
+            fun text(k: String) = (target[k] as? kotlinx.serialization.json.JsonPrimitive)?.content
+            val route = text("album")?.toIntOrNull()?.let { Routes.album(it) }
+                ?: text("playlist")?.toIntOrNull()?.let { Routes.playlist(it) }
+                ?: text("artist")?.let { Routes.artist(it) }
+                ?: text("page")?.let { Routes.pluginPage(plugin, it) }
+                ?: return
+            nowPlaying = false
+            runCatching { nav.navigate(route) { launchSingleTop = true } }
+        }
+        override fun message(text: String) = say(text)
+        override fun close() = onClose()
+        override fun openLink(url: String) { linkAsk = url }
+        override fun nowPlaying(): kotlinx.serialization.json.JsonObject =
+            app.shelf.ui.web.nowPlayingJson(player?.state?.value ?: PlayerUi(), playingDevice())
+    }
+    /** "Hide on albums" (and the rest): gone from every page of that kind, on every device, until Settings → Plugins. */
+    fun hidePanel(plugin: String, kind: String) {
+        val a = api ?: return
+        scope.launch {
+            try {
+                a.hidePanel(plugin, kind, true)
+                panelsByKey.keys.filter { it == kind || it.startsWith("$kind:") }.forEach { k -> panelsByKey[k] = panelsByKey[k].orEmpty().filter { it.plugin != plugin } }
+                say("Hidden on ${app.shelf.ui.web.panelPlaces(kind)}. Settings → Plugins can show it again.")
+            } catch (e: app.shelf.data.ShelfError) { say(e.message ?: "Couldn’t change that") }
+        }
+    }
+    // The player's song and state events, for every open frame.
+    val hostEvents = remember(player) {
+        val states = player?.state ?: return@remember kotlinx.coroutines.flow.emptyFlow<app.shelf.ui.web.HostEvent>()
+        kotlinx.coroutines.flow.flow {
+            var before: PlayerUi? = null
+            var at = 0L
+            states.collect { now ->
+                val t = android.os.SystemClock.elapsedRealtime()
+                val events = app.shelf.ui.web.playerEvents(before, now, t - at)
+                before = now; at = t
+                if (events.isNotEmpty()) {
+                    val data = app.shelf.ui.web.nowPlayingJson(now, playingDevice())
+                    events.forEach { emit(app.shelf.ui.web.HostEvent(it, data)) }
+                }
+            }
+        }
+    }
+    // Kept between recompositions (AppNav recomposes as the song plays): what it reads (panels, the host's
+    // state) is read when used, so only the server, sign-in and names make a new one.
+    val frames = remember(container.store.server, container.store.token, hostEvents, pluginNames) {
+        app.shelf.ui.web.PluginFrames(container.store.server ?: "", container.store.token, ::pluginHost, hostEvents,
+            panels = { panelsByKey[it].orEmpty() }, names = pluginNames, hide = ::hidePanel)
+    }
+    // Now Playing opened: a plugin's panels for it, asked once each time.
+    LaunchedEffect(nowPlaying, screenKinds, api) {
+        val a = api ?: return@LaunchedEffect
+        if (!nowPlaying || "now_playing" !in screenKinds) return@LaunchedEffect
+        panelsByKey["now_playing"] = try { a.pluginScreenOpened("now_playing").panels } catch (e: app.shelf.data.ShelfError) { emptyList() }
     }
     // A plugin theme kept on this phone: its server's current colours, or dropped once its plugin is gone.
     LaunchedEffect(api) {
@@ -226,7 +339,7 @@ fun AppNav(container: AppContainer, signedOut: SignedOutHandler, player: PlayerC
             onDismiss = { importing = null })
     } } }
     CompositionLocalProvider(app.shelf.ui.common.LocalSongActions provides actions, app.shelf.downloads.LocalDownloads provides container.downloads,
-        app.shelf.ui.common.LocalShareLinks provides shareLinks) {
+        app.shelf.ui.common.LocalShareLinks provides shareLinks, app.shelf.ui.web.LocalPluginFrames provides frames) {
     Box(Modifier.fillMaxSize()) {
     val entry by nav.currentBackStackEntryAsState()
     val current = entry?.destination?.route
@@ -244,8 +357,9 @@ fun AppNav(container: AppContainer, signedOut: SignedOutHandler, player: PlayerC
         } ?: return@LaunchedEffect
         if (opened.first !in screenKinds) return@LaunchedEffect
         val r = runCatching { a.pluginScreenOpened(opened.first, opened.second, opened.third) }.getOrNull() ?: return@LaunchedEffect
+        panelsByKey[app.shelf.ui.web.panelKey(opened.first, opened.second, opened.third)] = r.panels
         if (r.plugin != null && r.overlay != null && nav.currentBackStackEntry?.id == e.id &&
-            lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED)) showOverlay(Routes.pluginFile(r.plugin, r.overlay))
+            lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED)) showOverlay(r.plugin, r.overlay)
     }
     // The tab you're in: the last one you went to, or the one you're back on (with Back). An album
     // opened from the Library still belongs to the Library.
@@ -329,7 +443,8 @@ fun AppNav(container: AppContainer, signedOut: SignedOutHandler, player: PlayerC
                     onImport = api?.let { { importing = "" } },
                     podcasts = api?.let { a -> { a.podcasts() } }, onShow = { nav.navigate(Routes.podcast(it)) },
                     onFindPodcasts = api?.let { { nav.navigate(Routes.PODCASTS) } },
-                    onEpisodes = api?.let { { nav.navigate(Routes.EPISODES) } })
+                    onEpisodes = api?.let { { nav.navigate(Routes.EPISODES) } },
+                    pluginPlaces = sidebar, onPluginPlace = { e -> nav.navigate(Routes.pluginPage(e.plugin, e.page)) })
             }
             if (api != null) {
                 composable(Routes.PODCASTS) {
@@ -396,12 +511,14 @@ fun AppNav(container: AppContainer, signedOut: SignedOutHandler, player: PlayerC
                     onPluginPage = { id, page -> nav.navigate(Routes.pluginPage(id, page)) }, say = say,
                     onStore = { nav.navigate(Routes.STORE) })
             }
-            composable("web/plugin/{id}/{page}") {
-                // A plugin's page, in the app's web view (signed in as you).
-                val id = it.arguments!!.getString("id")!!
-                val page = it.arguments!!.getString("page")!!
-                app.shelf.ui.web.WebPageScreen(container.store.server ?: "", container.store.token,
-                    "plugins/${android.net.Uri.encode(id)}/${page.split('/').joinToString("/") { p -> android.net.Uri.encode(p) }}", back)
+            composable("web/plugin/{id}/{page}") { entry ->
+                // A plugin's page, sealed in its frame host page; shelf.close() goes back.
+                val id = entry.arguments!!.getString("id")!!
+                val page = entry.arguments!!.getString("page")!!
+                Box(Modifier.fillMaxSize().background(Shelf.colors.tray).statusBarsPadding()) {
+                    app.shelf.ui.web.PluginFrame(container.store.server ?: "", container.store.token, id, page, "page", null,
+                        host = pluginHost(id, page) { if (nav.currentBackStackEntry?.id == entry.id) back() }, modifier = Modifier.fillMaxSize())
+                }
             }
             composable(Routes.CONNECTED_APPS) {
                 // ListenBrainz, Last.fm, Subsonic apps and API keys live in the web app's Settings
@@ -438,11 +555,27 @@ fun AppNav(container: AppContainer, signedOut: SignedOutHandler, player: PlayerC
                 device = playingOn, onDevices = { devicesOpen = true },
                 sleep = sleepState, onSleep = { sleepOpen = true },
                 video = api?.let { a -> { id: Int -> a.video(id) } },
-                onVisualizer = { container.settings.update { it.copy(visualizer = !it.visualizer) } })
+                onVisualizer = { container.settings.update { it.copy(visualizer = !it.visualizer) } },
+                panels = panelsByKey["now_playing"]?.takeIf { it.isNotEmpty() }?.let { list ->
+                    { app.shelf.ui.web.PluginPanels("now_playing", null, list) } })
         }
     }
-    overlay?.let { path ->
-        app.shelf.ui.web.PluginOverlay(container.store.server ?: "", container.store.token, path) { overlay = null }
+    overlay?.let { (plugin, page) ->
+        androidx.compose.runtime.key(plugin, page) {
+            app.shelf.ui.web.PluginOverlay(container.store.server ?: "", container.store.token, plugin, page,
+                pluginHost(plugin, page) { overlay = null }) { overlay = null }
+        }
+    }
+    linkAsk?.let { url ->
+        // A page's shelf.openLink: the person says yes first, then the browser opens it.
+        androidx.compose.material3.AlertDialog(onDismissRequest = { linkAsk = null },
+            title = { Text("Open ${android.net.Uri.parse(url).host ?: url}?") },
+            text = { Text(url, style = MaterialTheme.typography.bodySmall) },
+            confirmButton = { androidx.compose.material3.TextButton(onClick = {
+                linkAsk = null
+                runCatching { context.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(url))) }
+            }) { Text("Open") } },
+            dismissButton = { androidx.compose.material3.TextButton(onClick = { linkAsk = null }) { Text("Cancel") } })
     }
     menu?.let { (t, remove) ->
         val liked = t.id in likes

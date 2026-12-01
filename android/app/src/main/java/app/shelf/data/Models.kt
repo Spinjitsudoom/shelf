@@ -157,7 +157,23 @@ data class MixDetail(
 
 /** Pages a plugin wants to hear about opening, and its answer when one does (toolkit 1.3). */
 @Serializable data class PluginScreens(val on: List<String> = emptyList())
-@Serializable data class PluginScreenAnswer(val plugin: String? = null, val overlay: String? = null)
+@Serializable data class PluginScreenAnswer(val plugin: String? = null, val overlay: String? = null,
+                                            val panels: List<PluginPanel> = emptyList())  // toolkit 1.4; older servers send none
+
+/** A plugin's panel on an album, playlist, artist or Now Playing (toolkit 1.4). `name` is the kind of page; `src` its
+ * signed link, which the app doesn't use: its frame host page asks for a fresh one each time it opens. */
+@Serializable data class PluginPanel(val plugin: String, val name: String = "", val title: String = "", val page: String,
+                                     val src: String = "")
+
+/** A plugin's entry among the Library's places: it opens the plugin's page (toolkit 1.4). */
+@Serializable data class PluginSidebarEntry(val plugin: String, val name: String = "", val title: String = "", val page: String)
+
+/** A plugin's panel this person hid on one kind of page (album, playlist, artist or now_playing). */
+@Serializable data class HiddenPanel(val plugin: String, val kind: String)
+
+/** What a plugin's page may do for this person (GET /api/plugin-frames/<id>), and what they could still allow. */
+@Serializable data class PluginFrameInfo(val src: String = "", val permissions: List<String> = emptyList(),
+                                         val missing: List<PluginPermission> = emptyList(), val name: String = "", val toolkit: String = "")
 
 /** The screen a plugin's menu answer opens (toolkit 1.1): one of an album, a playlist or an artist. */
 @Serializable data class PluginOpen(val album: Int? = null, val playlist: Int? = null, val artist: String? = null)

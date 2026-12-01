@@ -109,11 +109,45 @@ class ShelfApi(private val base: HttpUrl, private val tokenProvider: () -> Strin
     /** Which pages (album, playlist, artist) a plugin wants to hear about when they open (toolkit 1.3). */
     suspend fun pluginScreens(): List<String> = orNone(emptyList()) { call("api/plugin-screens", PluginScreens.serializer()).on }
 
-    /** A page just opened: the overlay a plugin answers with, if any. */
+    /** A page (album, playlist, artist) or Now Playing ("now_playing", no id or name) just opened: the overlay a
+     * plugin answers with, if any, and the panels to show on it. */
     suspend fun pluginScreenOpened(on: String, id: Int? = null, name: String? = null): PluginScreenAnswer {
         val body = buildJsonObject { if (id != null) put("id", id); if (name != null) put("name", name) }
         return call(url("api/plugin-screens").newBuilder().addPathSegment(on).build(), PluginScreenAnswer.serializer(),
             body.toString().toRequestBody(JSON))
+    }
+
+    /** The plugins' entries among the Library's places (toolkit 1.4; none from an older server). */
+    suspend fun pluginSidebar(): List<PluginSidebarEntry> =
+        orNone(emptyList()) { call("api/plugin-sidebar", ListSerializer(PluginSidebarEntry.serializer())) }
+
+    /** The panels this person hid, by plugin and kind of page. */
+    suspend fun hiddenPanels(): List<HiddenPanel> =
+        orNone(emptyList()) { call("api/plugin-panels/hidden", ListSerializer(HiddenPanel.serializer())) }
+
+    /** Hide a plugin's panel on every page of this kind (or show it again), on every device. */
+    suspend fun hidePanel(plugin: String, kind: String, hidden: Boolean) =
+        send("PUT", "api/plugin-panels/hidden", buildJsonObject { put("plugin", plugin); put("kind", kind); put("hidden", hidden) }.toString())
+
+    /** What one of a plugin's pages may do for this person (its permissions), as its frame host page sees it. */
+    suspend fun pluginFrame(plugin: String, page: String = "index.html"): PluginFrameInfo =
+        call(url("api/plugin-frames").newBuilder().addPathSegment(plugin).addQueryParameter("page", page).build(),
+            PluginFrameInfo.serializer(), method = "GET")
+
+    /**
+     * Songs by id, in the order asked (a plugin page's play and queue), leaving out ones the server doesn't know
+     * (`GET /api/tracks?ids=…`, a few hundred at a time to keep each address short). None from an older server.
+     */
+    suspend fun songs(ids: List<Int>): List<Track> {
+        val found = HashMap<Int, Track>()
+        for (chunk in idChunks(ids.distinct())) {
+            val got = orNone(emptyList()) {
+                call(url("api/tracks").newBuilder().addQueryParameter("ids", chunk.joinToString(",")).build(),
+                    ListSerializer(Track.serializer()), method = "GET")
+            }
+            got.forEach { found[it.id] = it }
+        }
+        return ids.mapNotNull { found[it] }
     }
 
     suspend fun runPluginAction(plugin: String, action: String, on: String, id: Int? = null, name: String? = null): PluginActionResult {
@@ -301,6 +335,21 @@ class ShelfApi(private val base: HttpUrl, private val tokenProvider: () -> Strin
     companion object {
         private val JSON = "application/json".toMediaType()
     }
+}
+
+/** Ids in groups for `GET /api/tracks?ids=`: at most 400 each, and each list at most 3900 characters (the server takes 4000). */
+fun idChunks(ids: List<Int>, most: Int = 400, chars: Int = 3900): List<List<Int>> {
+    val out = mutableListOf<List<Int>>()
+    var cur = mutableListOf<Int>()
+    var len = 0
+    for (id in ids) {
+        val add = id.toString().length + if (cur.isEmpty()) 0 else 1
+        if (cur.isNotEmpty() && (cur.size >= most || len + add > chars)) { out += cur; cur = mutableListOf(); len = 0 }
+        len += id.toString().length + if (cur.isEmpty()) 0 else 1
+        cur += id
+    }
+    if (cur.isNotEmpty()) out += cur
+    return out
 }
 
 /** What was typed ("192.168.1.20:4533", "shelf.home/") as a full address, or null. The same rules as the web app's server.js. */

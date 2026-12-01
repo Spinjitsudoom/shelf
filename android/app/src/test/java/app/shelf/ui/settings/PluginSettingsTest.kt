@@ -154,4 +154,25 @@ class PluginSettingsTest {
         rule.onNodeWithTag("plugin-store").performClick()
         assertTrue(opened)
     }
+
+    /** A panel hidden with "Hide on albums" comes back from here, on every device. */
+    @Test fun hiddenPanelsShowAgain() {
+        val liner = PluginInfo("liner", "Liner notes", summary = "Notes for albums.", on = true)
+        var shown: Pair<String, String>? = null
+        rule.setContent {
+            ShelfTheme {
+                PluginSettings(load = { listOf(liner) }, save = { _, _, _ -> error("no") }, onPage = { _, _ -> },
+                    hiddenPanels = { listOf(app.shelf.data.HiddenPanel("liner", "album"), app.shelf.data.HiddenPanel("liner", "now_playing"),
+                        app.shelf.data.HiddenPanel("gone", "album")) },
+                    showPanel = { p, k -> shown = p to k })
+            }
+        }
+        rule.waitUntil(3000) { rule.onAllNodes(hasText("Hidden on albums")).fetchSemanticsNodes().isNotEmpty() }
+        rule.onNodeWithText("Hidden on Now Playing").assertExists()
+        rule.onNodeWithTag("plugin-show-liner-album").performClick()
+        rule.waitUntil(3000) { shown != null }
+        assertEquals("liner" to "album", shown)
+        rule.waitUntil(3000) { rule.onAllNodes(hasText("Hidden on albums")).fetchSemanticsNodes().isEmpty() }
+        rule.onNodeWithText("Hidden on Now Playing").assertExists()
+    }
 }

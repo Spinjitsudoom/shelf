@@ -33,8 +33,8 @@ fun WebPageScreen(server: String, token: String?, path: String, onClose: () -> U
                 CookieManager.getInstance().setCookie(server, "shelf_session=$token; path=/")
                 CookieManager.getInstance().flush()
             }
-            // Like Shelf Lite: the page can be inspected from a computer (chrome://inspect) when something breaks.
-            WebView.setWebContentsDebuggingEnabled(true)
+            // Like Shelf Lite: in debug builds the page can be inspected from a computer (chrome://inspect).
+            WebView.setWebContentsDebuggingEnabled(app.shelf.BuildConfig.DEBUG)
             WebView(ctx).apply {
                 // Without this the WebView is "wrap content": it gives the page a 0 px tall window, and
                 // the web app (sized to the window's height) collapses to nothing.

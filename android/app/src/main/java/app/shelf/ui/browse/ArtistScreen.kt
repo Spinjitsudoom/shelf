@@ -111,6 +111,7 @@ fun ArtistScreen(name: String, source: LibrarySource, onPlay: OnPlay, onAlbum: (
                         }
                     }
                 }
+                item(key = "plugin-panels") { app.shelf.ui.web.ScreenPanels("artist", name = name) }
                 if (popular.isNotEmpty()) item { SectionTitle("Popular") }
                 itemsIndexed(popular) { i, t ->
                     TrackRow(null, t.title, t.album, fmtTime(t.duration), { onPlay(popular, i, ctx) },
