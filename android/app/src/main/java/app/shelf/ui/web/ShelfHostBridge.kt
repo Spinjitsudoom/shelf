@@ -1,6 +1,6 @@
 package app.shelf.ui.web
 
-import android.webkit.JavascriptInterface
+import kotlinx.serialization.json.doubleOrNull
 import app.shelf.data.Track
 import app.shelf.playback.PlayerUi
 import app.shelf.ui.theme.ShelfColors
@@ -19,7 +19,7 @@ import kotlinx.serialization.json.put
 /**
  * What a plugin's sealed page may ask of the app, through its frame host page (plugin-frame.html on the
  * server, whose bridge.js checks the plugin's permissions first). Every call arrives already checked
- * for shape by [ShelfHostBridge], on the main thread.
+ * for shape (and rate) by [ShelfHostBridge], on the main thread.
  */
 interface ShelfHostActions {
     fun play(ids: List<Long>, start: Int, shuffle: Boolean)
@@ -32,7 +32,7 @@ interface ShelfHostActions {
     fun close()
     /** An http(s) address: ask the person, then open it in the browser. */
     fun openLink(url: String)
-    /** {song, playing, position, from, device}: see [nowPlayingJson]. Asked on the page's thread, not the main one. */
+    /** {song, playing, position, from, device}: see [nowPlayingJson]. */
     fun nowPlaying(): JsonObject
 }
 
@@ -54,21 +54,52 @@ private const val CALLS_PER_SECOND = 20
 private const val PLAY_EVERY_MS = 1000L
 private val CONTROLS = setOf("pause", "resume", "next", "previous", "seek")
 
-private val mainThread by lazy { android.os.Handler(android.os.Looper.getMainLooper()) }
-
 /**
- * The `ShelfHost` JavaScript interface the frame host page calls. It reads each call's JSON, drops
- * anything malformed, keeps to the same rate limits as the page side (20 calls a second, `play` at
- * most once a second) and hands the rest to [actions] on the main thread.
+ * The app's side of `ShelfHost`, the frame host page's line to the app (plugin-frame.html, served by
+ * the server, with bridge.js's Android adapter).
  *
- * Android puts this object in every frame of the WebView, the sealed plugin page's too, so none of
- * this may trust its caller: the app checks the plugin's permissions again where it matters (playback).
+ * **Transport.** `ShelfHost` is an androidx.webkit web message listener, given only to frames whose
+ * origin is exactly the server's (`scheme://host[:port]`, [originRule]) and answered only from the main
+ * frame. A sealed plugin page runs in a sandboxed, opaque-origin frame, so it never gets the object.
+ *
+ * **Protocol** (all messages are JSON text):
+ * - Page → app: `ShelfHost.postMessage(JSON.stringify({id, call, args}))`.
+ *   - `id` is a number or string, echoed in the reply; a message without one (or that isn't a JSON
+ *     object) is dropped unanswered.
+ *   - The host page sends `{"id": 0, "call": "hello"}` as soon as it loads, so the app has its reply
+ *     proxy for events; the app answers `{"id": 0, "ok": true, "value": null}` and then sends `theme`.
+ *   - `call` and `args` (an object; leave it out where there's none):
+ *
+ *     | call | args | value |
+ *     |---|---|---|
+ *     | `hello` | – | null |
+ *     | `play` | `{"ids": [3, 4], "start": 0, "shuffle": false}` (start, shuffle optional) | null |
+ *     | `queue` | `{"ids": [3, 4], "next": true}` (next optional, default false) | null |
+ *     | `control` | `{"name": "pause"\|"resume"\|"next"\|"previous"\|"seek", "arg": 42.5}` (arg: seconds, seek only) | null |
+ *     | `open` | `{"album": 3}` \| `{"playlist": 7}` \| `{"artist": "Name"}` \| `{"page": "other.html"}` | null |
+ *     | `message` | `{"text": "Saved"}` | null |
+ *     | `close` | – | null |
+ *     | `resize` | `{"px": 300}` (CSS px; panels) | null |
+ *     | `openLink` | `{"url": "https://…"}` (the app asks "Open <host>?") | null |
+ *     | `nowPlaying` | – | `{song, playing, position, from, device}` ([nowPlayingJson]) |
+ *
+ * - App → page, through the reply proxy of the first message (hello):
+ *   - replies `{"id": <same>, "ok": true, "value": …}` or `{"id": <same>, "ok": false, "error": "…"}`, where error
+ *     is `"not in this Shelf"` (unknown call), `"bad arguments"`, `"too many calls"` or `"failed"`;
+ *   - events `{"event": "song"|"state"|"theme", "data": {…}}` ([eventMessage]): song and state carry the
+ *     nowPlaying value, theme carries [themeJson].
+ *
+ * Accepted calls are answered `ok` at once: play, queue and control then check again, in the app, that
+ * the plugin may control playback (bridge.js has already checked). As defence in depth this keeps the
+ * same rate limits as the page side, per frame: 20 calls a second, and `play` at most once a second.
+ * Messages arrive on the main thread, where [handle] runs the actions.
  */
 class ShelfHostBridge(
     private val actions: ShelfHostActions,
     private val onResize: (Int) -> Unit = {},
+    /** The host page said hello: it can take events now (the app sends theme). */
+    private val onHello: () -> Unit = {},
     private val clock: () -> Long = { System.nanoTime() / 1_000_000 },
-    private val post: (() -> Unit) -> Unit = { block -> mainThread.post(block) },
 ) {
     private val recent = ArrayDeque<Long>()
     private var lastPlay = Long.MIN_VALUE
@@ -89,62 +120,51 @@ class ShelfHostBridge(
         return true
     }
 
-    private fun act(block: (ShelfHostActions) -> Unit) {
-        if (!allowed()) return
-        post { runCatching { block(actions) } }
+    /** One message from the frame host page: the reply to send back, or null when there's no one to answer (no id, not JSON). */
+    fun handle(message: String?): JsonObject? {
+        val m = parseObject(message) ?: return null
+        val id = (m["id"] as? JsonPrimitive)?.takeIf { it !is JsonNull } ?: return null
+        fun ok(value: JsonElement = JsonNull) = buildJsonObject { put("id", id); put("ok", true); put("value", value) }
+        fun no(error: String) = buildJsonObject { put("id", id); put("ok", false); put("error", error) }
+        val call = (m["call"] as? JsonPrimitive)?.takeIf { it.isString }?.content ?: return no("not in this Shelf")
+        if (call == "hello") { onHello(); return ok() }
+        if (call !in CALLS) return no("not in this Shelf")
+        val args = m["args"] as? JsonObject ?: JsonObject(emptyMap())
+        // Shape first, so a malformed call costs nothing against the limits.
+        val run: (() -> Unit)? = when (call) {
+            "play" -> ids(args)?.let { ids ->
+                val start = (args["start"] as? JsonPrimitive)?.takeIf { !it.isString }?.longOrNull?.takeIf { it >= 0 && it < ids.size }?.toInt() ?: 0
+                val shuffle = (args["shuffle"] as? JsonPrimitive)?.booleanOrNull ?: false
+                fun() { actions.play(ids, start, shuffle) }
+            }
+            "queue" -> ids(args)?.let { ids ->
+                val next = (args["next"] as? JsonPrimitive)?.booleanOrNull ?: false
+                fun() { actions.queue(ids, next) }
+            }
+            "control" -> (args["name"] as? JsonPrimitive)?.takeIf { it.isString }?.content?.takeIf { it in CONTROLS }?.let { name ->
+                if (name != "seek") fun() { actions.control(name, null) }
+                else (args["arg"] as? JsonPrimitive)?.takeIf { !it.isString }?.doubleOrNull?.takeIf { it.isFinite() && it >= 0 }
+                    ?.let { s -> fun() { actions.control(name, s) } }
+            }
+            "open" -> openTarget(args)?.let { target -> fun() { actions.open(target) } }
+            "message" -> (args["text"] as? JsonPrimitive)?.takeIf { it.isString }?.content?.trim()?.take(MAX_MESSAGE)?.takeIf { it.isNotBlank() }
+                ?.let { t -> fun() { actions.message(t) } }
+            "close" -> fun() { actions.close() }
+            "resize" -> (args["px"] as? JsonPrimitive)?.takeIf { !it.isString }?.doubleOrNull?.takeIf { it.isFinite() }
+                ?.let { px -> fun() { onResize(px.toInt().coerceIn(0, 10_000)) } }
+            "openLink" -> webAddress((args["url"] as? JsonPrimitive)?.takeIf { it.isString }?.content)?.let { u -> fun() { actions.openLink(u) } }
+            else -> fun() {}  // nowPlaying: its value, below
+        }
+        if (run == null) return no("bad arguments")
+        if (!allowed() || (call == "play" && !playAllowed())) return no("too many calls")
+        return try {
+            if (call == "nowPlaying") ok(actions.nowPlaying()) else { run(); ok() }
+        } catch (e: Exception) { no("failed") }
     }
-
-    @JavascriptInterface fun play(json: String?) {
-        val o = parseObject(json) ?: return
-        val ids = ids(o) ?: return
-        val start = (o["start"] as? JsonPrimitive)?.takeIf { !it.isString }?.longOrNull?.takeIf { it >= 0 && it < ids.size }?.toInt() ?: 0
-        val shuffle = (o["shuffle"] as? JsonPrimitive)?.booleanOrNull ?: false
-        if (!playAllowed()) return
-        act { it.play(ids, start, shuffle) }
-    }
-
-    @JavascriptInterface fun queue(json: String?) {
-        val o = parseObject(json) ?: return
-        val ids = ids(o) ?: return
-        val next = (o["next"] as? JsonPrimitive)?.booleanOrNull ?: false
-        act { it.queue(ids, next) }
-    }
-
-    @JavascriptInterface fun control(name: String?) = control(name, Double.NaN)
-
-    @JavascriptInterface fun control(name: String?, arg: Double) {
-        if (name !in CONTROLS) return
-        val seconds = if (name == "seek") arg.takeIf { it.isFinite() && it >= 0 } ?: return else null
-        act { it.control(name!!, seconds) }
-    }
-
-    @JavascriptInterface fun open(json: String?) {
-        val target = openTarget(parseObject(json) ?: return) ?: return
-        act { it.open(target) }
-    }
-
-    @JavascriptInterface fun message(text: String?) {
-        val t = text?.trim()?.take(MAX_MESSAGE)?.takeIf { it.isNotBlank() } ?: return
-        act { it.message(t) }
-    }
-
-    @JavascriptInterface fun close() = act { it.close() }
-
-    @JavascriptInterface fun resize(px: Double) {
-        if (!px.isFinite()) return
-        val h = px.toInt().coerceIn(0, 10_000)
-        post { onResize(h) }
-    }
-
-    @JavascriptInterface fun openLink(url: String?) {
-        val u = webAddress(url) ?: return
-        act { it.openLink(u) }
-    }
-
-    @JavascriptInterface fun nowPlaying(): String = runCatching { actions.nowPlaying().toString() }.getOrDefault("{}")
 
     private companion object {
         val json = Json { ignoreUnknownKeys = true }
+        val CALLS = setOf("play", "queue", "control", "open", "message", "close", "resize", "openLink", "nowPlaying")
 
         fun parseObject(text: String?): JsonObject? =
             text?.takeIf { it.length <= 100_000 }?.let { runCatching { json.parseToJsonElement(it) as? JsonObject }.getOrNull() }
@@ -181,12 +201,8 @@ class ShelfHostBridge(
     }
 }
 
-/** The script that hands an event (song, state, theme) to the frame host page, which passes it to the plugin's page. */
-fun emitJs(event: String, data: JsonObject): String =
-    "window.shelfHost&&shelfHost.emit(${safeJs(JsonPrimitive(event).toString())},${safeJs(data.toString())})"
-
-/** JSON is JavaScript, except that older engines end a string at these two line breaks. */
-private fun safeJs(json: String) = json.replace("\u2028", "\\u2028").replace("\u2029", "\\u2029")
+/** An event (song, state, theme) for the frame host page, which passes it to the plugin's page: `{"event", "data"}`. */
+fun eventMessage(event: String, data: JsonObject): String = buildJsonObject { put("event", event); put("data", data) }.toString()
 
 private val trackJson = Json { explicitNulls = false; encodeDefaults = false }
 

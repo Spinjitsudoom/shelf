@@ -177,8 +177,8 @@ fun AppNav(container: AppContainer, signedOut: SignedOutHandler, player: PlayerC
     // ---- plugin pages, panels and overlays: sealed frames, and the app's side of their ShelfHost ----
     var linkAsk by remember { mutableStateOf<String?>(null) }  // a page's openLink, waiting for the person to say yes
     val playbackOk = remember { mutableMapOf<String, Long>() } // plugins found allowed to control playback, and when
-    /** The JS bridge on the frame host page checks permissions first; this checks again, because Android puts
-     * ShelfHost in every frame of a WebView, the sealed page's too. Asked again at most once a minute when allowed. */
+    /** The JS bridge on the frame host page checks permissions first; this checks again in the app, as defence in
+     * depth (ShelfHost goes only to the server's origin, never to the sealed page). Asked again at most once a minute when allowed. */
     suspend fun mayPlay(plugin: String): Boolean {
         val a = api ?: return false
         playbackOk[plugin]?.let { if (System.currentTimeMillis() - it < 60_000) return true }

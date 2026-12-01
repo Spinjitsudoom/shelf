@@ -32,6 +32,16 @@ class PluginOverlayTest {
         assertEquals(null, o.queryParameter("item"))
     }
 
+    /** ShelfHost is given only to pages from exactly the server's origin: never to a sealed (opaque-origin) frame. */
+    @Test fun shelfHostIsForTheServersOriginOnly() {
+        assertEquals("http://192.168.1.20:4533", originRule("http://192.168.1.20:4533"))
+        assertEquals("https://shelf.example", originRule("https://shelf.example/music/"))
+        assertEquals("http://shelf.local", originRule("http://shelf.local:80"))
+        assertEquals("https://h.example:8443", originRule("https://H.example:8443"))
+        assertEquals("http://[::1]:4533", originRule("http://[::1]:4533"))
+        assertEquals(null, originRule("not a server"))
+    }
+
     @Test fun theFrameNeverNavigatesAway() {
         val s = "http://192.168.1.20:4533"
         // the host page itself, and the plugin's own signed pages inside it

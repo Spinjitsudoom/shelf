@@ -46,6 +46,10 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.serialization.json.JsonObject
 import okhttp3.HttpUrl
+import androidx.webkit.JavaScriptReplyProxy
+import androidx.webkit.WebMessageCompat
+import androidx.webkit.WebViewCompat
+import androidx.webkit.WebViewFeature
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 
 /** Panels start this tall (dp, which is a page's CSS px), grow with their page up to [PANEL_MAX_SHARE] of the screen. */
@@ -111,9 +115,53 @@ fun panelKey(kind: String, id: Int? = null, name: String? = null): String = when
     else -> kind
 }
 
-/** Sets up a WebView to hold a sealed frame host page: signed in, no file access, never navigating away. */
-@SuppressLint("SetJavaScriptEnabled", "JavascriptInterface")
-internal fun sealFrame(web: WebView, server: String, token: String?, plugin: String, bridge: ShelfHostBridge, onLoaded: () -> Unit = {}) {
+/**
+ * The rule for who gets `ShelfHost`: exactly the server's origin, `scheme://host[:port]` (no port when it's
+ * the scheme's own). A sealed plugin page's frame has an opaque origin, so it never matches.
+ */
+fun originRule(server: String): String? {
+    val b = base(server) ?: return null
+    val host = if (':' in b.host) "[${b.host}]" else b.host
+    return "${b.scheme}://$host" + if (b.port != HttpUrl.defaultPort(b.scheme)) ":${b.port}" else ""
+}
+
+/** Whether this phone's WebView can give `ShelfHost` to the frame host page alone (web message listeners). */
+fun framesSupported(): Boolean = runCatching { WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER) }.getOrDefault(false)
+
+/** Shown instead of a plugin's frame on a WebView too old to keep the page sealed. */
+const val UPDATE_WEBVIEW = "Update Android System WebView to see this plugin"
+
+/**
+ * A frame host page's line to the app: [ShelfHostBridge] answers its messages, and events go back
+ * through the reply proxy of its latest message (it says hello on load). Main frame only.
+ */
+internal class FrameLink(private val bridge: ShelfHostBridge) : WebViewCompat.WebMessageListener {
+    private var proxy: JavaScriptReplyProxy? = null
+
+    override fun onPostMessage(view: WebView, message: WebMessageCompat, sourceOrigin: android.net.Uri, isMainFrame: Boolean,
+                               replyProxy: JavaScriptReplyProxy) {
+        if (!isMainFrame) return
+        proxy = replyProxy
+        val reply = bridge.handle(runCatching { message.data }.getOrNull()) ?: return
+        runCatching { replyProxy.postMessage(reply.toString()) }
+    }
+
+    /** An event for the page (song, state, theme); dropped until the page has said hello. */
+    fun emit(event: String, data: JsonObject) { runCatching { proxy?.postMessage(eventMessage(event, data)) } }
+}
+
+/**
+ * Sets up a WebView to hold a sealed frame host page: signed in, no file access, never navigating away,
+ * `ShelfHost` for the server's origin only. Null (and nothing set up) when the WebView can't do that
+ * ([framesSupported]) or the server's address makes no origin rule.
+ */
+@SuppressLint("SetJavaScriptEnabled", "RequiresFeature")
+internal fun sealFrame(web: WebView, server: String, token: String?, plugin: String, bridge: ShelfHostBridge): FrameLink? {
+    if (!framesSupported()) return null
+    val origin = originRule(server) ?: return null
+    val link = FrameLink(bridge)
+    try { WebViewCompat.addWebMessageListener(web, "ShelfHost", setOf(origin), link) }
+    catch (e: IllegalArgumentException) { android.util.Log.w("ShelfPlugin", "No ShelfHost for $origin: ${e.message}"); return null }
     if (token != null) {
         CookieManager.getInstance().setCookie(server, "shelf_session=$token; path=/")
         CookieManager.getInstance().flush()
@@ -127,12 +175,9 @@ internal fun sealFrame(web: WebView, server: String, token: String?, plugin: Str
     web.settings.allowContentAccess = false
     web.settings.setSupportMultipleWindows(false)
     web.setBackgroundColor(Color.TRANSPARENT)
-    web.addJavascriptInterface(bridge, "ShelfHost")
     web.webViewClient = object : WebViewClient() {
         override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean =
             !mayLoad(server, plugin, request.url.toString(), request.isForMainFrame)
-
-        override fun onPageFinished(view: WebView, url: String) { if (mayLoad(server, plugin, url, true)) onLoaded() }
     }
     web.webChromeClient = object : android.webkit.WebChromeClient() {
         override fun onConsoleMessage(m: android.webkit.ConsoleMessage): Boolean {
@@ -141,6 +186,7 @@ internal fun sealFrame(web: WebView, server: String, token: String?, plugin: Str
             return true
         }
     }
+    return link
 }
 
 /**
@@ -158,8 +204,15 @@ fun PluginFrame(server: String, token: String?, plugin: String, page: String, sl
     val events = LocalPluginFrames.current?.events
     val colors = Shelf.colors
     val theme by rememberUpdatedState(themeJson(colors))
-    var web by remember { mutableStateOf<WebView?>(null) }
-    var loaded by remember { mutableIntStateOf(0) }
+    if (!remember { framesSupported() }) {
+        // Too old to keep the page sealed: no frame at all.
+        Text(UPDATE_WEBVIEW, style = MaterialTheme.typography.bodySmall, color = Shelf.colors.ink2,
+            modifier = Modifier.padding(16.dp).testTag("plugin-update-webview"))
+        LaunchedEffect(Unit) { height(56) }
+        return
+    }
+    var link by remember { mutableStateOf<FrameLink?>(null) }
+    var hello by remember { mutableIntStateOf(0) }
     val url = remember(server, plugin, page, slot, item) { frameUrl(server, plugin, page, slot, item) }
     key(url) {
         AndroidView(
@@ -168,20 +221,19 @@ fun PluginFrame(server: String, token: String?, plugin: String, page: String, sl
                 WebView(ctx).apply {
                     // Without this the WebView is "wrap content" and gives the page a 0 px tall window.
                     layoutParams = ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
-                    sealFrame(this, server, token, plugin, ShelfHostBridge(ForwardingHost { current }, onResize = { height(it) }),
-                        onLoaded = { loaded++ })
-                    loadUrl(url)
-                    web = this
+                    val l = sealFrame(this, server, token, plugin,
+                        ShelfHostBridge(ForwardingHost { current }, onResize = { height(it) }, onHello = { hello++ }))
+                    if (l != null) { link = l; loadUrl(url) }
                 }
             },
-            onRelease = { it.destroy(); if (web === it) web = null },
+            onRelease = { it.destroy(); link = null },
         )
     }
-    // The colours: once the host page is up, and again when they change.
-    LaunchedEffect(web, loaded, colors) { if (loaded > 0) web?.evaluateJavascript(emitJs("theme", theme), null) }
-    LaunchedEffect(web, events) {
-        val w = web ?: return@LaunchedEffect
-        events?.collect { e -> w.evaluateJavascript(emitJs(e.event, e.data), null) }
+    // The colours: once the host page has said hello, and again when they change.
+    LaunchedEffect(link, hello, colors) { if (hello > 0) link?.emit("theme", theme) }
+    LaunchedEffect(link, events) {
+        val l = link ?: return@LaunchedEffect
+        events?.collect { e -> l.emit(e.event, e.data) }
     }
 }
 

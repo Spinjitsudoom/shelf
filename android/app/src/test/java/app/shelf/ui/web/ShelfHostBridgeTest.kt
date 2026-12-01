@@ -3,6 +3,8 @@ package app.shelf.ui.web
 import app.shelf.data.Track
 import app.shelf.playback.PlayContext
 import app.shelf.playback.PlayerUi
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
@@ -10,9 +12,7 @@ import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
-import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /** What the page asked for, through the bridge. */
@@ -31,139 +31,150 @@ private class Recorder : ShelfHostActions {
 class ShelfHostBridgeTest {
     private val host = Recorder()
     private var now = 10_000L
-    private var heights = mutableListOf<Int>()
-    // Straight through (no main thread in a unit test), on a clock the test moves.
-    private val bridge = ShelfHostBridge(host, onResize = { heights += it }, clock = { now }, post = { it() })
+    private val heights = mutableListOf<Int>()
+    private val bridge = ShelfHostBridge(host, onResize = { heights += it }, clock = { now })
+    private var nextId = 1
+
+    /** Send `{id, call, args}` as the frame host page does; the reply as JSON. */
+    private fun send(call: String, args: String? = null, id: Int = nextId++): JsonObject? =
+        bridge.handle("""{"id":$id,"call":"$call"${if (args != null) ",\"args\":$args" else ""}}""")
+
+    private fun ok(id: Int, value: String = "null") = Json.parseToJsonElement("""{"id":$id,"ok":true,"value":$value}""")
+    private fun refused(id: Int, error: String) = Json.parseToJsonElement("""{"id":$id,"ok":false,"error":"$error"}""")
+
+    @Test fun helloAnswersAndCountsForNothing() {
+        assertEquals(ok(0), bridge.handle("""{"id":0,"call":"hello"}"""))
+        assertEquals(emptyList<String>(), host.calls)
+    }
 
     @Test fun playParsesIdsStartAndShuffle() {
-        bridge.play("""{"ids":[3,4,5],"start":1,"shuffle":true}""")
+        assertEquals(ok(5), send("play", """{"ids":[3,4,5],"start":1,"shuffle":true}""", id = 5))
         assertEquals(listOf("play [3, 4, 5] 1 true"), host.calls)
     }
 
     @Test fun playDefaultsToTheFirstSongInOrder() {
-        bridge.play("""{"ids":[7]}""")
-        assertEquals(listOf("play [7] 0 false"), host.calls)
-    }
-
-    @Test fun aStartOutsideTheListStartsAtTheTop() {
-        bridge.play("""{"ids":[7,8],"start":9}""")
-        assertEquals(listOf("play [7, 8] 0 false"), host.calls)
+        send("play", """{"ids":[7]}""")
+        now += 2000
+        send("play", """{"ids":[7,8],"start":9}""")  // a start outside the list starts at the top
+        assertEquals(listOf("play [7] 0 false", "play [7, 8] 0 false"), host.calls)
     }
 
     @Test fun playIsAtMostOncePerSecond() {
-        bridge.play("""{"ids":[1]}""")
+        send("play", """{"ids":[1]}""")
         now += 400
-        bridge.play("""{"ids":[2]}""")
+        assertEquals(refused(9, "too many calls"), send("play", """{"ids":[2]}""", id = 9))
         now += 700
-        bridge.play("""{"ids":[3]}""")
+        send("play", """{"ids":[3]}""")
         assertEquals(listOf("play [1] 0 false", "play [3] 0 false"), host.calls)
     }
 
     @Test fun queueParsesNext() {
-        bridge.queue("""{"ids":[9,10],"next":true}""")
-        bridge.queue("""{"ids":[11]}""")
+        send("queue", """{"ids":[9,10],"next":true}""")
+        send("queue", """{"ids":[11]}""")
         assertEquals(listOf("queue [9, 10] true", "queue [11] false"), host.calls)
     }
 
-    @Test fun malformedPlayAndQueueAreIgnored() {
-        listOf(null, "", "nope", "[]", "{}", """{"ids":"3"}""", """{"ids":[]}""", """{"ids":["3"]}""", """{"ids":[1.5]}""",
+    @Test fun malformedPlayAndQueueAreRefused() {
+        listOf("null", "\"x\"", "[]", "{}", """{"ids":"3"}""", """{"ids":[]}""", """{"ids":["3"]}""", """{"ids":[1.5]}""",
             """{"ids":[-2]}""", """{"ids":[0]}""", """{"ids":[null]}""", """{"ids":[{"id":3}]}""").forEach {
-            bridge.play(it); now += 2000
-            bridge.queue(it)
+            assertEquals(it, refused(1, "bad arguments"), send("play", it, id = 1)); now += 2000
+            assertEquals(it, refused(2, "bad arguments"), send("queue", it, id = 2))
         }
-        assertTrue(host.calls.toString(), host.calls.isEmpty())
+        assertEquals(refused(3, "bad arguments"), send("play", id = 3))  // no args at all
+        assertEquals(emptyList<String>(), host.calls)
     }
 
     @Test fun controlTakesTheFiveNamesAndSeekTakesSeconds() {
-        bridge.control("pause")
-        bridge.control("resume")
-        bridge.control("next")
-        bridge.control("previous")
-        bridge.control("seek", 42.5)
+        listOf("pause", "resume", "next", "previous").forEach { send("control", """{"name":"$it"}""") }
+        send("control", """{"name":"seek","arg":42.5}""")
         assertEquals(listOf("control pause null", "control resume null", "control next null", "control previous null", "control seek 42.5"), host.calls)
     }
 
-    @Test fun otherControlsAndBadSeeksAreIgnored() {
-        bridge.control("stop")
-        bridge.control(null)
-        bridge.control("seek", Double.NaN)
-        bridge.control("seek", -1.0)
-        bridge.control("seek", Double.POSITIVE_INFINITY)
-        assertTrue(host.calls.toString(), host.calls.isEmpty())
+    @Test fun otherControlsAndBadSeeksAreRefused() {
+        listOf("""{"name":"stop"}""", "{}", """{"name":"seek"}""", """{"name":"seek","arg":-1}""", """{"name":"seek","arg":"30"}""",
+            """{"name":3}""").forEach { assertEquals(it, refused(1, "bad arguments"), send("control", it, id = 1)) }
+        assertEquals(emptyList<String>(), host.calls)
     }
 
     @Test fun openTakesAnAlbumPlaylistArtistOrPage() {
-        bridge.open("""{"album":3}""")
-        bridge.open("""{"playlist":7}""")
-        bridge.open("""{"artist":"Kate Bush"}""")
-        bridge.open("""{"page":"other.html"}""")
-        bridge.open("""{"page":"fx/rain.html"}""")
+        listOf("""{"album":3}""", """{"playlist":7}""", """{"artist":"Kate Bush"}""", """{"page":"other.html"}""", """{"page":"fx/rain.html"}""")
+            .forEach { send("open", it) }
         assertEquals(listOf("""open {"album":3}""", """open {"playlist":7}""", """open {"artist":"Kate Bush"}""",
             """open {"page":"other.html"}""", """open {"page":"fx/rain.html"}"""), host.calls)
     }
 
-    @Test fun openIgnoresAnythingElse() {
-        listOf(null, "", "3", """{"album":"3"}""", """{"album":-1}""", """{"playlist":2.5}""", """{"artist":""}""", """{"artist":"   "}""",
+    @Test fun openRefusesAnythingElse() {
+        listOf("3", """{"album":"3"}""", """{"album":-1}""", """{"playlist":2.5}""", """{"artist":""}""", """{"artist":"   "}""",
             """{"page":"../plugin.py"}""", """{"page":"/etc/passwd"}""", """{"page":"https://evil.example/x.html"}""",
             """{"page":"//evil.example/x.html"}""", """{"page":"a\\b.html"}""", """{"user":1}""", """{"page":"javascript:alert(1)"}""")
-            .forEach { bridge.open(it) }
-        assertTrue(host.calls.toString(), host.calls.isEmpty())
+            .forEach { assertEquals(it, refused(1, "bad arguments"), send("open", it, id = 1)) }
+        assertEquals(emptyList<String>(), host.calls)
     }
 
     @Test fun messagesAreTrimmedAndKeptShort() {
-        bridge.message("  Saved  ")
-        bridge.message("   ")
-        bridge.message(null)
-        bridge.message("x".repeat(900))
+        send("message", """{"text":"  Saved  "}""")
+        assertEquals(refused(4, "bad arguments"), send("message", """{"text":"   "}""", id = 4))
+        send("message", """{"text":"${"x".repeat(900)}"}""")
         assertEquals(listOf("message Saved", "message " + "x".repeat(500)), host.calls)
     }
 
     @Test fun openLinkOnlyTakesWebAddresses() {
-        bridge.openLink("https://example.com/a?b=1")
-        bridge.openLink("http://example.com")
-        listOf(null, "", "javascript:alert(1)", "file:///sdcard/x", "intent://scan/#Intent;end", "content://x", "https://", "ftp://x.org")
-            .forEach { bridge.openLink(it) }
+        send("openLink", """{"url":"https://example.com/a?b=1"}""")
+        send("openLink", """{"url":"http://example.com"}""")
+        listOf("", "javascript:alert(1)", "file:///sdcard/x", "intent://scan/#Intent;end", "content://x", "https://", "ftp://x.org")
+            .forEach { assertEquals(it, refused(1, "bad arguments"), send("openLink", """{"url":"$it"}""", id = 1)) }
         assertEquals(listOf("openLink https://example.com/a?b=1", "openLink http://example.com"), host.calls)
     }
 
     @Test fun closeAndResize() {
-        bridge.close()
-        bridge.resize(300.4)
-        bridge.resize(-5.0)
-        bridge.resize(Double.NaN)
+        assertEquals(ok(1), send("close", id = 1))
+        send("resize", """{"px":300.4}""")
+        send("resize", """{"px":-5}""")
+        assertEquals(refused(2, "bad arguments"), send("resize", """{"px":"300"}""", id = 2))
         assertEquals(listOf("close"), host.calls)
         assertEquals(listOf(300, 0), heights)
     }
 
-    @Test fun nowPlayingAnswersJson() {
-        assertEquals("""{"playing":true}""", bridge.nowPlaying())
+    @Test fun nowPlayingAnswersItsValue() {
+        assertEquals(ok(7, """{"playing":true}"""), send("nowPlaying", id = 7))
+    }
+
+    @Test fun anUnknownCallIsNotInThisShelf() {
+        assertEquals(refused(3, "not in this Shelf"), send("deleteEverything", id = 3))
+        assertEquals(refused(4, "not in this Shelf"), bridge.handle("""{"id":4}"""))
+    }
+
+    /** Without JSON, or without an id to answer to, there's no one to reply to: dropped. */
+    @Test fun malformedMessagesAreDropped() {
+        listOf(null, "", "nope", "[1]", "3", """{"call":"play","args":{"ids":[1]}}""", """{"id":null,"call":"close"}""",
+            """{"id":{"x":1},"call":"close"}""").forEach { assertNull(it, bridge.handle(it)) }
+        assertEquals(emptyList<String>(), host.calls)
+    }
+
+    @Test fun aStringIdIsAnsweredAsIs() {
+        assertEquals(Json.parseToJsonElement("""{"id":"a1","ok":true,"value":null}"""), bridge.handle("""{"id":"a1","call":"close"}"""))
     }
 
     @Test fun twentyCallsASecondAtMost() {
-        repeat(25) { bridge.message("m$it") }
+        repeat(25) { send("message", """{"text":"m$it"}""") }
         assertEquals(20, host.calls.size)
+        assertEquals(refused(99, "too many calls"), send("nowPlaying", id = 99))
         now += 1001
-        bridge.message("later")
+        send("message", """{"text":"later"}""")
         assertEquals("message later", host.calls.last())
     }
 
-    @Test fun anActionThatThrowsDoesNotReachThePage() {
+    @Test fun anActionThatThrowsIsRefusedNotThrown() {
         val b = ShelfHostBridge(object : ShelfHostActions by host {
             override fun nowPlaying(): JsonObject = error("boom")
-            override fun message(text: String) = error("boom")
-        }, clock = { now }, post = { it() })
-        assertEquals("{}", b.nowPlaying())
-        b.message("hi") // no exception
+        }, clock = { now })
+        assertEquals(refused(1, "failed"), b.handle("""{"id":1,"call":"nowPlaying"}"""))
     }
 
-    @Test fun emitJsEscapesQuotes() {
-        val js = emitJs("song", buildJsonObject { put("title", "He said \"hi\"</script> ") })
-        assertTrue(js, js.startsWith("window.shelfHost&&shelfHost.emit(\"song\","))
-        assertTrue(js, js.contains("""He said \"hi\""""))
-        assertFalse(js, js.contains(" "))
-        assertTrue(js, js.contains("\\u2028"))
-        // The event name can't break out of its string either.
-        assertTrue(emitJs("a\"b", JsonObject(emptyMap())).contains("\"a\\\"b\""))
+    @Test fun eventsGoAsEventAndData() {
+        val m = Json.parseToJsonElement(eventMessage("song", buildJsonObject { put("title", "He said \"hi\"") })).jsonObject
+        assertEquals("song", m["event"]!!.jsonPrimitive.content)
+        assertEquals("He said \"hi\"", m["data"]!!.jsonObject["title"]!!.jsonPrimitive.content)
     }
 
     @Test fun nowPlayingSnapshot() {
@@ -177,8 +188,8 @@ class ShelfHostBridgeTest {
         assertEquals(buildJsonObject { put("album", 3) }, j["from"])
         assertEquals("Kitchen", j["device"]!!.jsonPrimitive.content)
         val idle = nowPlayingJson(PlayerUi(), null)
-        assertEquals("null", idle["song"].toString())
-        assertEquals("null", idle["from"].toString())
+        assertEquals(JsonNull, idle["song"])
+        assertEquals(JsonNull, idle["from"])
     }
 
     @Test fun fromReadsTheRoute() {

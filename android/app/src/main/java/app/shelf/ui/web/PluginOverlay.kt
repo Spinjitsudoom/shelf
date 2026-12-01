@@ -50,30 +50,37 @@ fun PluginOverlay(server: String, token: String?, plugin: String, page: String, 
     val events = LocalPluginFrames.current?.events
     val colors = Shelf.colors
     var layer by remember { mutableStateOf<OverlayLayer?>(null) }
-    var loaded by remember { mutableIntStateOf(0) }
+    var hello by remember { mutableIntStateOf(0) }
+    if (!remember { framesSupported() }) {
+        // Too old to keep the page sealed: no overlay, just a word on why.
+        LaunchedEffect(plugin, page) { current.message(UPDATE_WEBVIEW); done() }
+        return
+    }
     BackHandler { done() }
     LaunchedEffect(plugin, page) { delay(OVERLAY_LIMIT_MS); done() }
     DisposableEffect(plugin, page) {
         val content = view.rootView.findViewById<ViewGroup>(android.R.id.content)
         val top = ViewCompat.getRootWindowInsets(view)?.getInsets(WindowInsetsCompat.Type.statusBars())?.top ?: 0
-        // shelf.close() from the page ends it, like ✕.
-        val bridge = ShelfHostBridge(object : ShelfHostActions by ForwardingHost({ current }) { override fun close() = done() })
-        val l = OverlayLayer(view.context, server, token, plugin, page, bridge, top, onLoaded = { loaded++ }) { done() }
+        // shelf.close() from the page (and overlay-done, which the host page turns into close) ends it, like ✕.
+        val bridge = ShelfHostBridge(object : ShelfHostActions by ForwardingHost({ current }) { override fun close() = done() },
+            onHello = { hello++ })
+        val l = OverlayLayer(view.context, server, token, plugin, page, bridge, top) { done() }
         content?.addView(l, ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
         layer = l
         onDispose { layer = null; l.fadeAway() }
     }
-    LaunchedEffect(layer, loaded, colors) { if (loaded > 0) layer?.emit(emitJs("theme", themeJson(colors))) }
+    LaunchedEffect(layer, hello, colors) { if (hello > 0) layer?.emit("theme", themeJson(colors)) }
     LaunchedEffect(layer, events) {
         val l = layer ?: return@LaunchedEffect
-        events?.collect { e -> l.emit(emitJs(e.event, e.data)) }
+        events?.collect { e -> l.emit(e.event, e.data) }
     }
 }
 
 @SuppressLint("ViewConstructor")
 private class OverlayLayer(ctx: Context, server: String, token: String?, plugin: String, page: String, bridge: ShelfHostBridge,
-                           statusBar: Int, onLoaded: () -> Unit, private val onDone: () -> Unit) : FrameLayout(ctx) {
+                           statusBar: Int, private val onDone: () -> Unit) : FrameLayout(ctx) {
     private val web: WebView
+    private var link: FrameLink? = null
     private var gone = false
 
     init {
@@ -84,8 +91,8 @@ private class OverlayLayer(ctx: Context, server: String, token: String?, plugin:
             override fun dispatchTouchEvent(ev: MotionEvent) = false
         }.apply {
             isFocusable = false
-            sealFrame(this, server, token, plugin, bridge, onLoaded)
-            loadUrl(frameUrl(server, plugin, page, "overlay", null))
+            link = sealFrame(this, server, token, plugin, bridge)
+            if (link != null) loadUrl(frameUrl(server, plugin, page, "overlay", null))
         }
         addView(web, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
 
@@ -107,8 +114,8 @@ private class OverlayLayer(ctx: Context, server: String, token: String?, plugin:
         })
     }
 
-    /** Hand the frame host page an event (a script from [emitJs]). */
-    fun emit(js: String) { if (!gone) web.evaluateJavascript(js, null) }
+    /** Hand the frame host page an event (song, state, theme). */
+    fun emit(event: String, data: kotlinx.serialization.json.JsonObject) { if (!gone) link?.emit(event, data) }
 
     /** Fade out, then leave and free the WebView. Touches still go through while it fades. */
     fun fadeAway() {
