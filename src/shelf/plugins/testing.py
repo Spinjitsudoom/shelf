@@ -19,8 +19,10 @@ import sys
 import time
 from pathlib import Path
 
-from . import Plugin, manifest as manifests
-from .context import Context, Response
+from collections.abc import Iterable
+
+from . import PERMISSIONS, Plugin, manifest as manifests
+from .context import Context, Response, refuse
 
 
 def song(id: int, title: str, artist: str, album: str = "Album", album_id: int = 1, duration: float = 200.0, genre: str = "") -> dict:
@@ -175,19 +177,41 @@ class FakeHttp:
         return self.request("POST", url, json=json, data=data, headers=headers)
 
 
+class _GuardedHttp:
+    """FakeHttp that refuses like the real one when the plugin may not use the network."""
+
+    def __init__(self, inner: FakeHttp, allowed: bool, plugin: str):
+        self._inner, self._allowed, self._plugin = inner, allowed, plugin
+        self.answers, self.requests = inner.answers, inner.requests
+
+    def request(self, method, url, json=None, data=None, headers=None):
+        if not self._allowed:
+            raise refuse(self._plugin, "network")
+        return self._inner.request(method, url, json=json, data=data, headers=headers)
+
+    def get(self, url, headers=None):
+        return self.request("GET", url, headers=headers)
+
+    def post(self, url, json=None, data=None, headers=None):
+        return self.request("POST", url, json=json, data=data, headers=headers)
+
+
 def fake_context(settings: dict | None = None, server_settings: dict | None = None, songs: list[dict] | None = None,
                  plays: list[dict] | None = None, user: dict | None = {"id": 1, "name": "tester"}, answers: dict | None = None,
-                 plugin: LoadedPlugin | None = None, now: float | None = None, files: Path | None = None) -> Context:
-    """A ctx for tests. With `plugin`, missing settings get the plugin's defaults."""
+                 plugin: LoadedPlugin | None = None, now: float | None = None, files: Path | None = None,
+                 permissions: Iterable[str] | None = None) -> Context:
+    """A ctx for tests. With `plugin`, missing settings get the plugin's defaults. `permissions` is
+    what the plugin may do (None: everything); ctx.library, ctx.actions and ctx.http refuse the rest."""
     if plugin is not None:
         settings = manifests.clean(plugin.manifest.settings, settings or {})
         server_settings = manifests.clean(plugin.manifest.server_settings, server_settings or {})
     state = _MemoryState()
     done = FakeActions()
     ctx = Context("test", user, settings or {}, server_settings or {}, state, files or Path("."),
-                  FakeLibrary(songs or [], plays or []), done)
+                  FakeLibrary(songs or [], plays or []), done,
+                  permissions=PERMISSIONS if permissions is None else frozenset(permissions))
     ctx.done = done  # what it did: messages, playlists made, songs liked
-    ctx.http = FakeHttp(answers)
+    ctx.http = _GuardedHttp(FakeHttp(answers), "network" in ctx.permissions, ctx.plugin)
     ctx.random = random.Random(0)
     if now is not None:
         ctx.now = now

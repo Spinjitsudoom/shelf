@@ -4466,7 +4466,7 @@ def create_app(cfg: Config, start_scanner: bool = True) -> FastAPI:
             answer = plugin_host.call(pid, hook, plugin_host.context(pid, user_id), thing, limit=15, raise_errors=True)
         except PluginFailed as e:
             raise HTTPException(502, f"The plugin didn't answer: {e}")
-        return plugin_seams.action_answer(plugin_lib, answer)
+        return plugin_seams.action_answer(plugin_lib, answer, plugin_host.context(pid, user_id).permissions)
 
     def _match(pattern: str, path: str) -> dict | None:
         names = re.findall(r"\{(\w+)\}", pattern)

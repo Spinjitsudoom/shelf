@@ -355,21 +355,23 @@ def screen_kinds(host: Host, user_id: int) -> list[str]:
     return sorted({hook.name for _, hook in host.hooks("screen_opened", user_id)})
 
 
-def screen_answer(host: Host, user_id: int, on: str, item: dict) -> dict:
+def screen_answer(host: Host, user_id: int, on: str, item: dict, perms: frozenset[str] | None = None) -> dict:
     """Ask this person's plugins about the page they just opened, side by side: the first overlay
     answered, as {"plugin", "overlay"}, or {}. A plugin that fails or is slow just plays nothing."""
     hooks = [(it, h) for it, h in host.hooks("screen_opened", user_id) if h.name == on]
-    answers = _all(host, [(it.id, h, host.context(it.id, user_id), item) for it, h in hooks])
-    for (it, _), a in zip(hooks, answers):
-        page = _page(a.get("overlay")) if isinstance(a, dict) else None
+    ctxs = [host.context(it.id, user_id) for it, _ in hooks]
+    answers = _all(host, [(it.id, h, c, item) for (it, h), c in zip(hooks, ctxs)])
+    for (it, _), c, a in zip(hooks, ctxs, answers):
+        allowed = c.permissions if perms is None else perms   # perms: None means each plugin's own
+        page = _page(a.get("overlay")) if isinstance(a, dict) and "overlay" in allowed else None
         if page:
             return {"plugin": it.id, "overlay": page}
     return {}
 
 
-def action_answer(library, answer) -> dict:
+def action_answer(library, answer, perms: frozenset[str] | None = None) -> dict:
     """A menu action's answer, made safe for the apps: a message, a page, songs to play, a screen
-    to open and a page to play over it (an overlay)."""
+    to open and a page to play over it (an overlay, dropped unless `perms` has "overlay"; None means all)."""
     if not isinstance(answer, dict):
         return {}
     out = {}
@@ -377,7 +379,7 @@ def action_answer(library, answer) -> dict:
         out["message"] = _text(answer["message"], 500)
     if _page(answer.get("page")):
         out["page"] = _page(answer["page"])
-    if _page(answer.get("overlay")):
+    if _page(answer.get("overlay")) and (perms is None or "overlay" in perms):
         out["overlay"] = _page(answer["overlay"])
     if _open(answer.get("open")):
         out["open"] = answer["open"]

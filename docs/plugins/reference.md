@@ -120,7 +120,7 @@ A cover picture: where to download it, or the image itself.
 
 What a hook gets: ctx.user ({"id", "name"} or None in server parts), ctx.settings,
 ctx.server_settings, ctx.store, ctx.shared_store, ctx.files, ctx.library, ctx.actions,
-ctx.http, ctx.log, ctx.now, ctx.random.
+ctx.http, ctx.log, ctx.now, ctx.random, ctx.permissions (what it may do) and ctx.toolkit.
 
 ### `ctx.library`
 
@@ -157,6 +157,10 @@ person (a user id, usually ctx.user["id"]) since a time. At most `limit` (20,000
 #### `ctx.library.likes()`
 
 This person's Favourites, newest first.
+
+#### `ctx.library.playlist_for(*args, **kwargs)`
+
+One playlist as this person may see it (needs "history").
 
 #### `ctx.library.playlists()`
 
@@ -283,9 +287,10 @@ ctx.actions did in `ctx.done` (messages, playlists, added, liked). `ctx.lines` i
 
 A plugin's folder, loaded as Shelf would (its manifest checked).
 
-### `fake_context(settings: 'dict | None' = None, server_settings: 'dict | None' = None, songs: 'list[dict] | None' = None, plays: 'list[dict] | None' = None, user: 'dict | None' = {'id': 1, 'name': 'tester'}, answers: 'dict | None' = None, plugin: 'LoadedPlugin | None' = None, now: 'float | None' = None, files: 'Path | None' = None)`
+### `fake_context(settings: 'dict | None' = None, server_settings: 'dict | None' = None, songs: 'list[dict] | None' = None, plays: 'list[dict] | None' = None, user: 'dict | None' = {'id': 1, 'name': 'tester'}, answers: 'dict | None' = None, plugin: 'LoadedPlugin | None' = None, now: 'float | None' = None, files: 'Path | None' = None, permissions: 'Iterable[str] | None' = None)`
 
-A ctx for tests. With `plugin`, missing settings get the plugin's defaults.
+A ctx for tests. With `plugin`, missing settings get the plugin's defaults. `permissions` is
+what the plugin may do (None: everything); ctx.library, ctx.actions and ctx.http refuse the rest.
 
 ### `song(id: 'int', title: 'str', artist: 'str', album: 'str' = 'Album', album_id: 'int' = 1, duration: 'float' = 200.0, genre: 'str' = '')`
 

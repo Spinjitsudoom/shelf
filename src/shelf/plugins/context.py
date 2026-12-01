@@ -15,6 +15,12 @@ import urllib.request
 from pathlib import Path
 from typing import Protocol
 
+from . import PERMISSIONS, TOOLKIT
+
+
+def refuse(plugin: str, name: str) -> PermissionError:
+    return PermissionError(f'{plugin} needs the "{name}" permission: add it to plugin.toml')
+
 
 class Library(Protocol):
     """Read access to the music, as plain data (songs as the apps get them)."""
@@ -96,10 +102,13 @@ class Http:
     """A small web client with a time limit. Errors from the server come back as a Response with
     their status; no connection raises OSError."""
 
-    def __init__(self, timeout: float = 10.0, user_agent: str = "Shelf plugin"):
+    def __init__(self, timeout: float = 10.0, user_agent: str = "Shelf plugin", allowed: bool = True, plugin: str = ""):
         self.timeout, self.user_agent = timeout, user_agent
+        self._allowed, self._plugin = allowed, plugin
 
     def request(self, method: str, url: str, json=None, data: bytes | None = None, headers: dict | None = None) -> Response:
+        if not self._allowed:
+            raise refuse(self._plugin, "network")
         if not str(url).startswith(("http://", "https://")):
             raise ValueError("Only http and https addresses")
         h = {"User-Agent": self.user_agent, **(headers or {})}
@@ -137,28 +146,47 @@ class Log:
 class _PersonLibrary:
     """The library, with this person's plays, likes and playlists filled in."""
 
-    def __init__(self, library: Library, user_id: int | None):
+    def __init__(self, library: Library, user_id: int | None, permissions: frozenset[str] = frozenset(PERMISSIONS),
+                 plugin: str = ""):
         self._lib, self._user = library, user_id
+        self._perms, self._plugin = permissions, plugin
+
+    def _need_perm(self, name: str) -> None:
+        if name not in self._perms:
+            raise refuse(self._plugin, name)
 
     def __getattr__(self, name):
         return getattr(self._lib, name)
 
+    def playlist_for(self, *args, **kwargs):
+        """One playlist as this person may see it (needs "history")."""
+        self._need_perm("history")
+        return self._lib.playlist_for(*args, **kwargs)
+
     def plays(self, since: float | None = None, limit: int = 1000) -> list[dict]:
         """This person's plays, newest first: [{"song", "at"}] (at: seconds since 1970)."""
+        self._need_perm("history")
         return self._lib.plays(self._user, since, limit) if self._user else []
 
     def likes(self) -> list[dict]:
         """This person's Favourites, newest first."""
+        self._need_perm("history")
         return self._lib.likes(self._user) if self._user else []
 
     def playlists(self) -> list[dict]:
         """This person's own playlists."""
+        self._need_perm("history")
         return self._lib.playlists(self._user) if self._user else []
 
 
 class _PersonActions:
-    def __init__(self, actions: Actions | None, user_id: int | None, plugin: str = ""):
-        self._actions, self._user, self._plugin = actions, user_id, plugin
+    def __init__(self, actions: Actions | None, user_id: int | None, plugin: str = "",
+                 permissions: frozenset[str] = frozenset(PERMISSIONS)):
+        self._actions, self._user, self._plugin, self._perms = actions, user_id, plugin, permissions
+
+    def _need_perm(self, name: str) -> None:
+        if name not in self._perms:
+            raise refuse(self._plugin, name)
 
     def _need(self):
         if self._actions is None or self._user is None:
@@ -166,16 +194,19 @@ class _PersonActions:
 
     def make_playlist(self, name: str, song_ids: list[int]) -> dict:
         """A new playlist of this person's, with these songs."""
+        self._need_perm("my_music")
         self._need()
         return self._actions.make_playlist(self._user, name, song_ids)
 
     def add_to_playlist(self, playlist_id: int, song_ids: list[int]) -> dict:
         """Songs added to the end of one of this person's playlists."""
+        self._need_perm("my_music")
         self._need()
         return self._actions.add_to_playlist(self._user, playlist_id, song_ids)
 
     def like(self, song_id: int) -> None:
         """The song added to this person's Favourites."""
+        self._need_perm("my_music")
         self._need()
         self._actions.like(self._user, song_id)
 
@@ -190,6 +221,7 @@ class _PersonActions:
         parent.postMessage("shelf:overlay-done", "*"). Shelf plays at most one a minute."""
         if not isinstance(page, str) or ".." in page:
             raise ValueError("An overlay is one of the plugin's own pages")
+        self._need_perm("overlay")
         self._need()
         self._actions.overlay(self._user, self._plugin, page.lstrip("/") or "index.html")
 
@@ -197,11 +229,14 @@ class _PersonActions:
 class Context:
     """What a hook gets: ctx.user ({"id", "name"} or None in server parts), ctx.settings,
     ctx.server_settings, ctx.store, ctx.shared_store, ctx.files, ctx.library, ctx.actions,
-    ctx.http, ctx.log, ctx.now, ctx.random."""
+    ctx.http, ctx.log, ctx.now, ctx.random, ctx.permissions (what it may do) and ctx.toolkit."""
 
     def __init__(self, plugin: str, user: dict | None, settings: dict, server_settings: dict, state, files: Path,
-                 library: Library, actions: Actions | None):
+                 library: Library, actions: Actions | None,
+                 permissions: frozenset[str] = frozenset(PERMISSIONS), toolkit: str = TOOLKIT):
         self.plugin = plugin
+        self.permissions = frozenset(permissions)
+        self.toolkit = toolkit
         self.user = user
         self.settings = dict(settings)
         self.server_settings = dict(server_settings)
@@ -209,9 +244,9 @@ class Context:
         self.store = Store(state, plugin, uid or 0)
         self.shared_store = Store(state, plugin, 0)
         self.files = files
-        self.library = _PersonLibrary(library, uid)
-        self.actions = _PersonActions(actions, uid, plugin)
-        self.http = Http()
+        self.library = _PersonLibrary(library, uid, self.permissions, plugin)
+        self.actions = _PersonActions(actions, uid, plugin, self.permissions)
+        self.http = Http(allowed="network" in self.permissions, plugin=plugin)
         self.log = Log(state, plugin)
         self.now = time.time()
         self.random = _random.Random()

@@ -94,3 +94,79 @@ def test_forget_clears_grants(tmp_path):
     s.grant("p", 1, ["network"])
     s.forget("p")
     assert s.granted("p", 1) is None
+
+
+# ---- Task 3: ctx refuses what a plugin wasn't allowed ----
+
+from shelf.plugins.testing import fake_context, song as make_song
+import shelf.plugins
+from test_plugins_seams import install, login
+
+
+def test_http_needs_network():
+    ctx = fake_context(permissions=[])
+    with pytest.raises(PermissionError, match='needs the "network" permission'):
+        ctx.http.get("https://example.com")
+    with pytest.raises(PermissionError, match='test needs the "network" permission: add it to plugin.toml'):
+        ctx.http.post("https://example.com", json={})
+    assert fake_context(permissions=["network"], answers={"https://e": (200, "ok")}).http.get("https://e/x").status == 200
+
+
+def test_history_guarded():
+    plays = [{"song": make_song(1, "A", "B"), "at": 5.0}]
+    ctx = fake_context(permissions=[], plays=plays)
+    for call in (ctx.library.plays, ctx.library.likes, ctx.library.playlists, lambda: ctx.library.playlist_for(1, 1)):
+        with pytest.raises(PermissionError, match='needs the "history" permission'):
+            call()
+    assert fake_context(permissions=["history"], plays=plays).library.plays()
+
+
+def test_my_music_guarded():
+    ctx = fake_context(permissions=["history"])
+    for call in (lambda: ctx.actions.make_playlist("x", [1]), lambda: ctx.actions.add_to_playlist(1, [1]),
+                 lambda: ctx.actions.like(1)):
+        with pytest.raises(PermissionError, match='needs the "my_music" permission'):
+            call()
+    ok = fake_context(permissions=["my_music"])
+    ok.actions.like(1)
+    assert ok.done.liked
+
+
+def test_overlay_guarded():
+    with pytest.raises(PermissionError, match='needs the "overlay" permission'):
+        fake_context(permissions=[]).actions.overlay("o.html")
+    fake_context(permissions=["overlay"]).actions.overlay("o.html")
+
+
+def test_reading_songs_is_free():
+    ctx = fake_context(permissions=[], songs=[make_song(1, "A", "B")])
+    assert ctx.library.songs() and ctx.library.song(1) and ctx.library.search("A")
+    ctx.actions.message("hi")
+
+
+def test_ctx_toolkit():
+    assert fake_context().toolkit == shelf.plugins.TOOLKIT
+    assert fake_context().permissions == frozenset(PERMISSIONS)
+
+
+OVERLAY = '''
+from shelf.plugins import Plugin
+plugin = Plugin()
+
+@plugin.screen_opened(on="playlist")
+def playlist(ctx, item):
+    return {"overlay": "o.html"}
+'''
+
+
+def test_overlay_answer_dropped_without_permission(client):
+    login(client)
+    host = install(client, "ovl", OVERLAY, people=(1,))
+    folder = client.app.state.cfg.data_dir / "plugins-dev" / "ovl"
+    songs = client.get("/api/tracks/random?limit=2").json()
+    pid = client.post("/api/playlists", json={"name": "N", "trackIds": [s["id"] for s in songs]}).json()["id"]
+    assert client.post("/api/plugin-screens/playlist", json={"id": pid}).json() == {"plugin": "ovl", "overlay": "o.html"}
+    (folder / "plugin.toml").write_text((folder / "plugin.toml").read_text() + 'permissions = []\n')
+    host.reload("ovl")
+    assert host.get("ovl").error is None
+    assert client.post("/api/plugin-screens/playlist", json={"id": pid}).json() == {}

@@ -26,7 +26,7 @@ from concurrent.futures import ThreadPoolExecutor, TimeoutError as FutureTimeout
 from dataclasses import dataclass
 from pathlib import Path
 
-from . import TOOLKIT, Hook, Plugin, manifest as manifests
+from . import TOOLKIT, Hook, Plugin, grants, manifest as manifests
 from .context import Context
 from . import theme as themes
 from .state import State
@@ -246,7 +246,8 @@ class Host:
         files = self.data_dir / "plugin-data" / key
         files.mkdir(parents=True, exist_ok=True)
         return Context(key, user, self._clean(m.settings, mine), self._clean(m.server_settings, server_values),
-                       self.state, files, self.library, self.actions)
+                       self.state, files, self.library, self.actions,
+                       permissions=grants.effective(m, self.state, key, user_id))
 
     @staticmethod
     def _clean(fields, values: dict) -> dict:
