@@ -1,0 +1,263 @@
+"""Sealed plugin pages: signed links, the sandbox header and the bridge script (Part B, task 8)."""
+
+import asyncio
+import time
+import urllib.parse
+
+from fastapi.testclient import TestClient
+
+from shelf.plugins import pagesign
+from test_plugins_seams import TOML, install, login
+
+SECRET = pagesign.key("a session secret")
+NOW = 1_800_000_000.0
+
+PERSONAL = '''
+from shelf.plugins import Plugin
+plugin = Plugin()
+
+@plugin.on("song.played")
+def seen(ctx, song):
+    pass
+'''
+
+INDEX = b"<!doctype html>\n<html lang=en><head><title>Hi</title></head><body><h1>Hello</h1></body></html>"
+BARE = b"<p>bare</p>"
+APP_JS = b"console.log('<head>');\n"
+STYLE = b"body { color: red } /* <html> */\n"
+PNG = b"\x89PNG\r\n\x1a\n" + bytes(range(256))
+SCRIPT = '<script src="http://testserver/js/shelf-page.js"></script>'
+
+
+def pages_plugin(client, id="flip", permissions=None):
+    """A personal plugin with a pages/ folder, on for the server and for admin (user 1)."""
+    host = install(client, id, PERSONAL, people=(1,))
+    folder = host.get(id).folder
+    if permissions is not None:
+        (folder / "plugin.toml").write_text(TOML.format(id=id) + f"permissions = {permissions!r}\n".replace("'", '"'))
+        host.reload(id)
+        assert host.get(id).error is None and not host.get(id).manifest.legacy, host.get(id).error
+    pages = folder / "pages"
+    pages.mkdir(exist_ok=True)
+    (pages / "index.html").write_bytes(INDEX)
+    (pages / "bare.html").write_bytes(BARE)
+    (pages / "app.js").write_bytes(APP_JS)
+    (pages / "style.css").write_bytes(STYLE)
+    (pages / "pic.png").write_bytes(PNG)
+    return host, pages
+
+
+def signed(client, pid, page, user_id=1, now=None):
+    key = pagesign.key(client.app.state.cfg.secret_key)
+    return f"/plugins/{pid}/~{pagesign.sign(key, user_id, pid, time.time() if now is None else now)}/{page}"
+
+
+def raw_get(app, path):
+    """GET a path exactly as written (httpx would tidy up the dot segments first)."""
+    raw = path.encode()
+    scope = {"type": "http", "asgi": {"version": "3.0"}, "http_version": "1.1", "method": "GET",
+             "scheme": "http", "path": urllib.parse.unquote(path), "raw_path": raw, "query_string": b"",
+             "root_path": "", "headers": [(b"host", b"testserver")], "client": ("127.0.0.1", 1234),
+             "server": ("testserver", 80)}
+    status = {}
+
+    async def receive():
+        return {"type": "http.request", "body": b"", "more_body": False}
+
+    async def send(message):
+        if message["type"] == "http.response.start":
+            status["code"] = message["status"]
+            status["csp"] = dict(message["headers"]).get(b"content-security-policy", b"").decode()
+
+    asyncio.run(app(scope, receive, send))
+    return status["code"], status["csp"]
+
+
+# ---- the signature ----
+
+def test_sign_check_roundtrip():
+    sig = pagesign.sign(SECRET, 7, "flip", NOW)
+    assert pagesign.check(SECRET, sig, "flip", NOW) == 7
+    assert pagesign.check(SECRET, sig, "flip", NOW + 3599) == 7
+    assert all(c.isalnum() or c in "-_." for c in sig)
+    assert urllib.parse.quote(sig, safe="") == sig
+
+
+def test_expired():
+    sig = pagesign.sign(SECRET, 7, "flip", NOW)
+    assert pagesign.check(SECRET, sig, "flip", NOW + 3601) is None
+    assert pagesign.check(SECRET, pagesign.sign(SECRET, 7, "flip", NOW, ttl=10), "flip", NOW + 11) is None
+
+
+def test_wrong_plugin():
+    sig = pagesign.sign(SECRET, 7, "flip", NOW)
+    assert pagesign.check(SECRET, sig, "flip-side", NOW) is None
+    assert pagesign.check(SECRET, sig, "", NOW) is None
+    assert pagesign.check(pagesign.key("another server"), sig, "flip", NOW) is None
+
+
+def test_tampered():
+    sig = pagesign.sign(SECRET, 7, "flip", NOW)
+    head, mac = sig.split(".")
+    # another person, or a later expiry, with the same mac
+    for payload in ("8." + str(int(NOW) + 3600), "7." + str(int(NOW) + 99999)):
+        forged = pagesign._b64(payload.encode()) + "." + mac
+        assert pagesign.check(SECRET, forged, "flip", NOW) is None
+    flipped = mac[:-1] + ("A" if mac[-1] != "A" else "B")
+    assert pagesign.check(SECRET, f"{head}.{flipped}", "flip", NOW) is None
+    # malformed input is refused, never raised on
+    for bad in ("", ".", "..", "abc", f"{head}.", f".{mac}", f"{head}.{mac}.x", f"{head}={mac}", "é.ü", "\x00",
+                f"{head}.{mac}\n", pagesign._b64(b"7.x") + "." + mac, pagesign._b64(b"-7.9") + "." + mac,
+                pagesign._b64("٧.9".encode()) + "." + mac, "A" * 5000, None, 7):
+        assert pagesign.check(SECRET, bad, "flip", NOW) is None, bad
+
+
+# ---- the page address ----
+
+def test_page_needs_cookie_or_sig(client):
+    login(client)
+    pages_plugin(client)
+    anon = TestClient(client.app)
+    assert anon.get("/plugins/flip/index.html", follow_redirects=False).status_code == 401
+    r = anon.get(signed(client, "flip", "index.html"))
+    assert r.status_code == 200 and "Hello" in r.text
+    # relative links inside the page load under the same signed prefix
+    assert anon.get(signed(client, "flip", "app.js")).content == APP_JS
+
+
+def test_old_address_redirects_to_signed(client):
+    login(client)
+    pages_plugin(client)
+    r = client.get("/plugins/flip/index.html?x=1", follow_redirects=False)
+    assert r.status_code == 307
+    to = r.headers["location"]
+    assert to.startswith("/plugins/flip/~") and "/~" in to and to.endswith("/index.html?x=1")
+    sig = to.split("/")[3][1:]
+    assert pagesign.check(pagesign.key(client.app.state.cfg.secret_key), sig, "flip", time.time()) == 1
+    # followed, the signed page needs no cookie
+    assert TestClient(client.app).get(to).text.count("Hello") == 1
+    assert client.get("/plugins/flip/").url.path.endswith("/index.html")
+    assert client.get("/plugins/flip/nope.html", follow_redirects=False).status_code == 404
+
+
+def test_tilde_files_are_never_signatures(client):
+    login(client)
+    _, pages = pages_plugin(client)
+    (pages / "~notes.html").write_text("<p>notes</p>")
+    (pages / "~dir").mkdir()
+    (pages / "~dir" / "a.html").write_text("<p>in a folder</p>")
+    assert "notes" in client.get("/plugins/flip/~notes.html").text
+    assert "in a folder" in TestClient(client.app).get(signed(client, "flip", "~dir/a.html")).text
+    # a ~ first segment is always read as a signature, never as a file
+    assert client.get("/plugins/flip/~dir/a.html", follow_redirects=False).status_code == 403
+
+
+def test_path_tricks(client):
+    login(client)
+    _, pages = pages_plugin(client)
+    folder = pages.parent
+    (pages / "out").symlink_to(folder / "plugin.py")
+    (pages / "outdir").symlink_to(folder)
+    (pages / "inside.html").symlink_to(pages / "bare.html")
+    anon = TestClient(client.app)
+    base = signed(client, "flip", "")
+    for bad in ("../plugin.py", "../../flip/plugin.py", "%2e%2e/plugin.toml", "..%2Fplugin.toml", "%2E%2E%2Fplugin.py",
+                "/etc/passwd", "%2Fetc%2Fpasswd", "out", "outdir/plugin.py", "pages", "%00", "nope.html"):
+        # refused by the signed route itself (its refusals are sealed), not by something after it
+        assert raw_get(client.app, base + bad) == (404, "sandbox"), bad
+        assert anon.get(base + bad).status_code in (401, 404), bad  # tidied by httpx: never served
+    code, csp = raw_get(client.app, base + "inside.html")  # a link that stays inside is fine
+    assert code == 200 and csp.startswith("sandbox allow-scripts")
+    assert anon.get(base + "//etc/passwd").status_code == 404
+
+
+def test_only_html_injected(client):
+    login(client)
+    pages_plugin(client)
+    anon = TestClient(client.app)
+    for page, body in (("app.js", APP_JS), ("style.css", STYLE), ("pic.png", PNG)):
+        assert anon.get(signed(client, "flip", page)).content == body, page
+    index = anon.get(signed(client, "flip", "index.html"))
+    assert index.text.count("/js/shelf-page.js") == 1
+    assert f"<head>{SCRIPT}<title>" in index.text
+    assert index.content == INDEX.replace(b"<head>", b"<head>" + SCRIPT.encode())
+    assert index.headers["cache-control"] == "no-store"
+    bare = anon.get(signed(client, "flip", "bare.html"))
+    assert bare.text == SCRIPT + "<p>bare</p>"
+
+
+def test_injection_places():
+    tag = b"<script src=x></script>"
+    assert pagesign.inject(b"<HTML><HEAD lang=en><title>", tag) == b"<HTML><HEAD lang=en>" + tag + b"<title>"
+    assert pagesign.inject(b"<html lang=en><body><header>", tag) == b"<html lang=en>" + tag + b"<body><header>"
+    assert pagesign.inject(b"<!DOCTYPE html>\n<p>x", tag) == b"<!DOCTYPE html>\n" + tag + b"<p>x"
+    assert pagesign.inject(b"\xef\xbb\xbf<p>x", tag) == b"\xef\xbb\xbf" + tag + b"<p>x"
+    assert pagesign.inject(b"", tag) == tag
+    assert pagesign.inject(b"<head><head>", tag).count(tag) == 1
+
+
+def test_csp_sandbox_every_response(client):
+    login(client)
+    pages_plugin(client, "quiet", permissions=[])
+    pages_plugin(client, "loud", permissions=["network"])
+    anon = TestClient(client.app)
+    for page in ("index.html", "app.js", "pic.png"):
+        csp = anon.get(signed(client, "quiet", page)).headers["content-security-policy"]
+        assert csp.startswith("sandbox allow-scripts"), page
+        assert "connect-src 'none'" in csp and "https:" not in csp
+        assert "script-src http://testserver/js/shelf-page.js http://testserver/plugins/quiet/ 'unsafe-inline'" in csp
+        loud = anon.get(signed(client, "loud", page)).headers["content-security-policy"]
+        assert loud.startswith("sandbox allow-scripts") and "connect-src https:" in loud, page
+    # refusals are sealed too
+    assert anon.get(signed(client, "quiet", "nope.html")).headers["content-security-policy"].startswith("sandbox")
+    assert client.get("/js/shelf-page.js").status_code == 200
+    assert anon.get("/js/shelf-page.js").text.count('version: "1.4"') == 1
+
+
+def test_csp_builder():
+    quiet = pagesign.csp("https://music.example", "flip", network=False)
+    assert quiet == ("sandbox allow-scripts; default-src 'none'; "
+                     "script-src https://music.example/js/shelf-page.js https://music.example/plugins/flip/ 'unsafe-inline'; "
+                     "style-src https://music.example/plugins/flip/ 'unsafe-inline'; "
+                     "img-src https://music.example/plugins/flip/ https://music.example/api/plugin-covers/ data: blob:; "
+                     "media-src https://music.example/plugins/flip/ https://music.example/api/plugin-covers/ data: blob:; "
+                     "font-src https://music.example/plugins/flip/ data:; connect-src 'none'")
+    loud = pagesign.csp("https://music.example", "flip", network=True)
+    for part in ("img-src", "media-src", "font-src"):
+        assert next(d for d in loud.split("; ") if d.startswith(part)).endswith(" https:")
+    assert "connect-src https:" in loud
+    assert pagesign.origin("http", "localhost:8080") == "http://localhost:8080"
+    assert pagesign.origin("https", "[::1]:443") == "https://[::1]:443"
+    for scheme, host in (("http", "a; script-src *"), ("http", "a b"), ("javascript", "a"), ("http", ""), ("http", "a/b")):
+        assert pagesign.origin(scheme, host) is None, host
+
+
+def test_expired_sig_403(client):
+    login(client)
+    pages_plugin(client)
+    anon = TestClient(client.app)
+    old = signed(client, "flip", "app.js", now=time.time() - 3601)
+    assert anon.get(old).status_code == 403
+    assert client.get(old).status_code == 403  # the cookie doesn't rescue an old link
+    assert anon.get(signed(client, "flip", "app.js")).status_code == 200
+    # a link for one plugin opens no other
+    _, pages = pages_plugin(client, "other")
+    sig = signed(client, "flip", "app.js").split("/")[3]
+    assert anon.get(f"/plugins/other/{sig}/app.js").status_code == 403
+
+
+def test_signed_link_stops_when_plugin_goes_off(client):
+    login(client)
+    client.post("/api/users", json={"username": "sam", "password": "sam-pass"})
+    host, _ = pages_plugin(client)
+    anon = TestClient(client.app)
+    link = signed(client, "flip", "app.js")
+    assert anon.get(link).status_code == 200
+    assert anon.get(signed(client, "flip", "app.js", user_id=2)).status_code == 404  # sam never turned it on
+    assert anon.get(signed(client, "flip", "app.js", user_id=99)).status_code == 404  # no such person
+    host.state.set_person("flip", 1, on=False)
+    assert anon.get(link).status_code == 404
+    host.state.set_person("flip", 1, on=True)
+    assert anon.get(link).status_code == 200
+    host.state.set_server("flip", on=False)
+    assert anon.get(link).status_code == 404
