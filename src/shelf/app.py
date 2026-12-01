@@ -4824,10 +4824,10 @@ def create_app(cfg: Config, start_scanner: bool = True) -> FastAPI:
         """Fonts and images a theme.css points at: only files inside <plugin>/theme/."""
         item = _theme_item(pid, request)
         root = (item.folder / "theme").resolve()
-        target = (root / urllib.parse.unquote(path)).resolve()
+        target = (root / path).resolve()
         if not path or not target.is_relative_to(root) or not target.is_file():
             raise HTTPException(404, "No such file")
-        return FileResponse(target, headers={"Content-Security-Policy": "sandbox"})
+        return FileResponse(target, headers={"Content-Security-Policy": "sandbox", "X-Content-Type-Options": "nosniff"})
 
     @app.get("/plugins/{pid}/{path:path}")
     def plugin_page(pid: str, path: str, request: Request):

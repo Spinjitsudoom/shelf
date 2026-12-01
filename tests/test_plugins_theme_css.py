@@ -71,3 +71,24 @@ def test_routes_serve_cleaned_css_and_theme_files(client):
         assert client.get(f"/plugins/sunset/theme/{path}").status_code == 404, path
     client.cookies.clear()
     assert client.get("/plugins/sunset/theme/bg.png").status_code == 401
+
+
+def test_unquoted_url_is_not_scanned_like_css():
+    for css in ('.a{background:url(theme/x/*)} .b{background:url(https://evil/*/)}',
+                ".a{background:url(theme/a')}.b{background:url(https://evil/x)}/*'*/"):
+        assert "evil" not in clean(css), css
+
+
+def test_var_in_image_functions_blanked():
+    for fn in ("image-set(var(--u) 1x)", "src(var(--u))", "cross-fade(env(x), url(theme/a.png))", "image-set(v\\61r(--u) 1x)"):
+        out = clean(f':root{{--u:"https://evil/x.png"}} .a{{background-image:{fn}}}')
+        assert "var(" not in out.split("}")[1] and "env(" not in out and "v\\61r" not in out, out
+    assert "theme/a.png" in clean('.a{background:image-set(url(theme/a.png) 1x)}')
+
+
+def test_own_path_is_an_allowlist():
+    for bad in ("url(theme/%2e%2e/%2e%2e/%2e%2e/api/me)", 'url("theme/.\\9 ./x")', 'url("theme/a\tb")', "url(theme/./x.png)",
+                "url(theme/a.png?x)", "url(theme/a.png#x)", "url(theme/a b.png)", "url(theme/../x)"):
+        assert clean(f".a{{background:{bad}}}") == '.a{background:url("")}', bad
+    ok = ".a{background:url(theme/fonts/a-1_b.woff2)}"
+    assert clean(ok) == ok

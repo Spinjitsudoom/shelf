@@ -48,12 +48,16 @@ _HEX = re.compile(r"[0-9a-fA-F]{1,6}")
 _IMAGE_FUNCS = ("image-set", "-webkit-image-set", "image", "src", "cross-fade", "-webkit-cross-fade")
 
 
+_OWN = re.compile(r"^theme/(?:[A-Za-z0-9_-][A-Za-z0-9._-]*/)*[A-Za-z0-9_-][A-Za-z0-9._-]*$")
+_STR = r"\"(?:[^\"\\]|\\.)*\"|'(?:[^'\\]|\\.)*'"
+_WS = " \t\n\r\f"
+
+
 def own_path(value: str) -> bool:
-    """A url() value that points into the plugin's theme/ folder (relative to /plugins/<id>/theme.css)."""
+    """A url() value that points into the plugin's theme/ folder (relative to /plugins/<id>/theme.css).
+    An allowlist: plain names only, so no encoding, whitespace, query or dot-segment tricks."""
     v = value.strip()
-    if not v.startswith("theme/") or "\\" in v or re.match(r"^[a-zA-Z][a-zA-Z0-9+.-]*:", v):
-        return False
-    return ".." not in re.split(r"[/?#]", v)
+    return bool(_OWN.match(v)) and not {".", ".."} & set(v.split("/"))
 
 
 def _is_ident_char(c: str) -> bool:
@@ -188,26 +192,38 @@ def clean_css(text: str, own: Callable[[str], bool]) -> str:
             if name == "-moz-binding":
                 i = _statement_end(text, j)
                 continue
-            if j < n and text[j] == "(" and (name == "url" or name == "expression" or name in _IMAGE_FUNCS):
+            if j < n and text[j] == "(" and name == "url":
+                k = j + 1
+                while k < n and text[k] in _WS:
+                    k += 1
+                if k < n and text[k] in "\"'":
+                    end = _close_paren(text, j + 1)
+                    b = text[k:end - 1] if text[end - 1:end] == ")" else text[k:end]
+                    q = _string_end(b, 0)
+                    value = _unescape(b[1:q - 1] if b[q - 1:q] == b[0] else b[1:q])
+                    ok = b[q:].strip() == "" and _url_allowed(value, own)
+                else:
+                    # Unquoted: a browser reads to the first unescaped ')', with no comments or strings inside.
+                    e = k
+                    while e < n and text[e] != ")":
+                        e += 2 if text[e] == "\\" else 1
+                    end = min(e + 1, n)
+                    inner = text[j + 1:e].strip(_WS)
+                    bad = any(ch in "\"'(" or ch in _WS or ord(ch) < 32 or ord(ch) == 127 for ch in inner)
+                    ok = not bad and e < n and _url_allowed(_unescape(inner), own)
+                out.append(text[i:end] if ok else 'url("")')
+                i = end
+            elif j < n and text[j] == "(" and (name == "expression" or name in _IMAGE_FUNCS):
                 end = _close_paren(text, j + 1)
                 body = text[j + 1:end - 1] if end > j + 1 and text[end - 1] == ")" else text[j + 1:end]
-                if name == "expression":
-                    pass  # dropped
-                elif name == "url":
-                    b = body.strip()
-                    if b[:1] in ("\"", "'"):
-                        k = _string_end(b, 0)
-                        value = _unescape(b[1:k - 1] if b[k - 1:k] == b[0] else b[1:k])
-                        ok = b[k:].strip() == "" and _url_allowed(value, own)
-                    else:
-                        ok = _url_allowed(_unescape(b), own)
-                    out.append(text[i:end] if ok else 'url("")')
-                else:
-                    strings = [_unescape(m.group()[1:-1]) for m in re.finditer(r"\"(?:[^\"\\]|\\.)*\"|'(?:[^'\\]|\\.)*'", body)]
-                    if all(_url_allowed(s, own) for s in strings):
-                        out.append(raw + "(" + clean_css(body, own) + ")")
-                    else:
+                if name != "expression":  # expression() is dropped
+                    strings = [_unescape(m.group()[1:-1]) for m in re.finditer(_STR, body)]
+                    bare = re.sub(_STR, "", _unescape(body))
+                    funcs = {f.lower() for f in re.findall(r"([\w-]+)\s*\(", bare)}
+                    if funcs - {"url"} or not all(_url_allowed(x, own) for x in strings):
                         out.append('url("")')
+                    else:
+                        out.append(raw + "(" + clean_css(body, own) + ")")
                 i = end
             else:
                 out.append(raw)
