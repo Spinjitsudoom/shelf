@@ -70,6 +70,17 @@ def shelf_name(sent: str) -> str:
     return name
 
 
+def sealed_origin(headers) -> bool:
+    """The request came from an opaque origin: a sandboxed frame such as a sealed plugin page."""
+    return (headers.get("origin") or "").strip().lower() == "null"
+
+
+def cross_site(request) -> bool:
+    """The browser says another site, or a sealed page, sent this. Apps that aren't browsers send
+    neither header, and the web app's own requests say same-origin."""
+    return sealed_origin(request.headers) or (request.headers.get("sec-fetch-site") or "").strip().lower() == "cross-site"
+
+
 class ProxyAuth:
     def __init__(self, auth, header: str, trusted: list):
         self.auth, self.header, self.trusted = auth, (header or "").strip(), networks(trusted)
@@ -89,8 +100,10 @@ class ProxyAuth:
         return ip is not None and any(ip in n for n in self.trusted)
 
     def user_for(self, request):
-        """The person the proxy says this is, or None."""
-        if not self.on:
+        """The person the proxy says this is, or None. Never for a request another site or a sealed
+        plugin page (Origin: null) set off: the proxy signs the browser in, not the page asking, so an
+        <img>, a form or a sandboxed frame mustn't act as the person through it."""
+        if not self.on or cross_site(request):
             return None
         name = shelf_name(request.headers.get(self.header) or "")
         if not name or not self.from_proxy(request):

@@ -77,7 +77,7 @@ def test_frame_info_404_when_off(client):
     assert client.get("/api/plugin-store/flip/k?shared=1").status_code == 404
     assert client.put("/api/plugin-store/flip/k", json={"value": 2}).status_code == 404
     assert client.post("/api/plugin-grants/flip", json={"approve": []}).status_code == 404
-    assert client.post("/api/plugins/flip/left").status_code == 404
+    assert client.post("/api/plugin-frames/flip/left").status_code == 404
     assert host.state.store_get("flip", 1, "k") == 1  # nothing written after it went off
     # on for them again, but the admin switched it off for the server
     host.state.set_person("flip", 1, on=True)
@@ -226,6 +226,9 @@ def test_origin_null_refused(client):
     assert client.post("/api/plugin-grants/flip", json={"approve": []}, headers=sealed).status_code == 403
     assert client.put("/api/plugin-store/flip/k", json={"value": 1}, headers=sealed).status_code == 403
     assert client.get("/api/albums", headers=sealed).status_code == 403
+    for spelling in ("NULL", " null ", "Null"):
+        assert client.get("/api/albums", headers={"Origin": spelling}).status_code == 403, spelling
+    assert client.get("/rest/ping", params={"u": "admin", "p": "hunter2", "f": "json"}, headers=sealed).status_code == 403
     assert client.post("/api/login", json={"username": "admin", "password": "hunter2"}, headers=sealed).status_code == 403
     assert client.post(f"/api/tracks/{song['id']}/played", headers={"Origin": "http://testserver"}).status_code in (200, 204)
     assert client.post(f"/api/tracks/{song['id']}/played").status_code in (200, 204)
@@ -239,5 +242,82 @@ def test_origin_null_refused(client):
 def test_left_logs_it(client):
     login(client)
     host, _ = pages_plugin(client)
-    assert client.post("/api/plugins/flip/left").status_code == 204
+    assert client.post("/api/plugin-frames/flip/left").status_code == 204
     assert any("left Shelf" in line["message"] and line["level"] == "warn" for line in host.state.logs("flip"))
+    # the plugin's own address space is its own: a route of its called /left still reaches it
+    assert client.post("/api/plugins/flip/left").status_code == 404  # this plugin has no such route
+
+
+# ---- the store's size per plugin and person ----
+
+def fill(host, pid, user_id, rows):
+    with host.state.db() as conn:
+        conn.executemany("INSERT INTO plugin_store(plugin, user_id, key, value, updated) VALUES (?, ?, ?, ?, 0)",
+                         [(pid, user_id, k, v) for k, v in rows])
+
+
+def test_store_caps_keys(client):
+    login(client)
+    host, _ = pages_plugin(client)
+    fill(host, "flip", 1, [(f"k{i}", "1") for i in range(1000)])
+    assert client.put("/api/plugin-store/flip/one-more", json={"value": 1}).status_code == 413
+    assert client.put("/api/plugin-store/flip/k5", json={"value": 2}).status_code == 204  # changing one is fine
+    assert host.state.store_get("flip", 1, "k5") == 2
+    other = sam(client)
+    host.state.set_person("flip", 2, on=True)
+    assert other.put("/api/plugin-store/flip/one-more", json={"value": 1}).status_code == 204  # per person
+
+
+def test_store_caps_total_size(client):
+    login(client)
+    host, _ = pages_plugin(client)
+    chunk = '"' + "x" * (100 * 1024 - 2) + '"'  # 100 KB of JSON
+    fill(host, "flip", 1, [(f"big{i}", chunk) for i in range(102)])  # 10,444,800 bytes of the 10 MB
+    assert client.put("/api/plugin-store/flip/more", json={"value": "y" * (30 * 1024)}).status_code == 204
+    assert client.put("/api/plugin-store/flip/again", json={"value": "y" * (30 * 1024)}).status_code == 413
+    assert client.put("/api/plugin-store/flip/big0", json={"value": "small"}).status_code == 204  # shrinking is fine
+    assert client.put("/api/plugin-store/flip/again", json={"value": "y" * (30 * 1024)}).status_code == 204
+
+
+# ---- behind a signing-in proxy: never for a cross-site or sealed request ----
+
+def proxied(tmp_path, library):
+    from shelf.app import create_app
+    from shelf.config import Config
+    cfg = Config(music_dirs=[library], data_dir=tmp_path / "data", password="hunter2", online_lyrics=False,
+                 music_videos=False, artist_info=False, analyze_tempo=False,
+                 proxy_user_header="Remote-User", proxy_trusted=["10.0.0.0/8"])
+    app = create_app(cfg, start_scanner=False)
+    app.state.scanner.run_once()
+    return TestClient(app, client=("10.1.2.3", 5000))
+
+
+def test_proxy_sign_in_refused_for_sealed_and_cross_site(tmp_path, library):
+    proxy = proxied(tmp_path, library)
+    sam_ = {"Remote-User": "sam"}
+    json_ = {"f": "json"}
+    ok = lambda r: r.status_code == 200 and r.json()["subsonic-response"]["status"] == "ok"
+    # the web app itself and Subsonic apps behind the proxy
+    assert proxy.get("/api/albums", headers=sam_ | {"Sec-Fetch-Site": "same-origin"}).status_code == 200
+    assert proxy.get("/api/albums", headers=sam_ | {"Origin": "http://testserver"}).status_code == 200
+    assert ok(proxy.get("/rest/getStarred2", params=json_, headers=sam_))
+    assert ok(proxy.get("/rest/getStarred2", params=json_, headers=sam_ | {"Sec-Fetch-Site": "same-origin"}))
+    assert proxy.get("/api/session", headers=sam_ | {"Sec-Fetch-Site": "none"}).json()["signedIn"] is True
+    # a sealed page: Origin null
+    for path in ("/rest/getStarred2", "/rest/createPlaylist?name=x", "/rest/star?id=1"):
+        assert proxy.get(path, params=json_, headers=sam_ | {"Origin": "null"}).status_code == 403, path
+    # a no-cors GET (an <img> or <audio>) from another site or a sealed page: no Origin, but cross-site
+    cross = sam_ | {"Sec-Fetch-Site": "cross-site"}
+    for path in ("/rest/star?id=1", "/rest/scrobble?id=1", "/rest/getStarred2"):
+        r = proxy.get(path, params=json_, headers=cross)
+        assert not ok(r), path
+        assert r.json()["subsonic-response"]["error"]["code"] in (10, 40), path  # not signed in
+    assert proxy.get("/api/albums", headers=cross).status_code == 401
+    assert proxy.get("/api/session", headers=cross).json()["signedIn"] is False
+    assert proxy.get("/api/session", headers=sam_ | {"Sec-Fetch-Site": "Cross-Site "}).json()["signedIn"] is False
+    # their own Subsonic password still works cross-site (it isn't the proxy's word)
+    assert proxy.post("/api/users", headers=sam_ | {"Remote-User": "admin"},
+                      json={"username": "pat", "password": "pat-pass"}).status_code in (200, 201)
+    assert ok(proxy.get("/rest/ping", params=json_ | {"u": "pat", "p": "pat-pass"}, headers={"Sec-Fetch-Site": "cross-site"}))
+    # Shelf Lite's file:// first screen
+    assert proxy.get("/api/ping", headers={"Origin": "null"}).status_code == 200

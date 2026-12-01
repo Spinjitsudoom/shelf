@@ -36,7 +36,7 @@ from .plugins import TOOLKIT as PLUGIN_TOOLKIT, PERMISSIONS as PLUGIN_PERMISSION
 from .plugins.state import State as PluginState
 from .plugins import pagesign as plugin_pagesign
 from .plugins.store import Store as PluginStore, StoreError as PluginStoreError, web_address
-from .proxyauth import ProxyAuth
+from .proxyauth import ProxyAuth, sealed_origin
 from .connect import Hub, same_origin
 from . import __version__
 from .auth import COOKIE, MAX_AGE, Auth, User, check_username, token_from
@@ -716,9 +716,10 @@ def create_app(cfg: Config, start_scanner: bool = True) -> FastAPI:
                     and auth.user_for(token_from(request.headers, request.cookies)) is None \
                     and proxy_auth.user_for(request) is None:  # Shelf Lite moves itself
                 return RedirectResponse(to, status_code=307)
-        if path.startswith("/api/") and request.headers.get("origin") == "null" and path != "/api/ping":
+        if path.startswith(("/api/", "/rest/")) and sealed_origin(request.headers) and path != "/api/ping":
             # A sealed plugin page (an opaque-origin frame) reaches Shelf only through the bridge, never
             # by itself, even where a proxy adds credentials. (/api/ping: Shelf Lite's file:// first screen.)
+            # A signing-in proxy's word is never taken for cross-site requests either (proxyauth.py).
             return JSONResponse({"detail": "Plugin pages reach Shelf through the bridge"}, status_code=403)
         if path.startswith("/api/") and path not in OPEN_PATHS and not path.startswith(_SIGNED_API):
             user = auth.user_for(token_from(request.headers, request.cookies)) or proxy_auth.user_for(request)
@@ -4889,6 +4890,7 @@ def create_app(cfg: Config, start_scanner: bool = True) -> FastAPI:
     _PERSONAL_DATA = frozenset({"history", "my_music", "playback"})
     _STORE_KEY = re.compile(r"[A-Za-z0-9_.:-]{1,100}")
     _STORE_MAX = 100 * 1024  # bytes of JSON in one stored value
+    _STORE_KEYS, _STORE_TOTAL = 1000, 10 * 1024 * 1024  # and in all, for one plugin and person
     # Cover links are signed like page links, with their own key: neither opens the other.
     cover_key = hashlib.sha256(b"plugin-covers\n" + plugin_pagesign.key(cfg.secret_key)).digest()
 
@@ -4972,6 +4974,12 @@ def create_app(cfg: Config, start_scanner: bool = True) -> FastAPI:
             raise HTTPException(400, "The body isn't JSON")
         if size > _STORE_MAX:
             raise HTTPException(413, "A stored value is at most 100 KB of JSON")
+        with plugin_host.state.db() as conn:  # what this person's store of it holds besides this key
+            count, total = conn.execute(
+                "SELECT COUNT(*), COALESCE(SUM(LENGTH(CAST(value AS BLOB))), 0) FROM plugin_store "
+                "WHERE plugin = ? AND user_id = ? AND key != ?", (pid, user_id, key)).fetchone()
+        if count + 1 > _STORE_KEYS or total + size > _STORE_TOTAL:
+            raise HTTPException(413, "A page's store is full: at most 1000 keys and 10 MB for each person")
         plugin_host.state.store_set(pid, user_id, key, body["value"])
         return Response(status_code=204)
 
@@ -5017,7 +5025,7 @@ def create_app(cfg: Config, start_scanner: bool = True) -> FastAPI:
         response.headers.update(sealed)
         return response
 
-    @app.post("/api/plugins/{pid}/left", status_code=204)
+    @app.post("/api/plugin-frames/{pid}/left", status_code=204)
     def plugin_page_left(pid: str):
         """The host closed a page of this plugin that loaded something without the bridge."""
         user_id = uid()
