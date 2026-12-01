@@ -61,6 +61,7 @@ summary = "A song from your shelf you haven't heard in a while, on Home."
 what_it_uses = "The songs you've played lately, to pick one you haven't."
 homepage = "https://github.com/you/song-of-the-day"
 tags = ["home"]                   # one to five, see "Tags" below
+permissions = ["history"]         # what it may do, see "Permissions" below (toolkit 1.4)
 
 [[settings]]                      # each person's own settings
 key = "skip_recent_days"
@@ -397,9 +398,74 @@ lists it. For an update, change `version` and send it again; a published version
 The form takes at most 24 images or other non-text files (`icon.png` included); a bigger plugin
 goes in as a pull request.
 
+## Permissions (toolkit 1.4)
+
+A plugin lists what it needs in `plugin.toml`, and people see that list, in plain words, before
+they turn it on:
+
+```toml
+permissions = ["history", "network"]
+```
+
+| Name | What people read |
+|---|---|
+| `history` | See what you've played and liked, and your playlists |
+| `my_music` | Make and change your playlists and likes |
+| `playback` | Control what's playing |
+| `overlay` | Show effects over the app |
+| `network` | Talk to services on the internet. Pages are kept off the internet; plugin code that runs on the server is checked when it's reviewed for the store. |
+
+Always allowed, with no permission: reading the library (songs, albums, artists), the plugin's
+own storage and files, `ctx.actions.message`, and its own routes.
+
+- **No `permissions` key** means the plugin was made before permissions. It keeps all five, and
+  people see "Made before permissions: it can do everything plugins could before Shelf 1.4."
+  An empty list, `permissions = []`, means it needs none.
+- **Approval.** Turning a plugin on shows its list, and the person says yes or no. If an update
+  adds a permission, people who already had it on keep running with what they approved, and
+  Settings shows "wants to" with an Allow button for the new ones.
+- **Asking for something it didn't declare** raises
+  `PermissionError: <plugin> needs the "<name>" permission: add it to plugin.toml`. The same
+  words come back to a page that asks for it.
+- `edit_library`, `import` and `outside_links` are reserved names. They're accepted and grant
+  nothing yet.
+
+Pages run sealed, with no way out to the internet, so `network` is about plugin code on the
+server. Python can't be sealed the same way, so Shelf doesn't stop a server part from opening a
+connection. The store's review does: `python -m shelf.plugins.check` fails a plugin that imports
+`urllib.request`, `http.client`, `socket`, `requests` or `ssl`, or uses `ctx.http`, without
+`network`, and the owner reads the code before it's listed. It also fails unknown permission
+names and hooks or events this toolkit doesn't have.
+
+## Working on older Shelf servers
+
+A plugin written for 1.4 can still run on an older server if it checks first:
+
+```python
+from shelf.plugins import Plugin, supports, toolkit_at_least
+
+plugin = Plugin()
+
+if supports("screen_opened"):          # a hook or event this server knows
+    @plugin.screen_opened(...)
+    def opened(ctx, screen): ...
+
+def run(ctx):
+    if toolkit_at_least("1.4"):
+        ...
+    print(ctx.toolkit)                 # this server's toolkit, like "1.4"
+```
+
+Write `toolkit = ">=1.0, <2"` and check for the features you use, so the plugin installs
+everywhere and does what each server can. Servers on 1.4 and later skip a hook or event they don't
+know and note "needs a newer Shelf" in the plugin's log, instead of refusing it. Servers on 1.3 and
+older still refuse an unknown name and the plugin won't load, so guard a newer hook with
+`hasattr(plugin, "name")` or raise the lower bound (`>=1.4, <2`) and accept that it won't install there.
+
 ## Toolkit versions
 
-This is toolkit **1.3**. 1.1 added overlays and `open` to menu entries; 1.2 added
-`play.started` and `ctx.actions.overlay`; 1.3 added `screen_opened`. New hooks and fields
+This is toolkit **1.4**. 1.1 added overlays and `open` to menu entries; 1.2 added
+`play.started` and `ctx.actions.overlay`; 1.3 added `screen_opened`; 1.4 added permissions,
+`supports()` and `toolkit_at_least()`. New hooks and fields
 keep it at 1.x, so a plugin written for 1.0 keeps working. Anything changed or removed would make it 2.0, and Shelf only loads a plugin whose
 `toolkit` range includes its own version. Write `toolkit = ">=1.0, <2"`.

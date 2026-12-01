@@ -127,3 +127,45 @@ def test_check_fails_without_icon(example_copy):
 def test_check_fails_without_tags(example_copy):
     drop_tags(example_copy)
     assert any("tags" in f for f in check.check(example_copy, run_tests=False).failures)
+
+
+def declared(tmp_path, code, perms, id="declared"):
+    folder = plugin(tmp_path, code, id=id)
+    toml = folder / "plugin.toml"
+    toml.write_text(toml.read_text() + f"permissions = {perms!r}\n".replace("'", '"'))
+    return folder
+
+
+HEAD = "from shelf.plugins import Plugin\nplugin = Plugin()\n"
+
+
+def test_check_network_without_permission_fails(tmp_path):
+    for i, code in enumerate(("import urllib.request\n", "import requests\n", "from http import client\nimport socket\n",
+                              "def f(ctx):\n    return ctx.http.get('x')\n")):
+        r = check.check(declared(tmp_path, HEAD + code, [], id=f"net-{i}"), run_tests=False)
+        assert any('"network"' in f for f in r.failures), (code, r.markdown())
+    ok = check.check(declared(tmp_path, HEAD + "import urllib.request\n", ["network"], id="net-ok"), run_tests=False)
+    assert not any('"network"' in f for f in ok.failures)
+
+
+def test_check_legacy_network_passes(tmp_path):
+    r = check.check(plugin(tmp_path, HEAD + "import urllib.request\ndef f(ctx):\n    ctx.http.get('x')\n"), run_tests=False)
+    assert r.ok, r.markdown()
+
+
+def test_check_unknown_event_fails(tmp_path):
+    code = HEAD + "@plugin.on('song.teleported')\ndef a(ctx, e): pass\n@plugin.future_thing\ndef b(ctx): pass\n"
+    r = check.check(plugin(tmp_path, code), run_tests=False)
+    text = "\n".join(r.failures)
+    assert "song.teleported, which this toolkit doesn't have" in text and "future_thing, which this toolkit doesn't have" in text, r.markdown()
+    assert "a typo, or it needs a newer Shelf" in text
+
+
+def test_check_unknown_permission_fails(tmp_path):
+    r = check.check(declared(tmp_path, HEAD, ["network", "teleport", "import"]), run_tests=False)
+    assert any("`teleport`" in f for f in r.failures) and not any("`import`" in f or "`network`" in f for f in r.failures), r.markdown()
+
+
+def test_check_sqlite_noted(tmp_path):
+    r = check.check(plugin(tmp_path, HEAD + "import sqlite3\n"), run_tests=False)
+    assert any("sqlite3" in n for n in r.notes) and r.ok, r.markdown()

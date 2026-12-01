@@ -18,7 +18,7 @@ import traceback
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from . import TOOLKIT, Plugin, manifest as manifests, theme as themes
+from . import PERMISSIONS, RESERVED_PERMISSIONS, TOOLKIT, Plugin, manifest as manifests, theme as themes
 
 # What a plugin can import besides the standard library and its own files: what Shelf carries
 # (the Windows server has nothing else; see the design's Constraints).
@@ -32,7 +32,9 @@ RISKY_MODULES = {
     "marshal": "loads Python bytecode",
     "multiprocessing": "starts processes",
     "importlib": "imports modules chosen at run time",
+    "sqlite3": "opens SQLite databases (its own storage is ctx.store; a database file is a new thing to look at)",
 }
+NETWORK_MODULES = ("urllib.request", "http.client", "socket", "requests", "ssl")
 RISKY_CALLS = {
     "eval": "runs text as code", "exec": "runs text as code", "compile": "compiles text into code",
     "__import__": "imports a module chosen at run time",
@@ -138,6 +140,33 @@ def scan_code(folder: Path) -> list[str]:
     return notes
 
 
+def network_uses(folder: Path) -> list[str]:
+    """Where the plugin's own Python files import a network module or call ctx.http."""
+    folder = Path(folder)
+    found = []
+    for path in sorted(folder.rglob("*.py")):
+        rel = path.relative_to(folder)
+        if rel.parts[0] in ("vendor", "tests") or "__pycache__" in rel.parts:
+            continue
+        try:
+            tree = ast.parse(path.read_text(encoding="utf-8"))
+        except (SyntaxError, UnicodeDecodeError, OSError):
+            continue
+        for node in ast.walk(tree):
+            mods = []
+            if isinstance(node, ast.Import):
+                mods = [a.name for a in node.names]
+            elif isinstance(node, ast.ImportFrom) and node.level == 0 and node.module:
+                mods = [node.module] + [f"{node.module}.{a.name}" for a in node.names]
+            for mod in mods:
+                if any(mod == n or mod.startswith(n + ".") for n in NETWORK_MODULES):
+                    found.append(f"`{rel}:{node.lineno}` imports `{mod}`")
+                    break
+            if isinstance(node, ast.Attribute) and node.attr == "http" and _dotted(node).split(".")[-2:] == ["ctx", "http"]:
+                found.append(f"`{rel}:{node.lineno}` uses `ctx.http`")
+    return found
+
+
 def check(folder: Path, run_tests: bool = True) -> Report:
     folder = Path(folder).resolve()
     r = Report(folder)
@@ -167,6 +196,16 @@ def check(folder: Path, run_tests: bool = True) -> Report:
         r.notes.append("plugin.toml has no `summary`: the store shows it under the name")
     if not m.what_it_uses.strip():
         r.notes.append("plugin.toml has no `what_it_uses`: people see it before installing and turning it on")
+
+    unknown = [p for p in m.permissions if p not in PERMISSIONS and p not in RESERVED_PERMISSIONS]
+    for p in unknown:
+        r.failures.append(f"plugin.toml asks for the permission `{p}`, which this toolkit doesn't have (a typo, or it needs a newer Shelf)")
+    if not m.legacy and not unknown:
+        r.passed.append("Permissions: " + (", ".join(m.permissions) or "none"))
+    if not m.legacy and "network" not in m.permissions:
+        uses = network_uses(folder)
+        if uses:
+            r.failures.append('It uses the network without asking for it: add "network" to `permissions` in plugin.toml (' + "; ".join(uses[:5]) + ")")
 
     css = folder / "theme.css"
     if css.is_file():
@@ -198,6 +237,8 @@ def check(folder: Path, run_tests: bool = True) -> Report:
             raise ImportError("plugin.py needs `plugin = Plugin()` (from shelf.plugins import Plugin)")
         kinds = sorted({h.kind for h in plugin.hooks})
         r.passed.append(f"It loads ({', '.join(kinds) or 'no hooks'})")
+        for name_ in plugin.skipped:
+            r.failures.append(f"It uses {name_}, which this toolkit doesn't have (a typo, or it needs a newer Shelf)")
     except BaseException as e:
         r.failures.append("It doesn't load: " + "".join(traceback.format_exception_only(type(e), e)).strip())
     finally:
