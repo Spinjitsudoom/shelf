@@ -352,7 +352,37 @@ def menu_actions(host: Host, user_id: int, on: str) -> list[dict]:
 
 def screen_kinds(host: Host, user_id: int) -> list[str]:
     """Which pages (album, playlist, artist) have a plugin waiting for this person to open them."""
-    return sorted({hook.name for _, hook in host.hooks("screen_opened", user_id)})
+    return sorted({hook.name for kind in ("screen_opened", "panel") for _, hook in host.hooks(kind, user_id)})
+
+
+MAX_PANELS = 3
+
+
+def panel_answers(host: Host, user_id: int, on: str, item: dict, src_for) -> list[dict]:
+    """The panels this person's plugins show on a screen: at most three, in plugin-name order, none
+    the person hid. A plugin that fails, is slow or answers no page of its own just has no panel.
+    `src_for(plugin, page)` makes the page's signed address."""
+    hidden = host.state.hidden(user_id)
+    hooks = sorted(((it, h) for it, h in host.hooks("panel", user_id) if h.name == on and (it.id, on) not in hidden),
+                   key=lambda pair: pair[0].id)
+    ctxs = [host.context(it.id, user_id) for it, _ in hooks]
+    answers = _all(host, [(it.id, h, c, item) for (it, h), c in zip(hooks, ctxs)])
+    out = []
+    for (it, h), a in zip(hooks, answers):
+        page = _page(a.get("page")) if isinstance(a, dict) else None
+        if page:
+            out.append({"plugin": it.id, "name": on, "title": h.options.get("title", ""), "page": page, "src": src_for(it.id, page)})
+    return out[:MAX_PANELS]
+
+
+def sidebar_entries(host: Host, user_id: int) -> list[dict]:
+    """The sidebar entries of the plugins this person turned on, in plugin-name order."""
+    out = []
+    for it, h in sorted(host.hooks("sidebar", user_id), key=lambda pair: pair[0].id):
+        page = _page(h.options.get("page"))
+        if page:
+            out.append({"plugin": it.id, "name": h.name, "title": h.name, "page": page})
+    return out
 
 
 def screen_answer(host: Host, user_id: int, on: str, item: dict) -> dict:

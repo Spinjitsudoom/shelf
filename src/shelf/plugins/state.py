@@ -91,10 +91,22 @@ class State:
             return conn.execute("DELETE FROM plugin_store WHERE plugin = ? AND user_id = ? AND updated < ?",
                                 (plugin, user_id, time.time() - days * 86400)).rowcount
 
+    def hidden(self, user_id: int) -> set[tuple[str, str]]:
+        """The (plugin, kind) panels this person hid."""
+        with self.db() as conn:
+            return {(r[0], r[1]) for r in conn.execute("SELECT plugin, kind FROM plugin_hidden WHERE user_id = ?", (user_id,))}
+
+    def hide(self, user_id: int, plugin: str, kind: str, hidden: bool) -> None:
+        with self.db() as conn:
+            if hidden:
+                conn.execute("INSERT OR IGNORE INTO plugin_hidden(user_id, plugin, kind) VALUES (?, ?, ?)", (user_id, plugin, kind))
+            else:
+                conn.execute("DELETE FROM plugin_hidden WHERE user_id = ? AND plugin = ? AND kind = ?", (user_id, plugin, kind))
+
     def forget(self, plugin: str) -> None:
         """Everything about a plugin: when it's removed with its data."""
         with self.db() as conn:
-            for table in ("plugin_server", "plugin_users", "plugin_store", "plugin_log", "plugin_grants"):
+            for table in ("plugin_server", "plugin_users", "plugin_store", "plugin_log", "plugin_grants", "plugin_hidden"):
                 conn.execute(f"DELETE FROM {table} WHERE plugin = ?", (plugin,))
 
     # ---- its log ----

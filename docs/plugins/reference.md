@@ -79,6 +79,21 @@ function gets (ctx, item) — the item as the apps get it — and may answer {"o
 one of its pages, played over that page (taps go through it). Answer None for nothing.
 Shelf waits only a moment for the answer, so keep it quick.
 
+### `@plugin.panel(on: 'str', title: 'str')`
+
+A panel on an album, playlist or artist page, or on Now Playing (toolkit 1.4): `on` is
+one of album, playlist, artist or now_playing, and `title` is the panel's heading. The
+function gets (ctx, item) (an empty item on Now Playing) and answers {"page": "…"}, one of
+its pages, shown in a frame on that screen, or None for no panel. A screen shows at most
+three panels, in plugin-name order, and people may hide a plugin's panels. Shelf waits only
+a moment for the answer, so keep it quick.
+
+### `@plugin.sidebar(title: 'str', page: 'str')`
+
+An entry in the sidebar (toolkit 1.4) that opens one of the plugin's pages:
+`plugin.sidebar(title="Notes", page="notes.html")`. It's plain data, not a function. Only
+people who turned the plugin on see it.
+
 ### `@plugin.route(method: 'str', path: 'str')`
 
 An address at /api/plugins/<id><path>, for people who turned the plugin on. `path` may

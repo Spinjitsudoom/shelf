@@ -36,6 +36,7 @@ METHODS = ("GET", "POST", "PUT", "PATCH", "DELETE")
 LINKS = ("album", "artist", "playlist", "song", "page", "route")
 MENU_KINDS = ("song", "album", "playlist", "artist")
 SCREEN_KINDS = ("album", "playlist", "artist")
+PANEL_KINDS = ("album", "playlist", "artist", "now_playing")
 
 PERMISSIONS = ("history", "my_music", "playback", "overlay", "network")
 RESERVED_PERMISSIONS = ("edit_library", "import", "outside_links")  # accepted, grant nothing
@@ -48,7 +49,7 @@ PERMISSION_TEXT = {
 }
 
 
-HOOK_METHODS = ("on", "home_row", "autoplay", "search", "lyrics", "cover", "menu_action", "screen_opened", "route", "job")
+HOOK_METHODS = ("on", "home_row", "autoplay", "search", "lyrics", "cover", "menu_action", "screen_opened", "panel", "sidebar", "route", "job")
 
 
 def supports(name: str) -> bool:
@@ -180,6 +181,23 @@ class Plugin:
         if on not in SCREEN_KINDS:
             raise ValueError(f"screen_opened goes on one of {', '.join(SCREEN_KINDS)}")
         return lambda fn: self._add("screen_opened", on, fn)
+
+    def panel(self, on: str, title: str):
+        """A panel on an album, playlist or artist page, or on Now Playing (toolkit 1.4): `on` is
+        one of album, playlist, artist or now_playing, and `title` is the panel's heading. The
+        function gets (ctx, item) (an empty item on Now Playing) and answers {"page": "…"}, one of
+        its pages, shown in a frame on that screen, or None for no panel. A screen shows at most
+        three panels, in plugin-name order, and people may hide a plugin's panels. Shelf waits only
+        a moment for the answer, so keep it quick."""
+        if on not in PANEL_KINDS:
+            raise ValueError(f"A panel goes on one of {', '.join(PANEL_KINDS)}")
+        return lambda fn: self._add("panel", on, fn, title=str(title))
+
+    def sidebar(self, title: str, page: str) -> None:
+        """An entry in the sidebar (toolkit 1.4) that opens one of the plugin's pages:
+        `plugin.sidebar(title="Notes", page="notes.html")`. It's plain data, not a function. Only
+        people who turned the plugin on see it."""
+        self._add("sidebar", str(title), None, page=str(page))
 
     # ---- its own addresses ----
 
