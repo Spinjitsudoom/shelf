@@ -65,3 +65,5 @@ jobs:
         run: for f in src/shelf/web/js/*.js src/shelf/web/sw.js desktop/app/*.js; do node --check "$f"; done
       - name: Desktop app tests
         run: node --test desktop/test/*.test.js
+      - name: Controller tests
+        run: node --test tests/js/
