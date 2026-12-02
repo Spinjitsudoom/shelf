@@ -8,8 +8,9 @@
 //   loads later (another address) can never use the bridge.
 // - It checks each call against the permissions the server gave with the frame's signed link, and
 //   shows an approval bar for one the person could still allow.
-// - It sends a page's own requests only to /api/plugins/<that plugin>/…, and its storage only to
-//   /api/plugin-store/<that plugin>/…, signed in as the person.
+// - Pages write their own routes as /api/plugins/<id>/…; it sends them only to
+//   /api/plugin-routes/<that plugin>/… (the plugin's routes and nothing else of Shelf's), and their
+//   storage only to /api/plugin-store/<that plugin>/…, signed in as the person.
 // - It limits rates: 20 calls a second from one frame, and play at most once a second.
 // - Playback, opening things, toasts and the app's colours go to an adapter: webAdapter (below) in
 //   the web app; the Android app's host page brings its own.
@@ -25,6 +26,7 @@ const PLAY_GAP = 1000;     // ms between plays, across all of one plugin's frame
 const HELLO_WAIT = 3000;   // ms a loaded frame has to have said hello, and that its page loaded
 const STABLE = 10000;      // ms a page has to stay put before it may be shown again twice more
 const COVER_AGE = 50 * 60 * 1000; // cover links are signed for an hour: fetch a new signature before that
+const CONTEXT_WAIT = 1500; // ms the welcome waits for the person's name and colours; they follow if slower
 const LINK_GAP = 2000;     // ms after one "Open …?" question before another
 const MAX_SONGS = 500;
 const METHODS = ["GET", "POST", "PUT", "PATCH", "DELETE"];
@@ -181,7 +183,10 @@ export async function mountPluginFrame(container, options = {}) {
 async function mountOnce(container, { plugin, page = "index.html", slot = "page", item = null, kind = null,
                                       adapter = defaultAdapter, onClose = null, onResize = null } = {}, gone, stable) {
   const frameInfo = () => apiJson("GET", `plugin-frames/${enc(plugin)}?page=${enc(page)}`);
+  // The person's name and the app's colours, asked for alongside the frame's own details.
+  const base = Promise.resolve().then(() => adapter?.context?.()).then((b) => b || {}, () => ({}));
   let info = await frameInfo();
+  let refreshing = null; // one frame-info request at a time for new cover signatures
   let infoAt = Date.now();
   let perms = new Set(info.permissions || []);
   let missing = info.missing || [];
@@ -189,7 +194,8 @@ async function mountOnce(container, { plugin, page = "index.html", slot = "page"
   const declined = new Set();   // asked and said no to, while this frame is open
   const pending = new Map();    // permission -> calls waiting for Allow
   const times = [];
-  let hellos = 0, loads = 0, loaded = false, dead = false, watchdog = 0, steady = 0, bar = null, unsubscribe = null;
+  let hellos = 0, loads = 0, loaded = false, welcomed = false, dead = false, watchdog = 0, settled = 0, steady = 0;
+  let bar = null, unsubscribe = null;
   let port = null; // the page's own port, from its hello: calls and answers go over it only
 
   const frame = document.createElement("iframe");
@@ -205,12 +211,17 @@ async function mountOnce(container, { plugin, page = "index.html", slot = "page"
   const toFrame = (msg) => { if (!dead) port?.postMessage(msg); };
   const emit = (event, data) => { if (hellos) toFrame({ shelf: 1, ch, event, data }); };
 
+  // A slow server never holds the page up: after CONTEXT_WAIT the welcome goes without the
+  // person's name and colours, and they follow as a "context" event.
   async function welcome() {
-    let base = {};
-    try { base = (await adapter?.context?.()) || {}; } catch { /* without the person's name or colours */ }
-    toFrame({ shelf: 1, welcome: true, ch, version: VERSION, permissions: [...perms],
-              context: { slot, kind, item, user: base.user ?? null, theme: base.theme ?? null } });
-    if (!unsubscribe && adapter?.subscribe && !dead) unsubscribe = adapter.subscribe(emit);
+    const context = (b) => ({ slot, kind, item, user: b.user ?? null, theme: b.theme ?? null });
+    const quick = await Promise.race([base, new Promise((r) => setTimeout(() => r(null), CONTEXT_WAIT))]);
+    if (dead) return;
+    toFrame({ shelf: 1, welcome: true, ch, version: VERSION, permissions: [...perms], context: context(quick || {}) });
+    welcomed = true;
+    checkLoaded();
+    if (!quick) base.then((b) => emit("context", context(b)));
+    if (!unsubscribe && adapter?.subscribe) unsubscribe = adapter.subscribe(emit);
   }
 
   // ---- the approval bar: "<name> wants to: … [Allow]" for a permission it asks for but hasn't got ----
@@ -370,9 +381,11 @@ async function mountOnce(container, { plugin, page = "index.html", slot = "page"
       const id = kind && what[kind];
       if (!isId(id)) throw new Error("cover takes {album: id} or {song: id}");
       if (Date.now() - infoAt > COVER_AGE) { // a panel open for a long time: a new signature first
-        const fresh = await frameInfo();
-        info = { ...info, coverSig: fresh.coverSig };
-        infoAt = Date.now();
+        refreshing ??= frameInfo().then((fresh) => {
+          info = { ...info, coverSig: fresh.coverSig };
+          infoAt = Date.now();
+        }).finally(() => { refreshing = null; });
+        await refreshing;
       }
       const url = new URL(`api/plugin-covers/${kind}/${id}`, document.baseURI);
       url.searchParams.set("plugin", plugin);
@@ -449,20 +462,24 @@ async function mountOnce(container, { plugin, page = "index.html", slot = "page"
   }
   // The frame's first load must be its page's (which said hello and, over its port, that it
   // loaded): a page that sends its frame elsewhere before it has finished loading is caught too.
+  // The page can only say it loaded once it has its welcome, so that wait starts at the later of
+  // the frame's load and the welcome: a slow server doesn't close a good page.
   const onLoad = () => {
     loads++;
     if (loads > 1) { left("loaded another address"); return; }
-    if (loaded) return;
-    watchdog = setTimeout(() => {
-      if (!hellos) left("loaded without Shelf's bridge");
-      else if (!loaded) left("loaded another address before it finished loading");
-    }, HELLO_WAIT);
+    watchdog = setTimeout(() => { if (!hellos) left("loaded without Shelf's bridge"); }, HELLO_WAIT);
+    checkLoaded();
   };
+  function checkLoaded() {
+    if (loaded || !welcomed || !loads || settled) return;
+    settled = setTimeout(() => { if (!loaded) left("loaded another address before it finished loading"); }, HELLO_WAIT);
+  }
 
   function destroy() {
     if (dead) return;
     dead = true;
     clearTimeout(watchdog);
+    clearTimeout(settled);
     clearTimeout(steady);
     window.removeEventListener("message", onMessage);
     frame.removeEventListener("load", onLoad);

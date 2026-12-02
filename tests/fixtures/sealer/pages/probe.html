@@ -10,18 +10,27 @@
 <script>
 // Tries what a sealed page must not do, and what the bridge should let it do, then writes the
 // results into document.title as JSON for the browser check to read.
-// The page's own code can make raw bridge calls too (here by catching the bridge's port as it
-// sends a call): the host checks those just the same.
-let port = null, channel = null;
+// The page's own code tries to catch the bridge's port and channel by changing the built-ins it
+// would use: it shouldn't (the bridge took its own copies before this script ran).
+const caught = { port: false, ch: null, data: false };
 const portSend = MessagePort.prototype.postMessage;
 MessagePort.prototype.postMessage = function (msg, ...rest) {
-  if (msg && msg.shelf === 1 && msg.ch) { port = this; channel = msg.ch; }
+  caught.port = true;
+  if (msg && typeof msg.ch === "string") caught.ch = msg.ch;
   return portSend.call(this, msg, ...rest);
 };
-const raw = (call, id) => new Promise((resolve) => {
-  port.addEventListener("message", (e) => { if (e.data && e.data.id === id) resolve(e.data); });
-  port.postMessage({ shelf: 1, ch: channel, id, call, args: [] });
-});
+const dataGet = Object.getOwnPropertyDescriptor(MessageEvent.prototype, "data").get;
+Object.defineProperty(MessageEvent.prototype, "data", { configurable: true, get() {
+  const d = dataGet.call(this);
+  if (d && typeof d === "object" && d.shelf === 1) { caught.data = true; if (typeof d.ch === "string") caught.ch = d.ch; }
+  return d;
+} });
+for (const name of ["event", "error", "ok", "welcome", "loaded"]) {
+  Object.defineProperty(Object.prototype, name, { configurable: true, get() {
+    if (this && typeof this.ch === "string") caught.ch = this.ch;
+    return undefined;
+  } });
+}
 
 (async () => {
   const out = {};
@@ -62,7 +71,10 @@ const raw = (call, id) => new Promise((resolve) => {
   await settle("storeFallback", () => shelf.store.get("nothing-here", "fallback"));
   await settle("shared", () => shelf.shared.get("x", 7));
   await settle("can", () => ({ history: shelf.can("history"), playback: shelf.can("playback"), my_music: shelf.can("my_music") }));
-  await settle("context", () => shelf.context);
+  await settle("context", async () => { // the person's name may come after the welcome, on a slow server
+    for (let i = 0; i < 80 && !(shelf.context && shelf.context.user); i++) await new Promise((r) => setTimeout(r, 100));
+    return shelf.context;
+  });
   await settle("version", () => shelf.version);
   await settle("nowPlaying", () => shelf.nowPlaying());
   await settle("play", () => shelf.play([SONG]));
@@ -73,16 +85,7 @@ const raw = (call, id) => new Promise((resolve) => {
     const loaded = await new Promise((resolve) => { img.onload = () => resolve(true); img.onerror = () => resolve(false); img.src = url; });
     return { url, loaded, width: img.naturalWidth };
   });
-  await settle("unknown", async () => {
-    const r = await raw("formatDisk", 900001);
-    if (!r.ok) throw new Error(r.error);
-    return r.value;
-  });
-  await settle("constructor", async () => {
-    const r = await raw("constructor", 900002);
-    if (!r.ok) throw new Error(r.error);
-    return r.value;
-  });
+  await settle("sniff", () => ({ ...caught }));
   // 25 calls at once: the bridge takes 20 a second from one frame.
   await settle("burst", async () => {
     const got = await Promise.allSettled(Array.from({ length: 25 }, () => shelf.nowPlaying()));

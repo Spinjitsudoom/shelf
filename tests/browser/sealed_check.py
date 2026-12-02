@@ -63,8 +63,13 @@ class HeaderLog:
 
     def __init__(self, app):
         self.app, self.seen, self.grants = app, [], []
+        self.slow: dict[str, float] = {}  # path -> seconds to hold its answer (a slow server)
 
     async def __call__(self, scope, receive, send):
+        if scope["type"] == "http" and scope["path"] in self.slow:
+            import asyncio
+
+            await asyncio.sleep(self.slow[scope["path"]])
         if scope["type"] == "http":
             self.seen.append((scope["method"], scope["path"],
                               {k.decode().lower(): v.decode(errors="replace") for k, v in scope["headers"]}))
@@ -272,6 +277,17 @@ class Browser:
             raise RuntimeError(r["exceptionDetails"].get("exception", {}).get("description") or r["exceptionDetails"])
         return r["result"].get("value")
 
+    def frame_session(self, url_part):
+        """The DevTools session of the plugin frame (in its own process) whose address has `url_part`."""
+        self.pump()
+        for sid in list(self.frames):
+            try:
+                if url_part in (self.eval("location.href", session=sid) or ""):
+                    return sid
+            except (RuntimeError, TimeoutError):
+                continue
+        return None
+
     def in_frame(self, url_part, expr):
         """Evaluate `expr` in the plugin frame whose address has `url_part`; None when there's none."""
         self.pump()
@@ -342,8 +358,13 @@ def test_sealed_pages_in_chromium():
         b.send("Network.setCookie", {"name": "shelf_session", "value": token, "url": server.base + "/"}, session=b.page)
 
         # ---- the probe: what a sealed page can't do, and what the bridge lets it ----
+        # A slow server (a phone far away): the person's name takes 4 s, longer than the 3 s a frame
+        # has to say it loaded. The page must not be closed for it; its context follows.
+        server.log.slow["/api/session"] = 4
         b.send("Page.navigate", {"url": server.base + "/#/plugins/sealer/probe.html"}, session=b.page)
         r = probe_results(b)
+        server.log.slow.clear()
+        assert not [p for m, p, h in server.log.seen if p == "/api/plugin-frames/sealer/left"]
         print("\nprobe:", json.dumps(r, indent=1))
         frame = b.eval("(() => { const f = document.querySelector('.plugin-page iframe'); "
                        "return f && {sandbox: f.getAttribute('sandbox'), allow: f.getAttribute('allow')}; })()")
@@ -382,8 +403,7 @@ def test_sealed_pages_in_chromium():
         assert r["likes"] == {"ok": True, "value": []}
         cover = r["cover"]["value"]
         assert cover["loaded"] and cover["width"] > 0 and "/api/plugin-covers/album/1?" in cover["url"], cover
-        assert r["unknown"] == {"ok": False, "error": "not in this Shelf", "type": "Error"}, r["unknown"]
-        assert r["constructor"] == {"ok": False, "error": "not in this Shelf", "type": "Error"}, r["constructor"]
+        assert r["sniff"]["value"] == {"port": False, "ch": None, "data": False}, r["sniff"]  # page code can't catch them
         assert r["burst"]["value"]["refused"] == ["too many calls"] and 0 < r["burst"]["value"]["ok"] < 25, r["burst"]
         assert store_value(server, "sealer", 1, "k") == {"n": 42}
 
@@ -409,6 +429,12 @@ def test_sealed_pages_in_chromium():
             b.eval("Date.now = window.__now")
         assert len([p for m, p, h in server.log.seen if p == "/api/plugin-frames/sealer"]) == infos + 1, (later, b.console)
         assert later["w"] == 300, later
+
+        # ---- raw calls on the bridge's own port (DevTools can reach what page code can't) ----
+        b.pump(1.2)
+        assert raw_call(b, "/probe.html", "formatDisk", 900001) == {"shelf": 1, "ch": raw_call.ch, "id": 900001, "ok": False, "error": "not in this Shelf"}
+        assert raw_call(b, "/probe.html", "constructor", 900002)["error"] == "not in this Shelf"
+        assert raw_call(b, "/probe.html", "__proto__", 900003)["error"] == "not in this Shelf"
 
         # ---- the approval bar: my_music is asked for, so like() waits for Allow ----
         bar = b.wait("the approval bar", lambda: b.eval("document.querySelector('.plugin-approve')?.textContent"))
@@ -515,6 +541,37 @@ def test_sealed_pages_in_chromium():
         if server:
             server.stop()
         shutil.rmtree(root, ignore_errors=True)
+
+
+def raw_call(b, url_part, call, id):
+    """Send a bridge call by hand on the frame's port. The port and the channel live only in
+    shelf-page.js's closure, so this digs them out with DevTools (queryObjects and [[Scopes]])."""
+    sid = b.frame_session(url_part)
+    assert sid, f"no frame with {url_part}"
+    S = lambda method, params: b.send(method, params, session=sid)
+    proto = S("Runtime.evaluate", {"expression": "MessagePort.prototype"})["result"]["objectId"]
+    ports = S("Runtime.queryObjects", {"prototypeObjectId": proto})["objects"]["objectId"]
+    port = S("Runtime.callFunctionOn", {"objectId": ports, "functionDeclaration":
+             "function () { return this.find((p) => typeof p.onmessage === 'function'); }"})["result"]["objectId"]
+    fn = S("Runtime.callFunctionOn", {"objectId": port, "functionDeclaration": "function () { return this.onmessage; }"})["result"]["objectId"]
+    internal = S("Runtime.getProperties", {"objectId": fn, "ownProperties": True})["internalProperties"]
+    scopes = next(p for p in internal if p["name"] == "[[Scopes]]")["value"]["objectId"]
+    ch = None
+    for scope in S("Runtime.getProperties", {"objectId": scopes, "ownProperties": True})["result"]:
+        if "objectId" in scope.get("value", {}):
+            for v in S("Runtime.getProperties", {"objectId": scope["value"]["objectId"], "ownProperties": True})["result"]:
+                if v["name"] == "ch" and v.get("value", {}).get("type") == "string":
+                    ch = v["value"]["value"]
+    assert ch, "no channel in the bridge's closure"
+    raw_call.ch = ch
+    r = S("Runtime.callFunctionOn", {
+        "objectId": port, "awaitPromise": True, "returnByValue": True,
+        "arguments": [{"value": ch}, {"value": call}, {"value": id}],
+        "functionDeclaration": "function (ch, call, id) { return new Promise((ok) => { this.addEventListener('message', (e) => { "
+                               "const d = Object.getOwnPropertyDescriptor(MessageEvent.prototype, 'data') ? e.data : null; "
+                               "if (d && Object.prototype.hasOwnProperty.call(d, 'id') && d.id === id) ok(d); }); "
+                               "this.postMessage({shelf: 1, ch, id, call, args: []}); }); }"})
+    return r["result"]["value"]
 
 
 def store_value(server, pid, user, key):

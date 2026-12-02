@@ -25,8 +25,16 @@
   // Calls and answers go over a port this script makes and hands the host with its hello. The
   // port belongs to this document: if the frame goes to another address, that document has no
   // port, and the host closes the frame when it loads (or says hello).
+  // The port, the channel and the means to use them stay in here, taken before the page's own code
+  // runs, so the page can't catch them by changing MessagePort, MessageEvent or Object later.
   const link = typeof MessageChannel === "function" ? new MessageChannel() : null;
   const port = link && link.port1;
+  const apply = Reflect.apply;
+  const portPost = link ? MessagePort.prototype.postMessage : null;
+  const dataOf = link ? Object.getOwnPropertyDescriptor(MessageEvent.prototype, "data").get : null;
+  const hasOwn = Object.prototype.hasOwnProperty;
+  const field = (o, k) => (apply(hasOwn, o, [k]) ? o[k] : undefined); // never a getter the page added
+  const toHost = (msg) => apply(portPost, port, [msg]);
 
   let ch = null;          // the channel the host gave this page
   let context = null;
@@ -53,7 +61,7 @@
       const id = nextId++;
       waiting.set(id, { resolve, reject });
       const msg = { shelf: 1, id, call, args };
-      if (ch) port.postMessage({ ...msg, ch });
+      if (ch) toHost({ ...msg, ch });
       else queued.push(msg);
     });
   }
@@ -67,41 +75,46 @@
 
   if (port) port.onmessage = (e) => {
     if (alone) return;
-    const d = e.data;
-    if (!d || typeof d !== "object" || d.shelf !== 1) return;
-    if (d.welcome === true) {
-      if (ch || typeof d.ch !== "string") return;
-      ch = d.ch;
-      context = d.context && typeof d.context === "object" ? d.context : null;
-      permissions = Array.isArray(d.permissions) ? d.permissions.slice() : [];
+    const d = apply(dataOf, e, []);
+    if (!d || typeof d !== "object" || field(d, "shelf") !== 1) return;
+    if (field(d, "welcome") === true) {
+      if (ch || typeof field(d, "ch") !== "string") return;
+      ch = field(d, "ch");
+      const c = field(d, "context");
+      context = c && typeof c === "object" ? c : null;
+      const p = field(d, "permissions");
+      permissions = Array.isArray(p) ? p.slice() : [];
       clearTimeout(lonely);
-      for (const m of queued) port.postMessage({ ...m, ch });
+      for (const m of queued) toHost({ ...m, ch });
       queued = [];
-      if (finished) port.postMessage({ shelf: 1, ch, loaded: true });
-      if (context && context.slot === "panel") watchSize();
+      if (finished) toHost({ shelf: 1, ch, loaded: true });
+      if (context && field(context, "slot") === "panel") watchSize();
       return;
     }
-    if (!ch || d.ch !== ch) return;
-    if (typeof d.event === "string") {
-      if (d.event === "permissions" && Array.isArray(d.data)) { permissions = d.data.slice(); return; }
-      if (d.event === "theme" && context) context = { ...context, theme: d.data };
-      for (const fn of listeners[d.event] || []) {
-        try { fn(d.data); } catch (err) { console.error(err); }
+    if (!ch || field(d, "ch") !== ch) return;
+    const event = field(d, "event"), data = field(d, "data");
+    if (typeof event === "string") {
+      if (event === "permissions" && Array.isArray(data)) { permissions = data.slice(); return; }
+      if (event === "context" && data && typeof data === "object") { context = data; return; }
+      if (event === "theme" && context) context = { ...context, theme: data };
+      for (const fn of (apply(hasOwn, listeners, [event]) ? listeners[event] : [])) {
+        try { fn(data); } catch (err) { console.error(err); }
       }
       return;
     }
-    const w = waiting.get(d.id);
+    const id = field(d, "id");
+    const w = waiting.get(id);
     if (!w) return;
-    waiting.delete(d.id);
-    if (d.ok) w.resolve(d.value);
-    else w.reject(toError(d.error));
+    waiting.delete(id);
+    if (field(d, "ok")) w.resolve(field(d, "value"));
+    else w.reject(toError(field(d, "error")));
   };
 
   const lonely = alone ? 0 : setTimeout(giveUp, 10000);
   if (!alone) host.postMessage({ shelf: 1, hello: true }, "*", [link.port2]); // an opaque origin can't be named
   addEventListener("load", () => {
     finished = true;
-    if (ch && !alone) port.postMessage({ shelf: 1, ch, loaded: true });
+    if (ch && !alone) toHost({ shelf: 1, ch, loaded: true });
   }, { once: true });
 
   // ---- the size of a panel follows its page ----
