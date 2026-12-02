@@ -18,10 +18,26 @@ import java.util.Map;
 
 /**
  * A copy of the web app's files (the page, scripts, styles, fonts, icons), refreshed every
- * time they load, and used when the server can't be reached.
+ * time they load, and used when the server can't be reached. Only the shell's own files
+ * (ShellPaths.isShell): never a plugin's pages or anything else of the server's.
  */
 final class ShellCache {
     private ShellCache() { }
+
+    /** Bumped when what may be kept changes: copies kept under an older rule are thrown away. */
+    private static final int RULES = 2;
+
+    /** Once per rule change: forget every copy kept before (older versions kept plugin pages too). */
+    static void purgeOld(Context ctx) {
+        android.content.SharedPreferences p = ctx.getSharedPreferences("shelf", Context.MODE_PRIVATE);
+        if (p.getInt("shellRules", 1) >= RULES) return;
+        File[] kept = new File(ctx.getFilesDir(), "shell").listFiles();
+        if (kept != null) for (File f : kept) {
+            //noinspection ResultOfMethodCallIgnored
+            f.delete();
+        }
+        p.edit().putInt("shellRules", RULES).apply();
+    }
 
     static WebResourceResponse fetch(Context ctx, String url, String path, Map<String, String> headers) {
         File dir = new File(ctx.getFilesDir(), "shell");

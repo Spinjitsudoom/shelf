@@ -18,7 +18,10 @@ OUT=build
 VERSION_CODE="${VERSION_CODE:-5}"   # releases set these from the version tag
 VERSION_NAME="${VERSION_NAME:-0.5}"
 
-rm -rf "$OUT" && mkdir -p "$OUT/classes" "$OUT/dex" "$OUT/gen"
+rm -rf "$OUT" && mkdir -p "$OUT/classes" "$OUT/dex" "$OUT/gen" "$OUT/test"
+# The plain-Java tests first (no Android needed): which addresses the shell cache may keep.
+"$JAVA_HOME/bin/javac" -nowarn -encoding UTF-8 -d "$OUT/test" app/src/main/java/app/shelf/ShellPaths.java test/app/shelf/ShellPathsTest.java
+"$JAVA_HOME/bin/java" -cp "$OUT/test" app.shelf.ShellPathsTest
 "$BT/aapt2" compile --dir "$APP/res" -o "$OUT/res.zip"
 "$BT/aapt2" link -o "$OUT/unsigned.apk" -I "$JAR" --manifest "$APP/AndroidManifest.xml" -A "$APP/assets" \
   --min-sdk-version 21 --target-sdk-version 34 --version-code $VERSION_CODE --version-name $VERSION_NAME \

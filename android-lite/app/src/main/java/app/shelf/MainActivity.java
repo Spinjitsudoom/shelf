@@ -55,6 +55,16 @@ public class MainActivity extends Activity {
     private static MainActivity shown;
     private static Context app;
 
+    /**
+     * ShelfAndroid reaches every frame in the web view, a plugin's sealed page and the YouTube player
+     * included. So what changes things (the server, the notification) also takes this token, made
+     * afresh for each page load and handed to the main frame alone (evaluateJavascript runs there;
+     * a sealed, opaque-origin frame can't read the main frame's window).
+     */
+    private static String token = "";
+    /** A server from before the token (no shelf-android-token meta tag): its pages use the old calls. */
+    private static boolean oldServer = false;
+
     private FrameLayout root;
     private View fullscreen;
     private WebChromeClient.CustomViewCallback fullscreenDone;
@@ -63,6 +73,7 @@ public class MainActivity extends Activity {
     protected void onCreate(Bundle state) {
         super.onCreate(state);
         app = getApplicationContext();
+        ShellCache.purgeOld(app);
         Updater.schedule(this);  // look for new versions of the app in the background
         Updater.checkSoon(this);
         root = new FrameLayout(this);
@@ -336,9 +347,19 @@ public class MainActivity extends Activity {
             return s == null ? "" : s;
         }
 
-        /** Back to the start page, to pick another server. */
+        /** Back to the start page, to pick another server. Only the app's own page (it has the token). */
+        @JavascriptInterface
+        public void changeServerWith(String key) {
+            if (mine(key)) changeServerNow();
+        }
+
+        /** The same for a server from before the token. Refused once the page is known to know it. */
         @JavascriptInterface
         public void changeServer() {
+            if (legacy()) changeServerNow();
+        }
+
+        private void changeServerNow() {
             MAIN.post(new Runnable() {
                 public void run() { if (web != null) showStart(null); }
             });
@@ -350,9 +371,29 @@ public class MainActivity extends Activity {
         @JavascriptInterface
         public String version() { return appVersion(); }
 
-        /** What's playing (JSON from the web player), for the notification and lock screen. */
+        /** What's playing (JSON from the web player), for the notification and lock screen. Only the
+         * app's own page (it has the token). */
+        @JavascriptInterface
+        public void mediaStateWith(String key, String json) {
+            if (mine(key)) mediaStateNow(json);
+        }
+
+        /** The same for a server from before the token. Refused once the page is known to know it. */
         @JavascriptInterface
         public void mediaState(String json) {
+            if (legacy()) mediaStateNow(json);
+        }
+
+        private static boolean mine(String key) {
+            String t = token;
+            return key != null && !t.isEmpty() && t.equals(key);
+        }
+
+        private static boolean legacy() {
+            return oldServer;
+        }
+
+        private void mediaStateNow(String json) {
             PlaybackService.State st = null;
             try {
                 if (json != null && !"null".equals(json)) {
@@ -387,6 +428,42 @@ public class MainActivity extends Activity {
     }
 
     private static class Client extends WebViewClient {
+        /** A new page in the main frame: no token until it has loaded, and the old calls refused till then. */
+        @Override
+        public void onPageStarted(WebView view, String url, android.graphics.Bitmap favicon) {
+            if (view != web) return;
+            token = "";
+            oldServer = false;
+        }
+
+        /**
+         * The main frame's page has loaded: hand it a new token (window.shelfAndroidToken), and ask it to
+         * send what's playing again (a call made before it had the token was dropped). A page without
+         * the shelf-android-token meta tag is from an older server, whose pages use the old calls.
+         */
+        @Override
+        public void onPageFinished(WebView view, String url) {
+            if (view != web || url == null || !isOurs(Uri.parse(url))) return;
+            final String t = newToken();
+            token = t;
+            view.evaluateJavascript("(function () { window.shelfAndroidToken = " + JSONObject.quote(t) + ";"
+                + " var knows = !!document.querySelector('meta[name=\"shelf-android-token\"]');"
+                + " if (knows && window.shelfNative && window.shelfNative.resend) window.shelfNative.resend();"
+                + " return knows; })()", new android.webkit.ValueCallback<String>() {
+                    public void onReceiveValue(String knows) {
+                        if (t.equals(token)) oldServer = !"true".equals(knows);
+                    }
+                });
+        }
+
+        private static String newToken() {
+            byte[] b = new byte[16];
+            new java.security.SecureRandom().nextBytes(b);
+            StringBuilder s = new StringBuilder();
+            for (byte x : b) s.append(String.format("%02x", x));
+            return s.toString();
+        }
+
         /**
          * The web app's own files (not the music or the API): fetched as usual, and a copy is
          * kept, so with no connection the app still opens and plays what's downloaded.
@@ -396,7 +473,9 @@ public class MainActivity extends Activity {
             Uri uri = req.getUrl();
             if (!"GET".equals(req.getMethod()) || !isServer(uri)) return null;
             String path = uri.getPath() == null ? "/" : uri.getPath();
-            if (path.startsWith("/api/")) return null;
+            // Only the shell's own files: a plugin's sealed pages (and everything else) come straight
+            // from the server, with its headers, and are never kept.
+            if (!ShellPaths.isShell(Uri.parse(server()).getPath(), path)) return null;
             return ShellCache.fetch(app, uri.toString(), path, req.getRequestHeaders());
         }
 
