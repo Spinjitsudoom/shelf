@@ -319,6 +319,8 @@ Check a plugin before it goes to the store (and while writing one):
 
 The store's pull-request workflow runs this and posts the report, so the owner's review starts
 from it. It fails (exit 1) when the plugin can't be used: plugin.toml is wrong, the folder isn't
-named after the id, it doesn't load, or its own tests fail. Everything else is a note for the
-reviewer, not a verdict: things a plugin may well need (running programs, reading files
-outside its folder, raw network connections) but that deserve a careful look.
+named after the id, it doesn't load, its own tests fail, it uses the network without asking, or
+one of its pages would leave Shelf (changing its own address, or a link or form aimed outside).
+Everything else is a note for the reviewer, not a verdict: things a plugin may well need
+(running programs, reading files outside its folder, raw network connections) but that deserve a
+careful look.

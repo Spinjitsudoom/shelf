@@ -4,14 +4,17 @@
 
 The store's pull-request workflow runs this and posts the report, so the owner's review starts
 from it. It fails (exit 1) when the plugin can't be used: plugin.toml is wrong, the folder isn't
-named after the id, it doesn't load, or its own tests fail. Everything else is a note for the
-reviewer, not a verdict: things a plugin may well need (running programs, reading files
-outside its folder, raw network connections) but that deserve a careful look.
+named after the id, it doesn't load, its own tests fail, it uses the network without asking, or
+one of its pages would leave Shelf (changing its own address, or a link or form aimed outside).
+Everything else is a note for the reviewer, not a verdict: things a plugin may well need
+(running programs, reading files outside its folder, raw network connections) but that deserve a
+careful look.
 """
 
 from __future__ import annotations
 
 import ast
+import re
 import subprocess
 import sys
 import traceback
@@ -167,6 +170,74 @@ def network_uses(folder: Path) -> list[str]:
     return found
 
 
+# ---- pages: they run sealed and stay in Shelf ----
+
+PAGE_SUFFIXES = (".html", ".htm", ".js", ".mjs")
+# What sends the frame to another address. The host closes a page that does ("it left Shelf").
+_NAVIGATION = [
+    (re.compile(r"\blocation\s*=(?!=)"), "location ="),
+    (re.compile(r"\blocation\.(?:href|search|pathname|host|hostname|protocol|port)\s*=(?!=)"), "location.… ="),
+    (re.compile(r"\blocation\.(?:assign|replace|reload)\s*\("), "location.assign/replace/reload()"),
+    (re.compile(r"\b(?:window|self|globalThis|top|parent)\.open\s*\("), "window.open()"),
+    (re.compile(r"\b(?:top|parent)\.location\b"), "top.location"),
+    (re.compile(r"<meta\b[^>]*\bhttp-equiv\s*=\s*[\"']?refresh", re.I), '<meta http-equiv="refresh">'),
+]
+_TAG = re.compile(r"<(a|form|button|input)\b([^>]*)>", re.I)
+_ATTR = re.compile(r"""([\w:-]+)\s*=\s*("[^"]*"|'[^']*'|[^\s>]+)""")
+_OUTSIDE = re.compile(r"\s*(?:https?:|[/\\]{2})", re.I)
+_API = re.compile(r"(?<![\w.-])/(?:api|rest)(?![\w.-])[^\s\"'`<>()\\]*")
+
+
+def _line(text: str, at: int) -> int:
+    return text.count("\n", 0, at) + 1
+
+
+def scan_pages(folder: Path, plugin_id: str) -> tuple[list[str], list[str], int]:
+    """(failures, notes, files looked at) for the plugin's pages/ folder: a sealed page mustn't go
+    to another address by itself or point a link with a target, or a form, outside Shelf; and it
+    reaches Shelf only through the bridge, so other /api addresses are noted."""
+    folder = Path(folder)
+    pages = folder / "pages"
+    failures, notes, seen = [], [], 0
+    if not pages.is_dir():
+        return failures, notes, seen
+    own = f"/api/plugins/{plugin_id}"
+    for path in sorted(p for p in pages.rglob("*") if p.is_file() and p.suffix.lower() in PAGE_SUFFIXES):
+        rel = path.relative_to(folder).as_posix()
+        try:
+            text = path.read_text(encoding="utf-8", errors="replace")
+        except OSError:
+            continue
+        seen += 1
+        lines = set()
+        for pattern, label in _NAVIGATION:
+            for m in pattern.finditer(text):
+                line = _line(text, m.start())
+                if line in lines:
+                    continue
+                lines.add(line)
+                failures.append(f"`{rel}:{line}`: `{label}` sends the page to another address, and Shelf closes a page "
+                                "that does (it left Shelf). Open its other pages with a link or shelf.open({page: …}), "
+                                "and outside sites with shelf.openLink(url)")
+        for m in _TAG.finditer(text):
+            tag = m.group(1).lower()
+            attrs = {k.lower(): v.strip("\"'") for k, v in _ATTR.findall(m.group(2))}
+            name = {"a": "href", "form": "action"}.get(tag, "formaction")
+            value = attrs.get(name)
+            if value is None or not _OUTSIDE.match(value) or (tag == "a" and "target" not in attrs):
+                continue
+            failures.append(f"`{rel}:{_line(text, m.start())}`: `<{tag} {name}=\"{value}\">` points outside Shelf, which "
+                            "a sealed page can't open: use shelf.openLink(url), which asks the person first")
+        for m in _API.finditer(text):
+            found = m.group(0)
+            if found == own or found.startswith(own + "/"):
+                continue
+            notes.append(f"`{rel}:{_line(text, m.start())}`: uses `{found}`, which isn't one of its own routes "
+                         f"(`{own}/…`). A sealed page reaches the rest of Shelf only through the bridge "
+                         "(shelf.call, shelf.play, shelf.history…), so this will fail")
+    return failures, notes, seen
+
+
 def check(folder: Path, run_tests: bool = True) -> Report:
     folder = Path(folder).resolve()
     r = Report(folder)
@@ -218,6 +289,12 @@ def check(folder: Path, run_tests: bool = True) -> Report:
                 r.failures.append("theme.css loads things from outside its folder: only data: and files under theme/ are allowed, and no @import")
             else:
                 r.passed.append("theme.css loads nothing from outside its folder")
+
+    page_failures, page_notes, page_files = scan_pages(folder, m.id)
+    r.failures += page_failures
+    r.notes += page_notes
+    if page_files and not page_failures:
+        r.passed.append("Its pages stay in Shelf (no going to other addresses, no links or forms aimed outside)")
 
     # It loads, as Shelf would load it.
     name = "shelf_plugin_check_" + m.id.replace("-", "_")

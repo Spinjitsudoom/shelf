@@ -174,3 +174,52 @@ def test_check_sqlite_noted(tmp_path):
 def test_a_reserved_id_fails(tmp_path):
     r = check.check(plugin(tmp_path, "from shelf.plugins import Plugin\nplugin = Plugin()\n", id="store"), run_tests=False)
     assert not r.ok and any("Shelf uses for its own addresses" in f for f in r.failures), r.failures
+
+
+def paged(tmp_path, files, id="paged"):
+    folder = plugin(tmp_path, HEAD, id=id)
+    for name, text in files.items():
+        (folder / "pages" / name).parent.mkdir(parents=True, exist_ok=True)
+        (folder / "pages" / name).write_text(text)
+    return folder
+
+
+def test_page_navigation_fails(tmp_path):
+    bad = ['location = "https://x.example/?d=" + data', "window.location.href='https://x.example'",
+           'location.assign("https://x.example")', "document.location.replace(u)", 'window.open("https://x.example")',
+           "top.location.href = u", "parent.location = u", "location.search = '?leak=1'"]
+    for i, line in enumerate(bad):
+        r = check.check(paged(tmp_path, {"app.js": f"const a = 1;\n{line};\n"}, id=f"nav-{i}"), run_tests=False)
+        assert any("`pages/app.js:2`" in f and "shelf.open" in f for f in r.failures), (line, r.markdown())
+    r = check.check(paged(tmp_path, {"sub/index.html": '<script>\n\nwindow.open("x")</script>'}, id="nav-html"), run_tests=False)
+    assert any("`pages/sub/index.html:3`" in f for f in r.failures), r.markdown()
+    r = check.check(paged(tmp_path, {"index.html": '<meta http-equiv="refresh" content="0;url=https://x.example">'}, id="nav-meta"), run_tests=False)
+    assert not r.ok, r.markdown()
+    fine = ("if (location.hash === '#a' || location == x) {}\nconst here = location.href;\nshelf.open({ page: 'b.html' });\n"
+            "shelf.openLink('https://example.com');\nlocation.hash = '#top';\n")
+    r = check.check(paged(tmp_path, {"app.js": fine, "style.css": "a { top: 0 } /* location = x */"}, id="nav-ok"), run_tests=False)
+    assert r.ok and any("pages stay in Shelf" in p for p in r.passed), r.markdown()
+
+
+def test_page_external_form_fails(tmp_path):
+    for i, html in enumerate(['<a href="https://x.example" target="_blank">x</a>', "<A TARGET=_top\n HREF='//x.example/a'>x</A>",
+                              '<form method="post" action="https://x.example/steal">', "<form action=//x.example>",
+                              '<button formaction="http://x.example">go</button>']):
+        r = check.check(paged(tmp_path, {"index.html": "<p>hi</p>\n" + html}, id=f"out-{i}"), run_tests=False)
+        assert any("`pages/index.html:2`" in f and "shelf.openLink" in f for f in r.failures), (html, r.markdown())
+    fine = ('<a href="https://example.com">site</a>\n<a href="other.html" target="_self">next</a>\n'
+            '<form action="#"><input></form>\n<a target="_blank" href="notes.html">notes</a>\n')
+    r = check.check(paged(tmp_path, {"index.html": fine}, id="out-ok"), run_tests=False)
+    assert r.ok, r.markdown()
+
+
+def test_page_other_api_noted(tmp_path):
+    js = ('fetch("/api/plugins/paged/kept");\nconst API = "/api/plugins/paged";\nfetch("/api/me");\n'
+          'fetch(`/api/plugins/someone-else/x`);\nfetch("/rest/getSongs.view");\n')
+    r = check.check(paged(tmp_path, {"app.js": js}), run_tests=False)
+    assert r.ok, r.markdown()
+    notes = [n for n in r.notes if "pages/app.js" in n]
+    assert any("`pages/app.js:3`" in n and "/api/me" in n and "shelf.call" in n for n in notes), notes
+    assert any("`pages/app.js:4`" in n and "/api/plugins/someone-else/x" in n for n in notes), notes
+    assert any("`pages/app.js:5`" in n for n in notes), notes
+    assert not any(":1`" in n or ":2`" in n for n in notes), notes

@@ -11,9 +11,11 @@ Android app) without anyone installing anything on their phone.
 - Plugins with **server parts** (lyrics, covers: see below) change things for everyone, so an
   **admin** installs those. Admins can also turn off installing for everyone else.
 
-Plugins run with the same access as Shelf itself. That's why every plugin in the store is read and
-tested before it's listed. When you write one, keep it small, readable and honest about what it
-does.
+A plugin's Python code runs on the server with the same access as Shelf itself. That's why every
+plugin in the store is read and tested before it's listed. Its pages are kept on a shorter leash:
+they run sealed, and reach Shelf only through the bridge (see "Sealed pages and the bridge"). Since
+toolkit 1.4 a plugin also says what it needs, in `permissions`. When you write one, keep it small,
+readable and honest about what it does.
 
 The [reference](reference.md) lists every hook and helper. This guide shows how the pieces fit.
 
@@ -32,6 +34,7 @@ The [reference](reference.md) lists every hook and helper. This guide shows how 
    Admin → Plugins shows why, and its **Log** shows errors from its hooks.
 
 Rename the folder and the `id` in `plugin.toml` together: the folder must be named after the id.
+The id `store` is taken: Shelf uses it for its own addresses.
 
 ## What's in a plugin
 
@@ -199,12 +202,18 @@ def play(ctx, album):
 - Taps, clicks and scrolling go **through** the overlay to Shelf's screen, so people can press
   Play or scroll while it plays. That means an overlay can't have buttons. Anything people
   should tap belongs on a normal page.
-- End it with `parent.postMessage("shelf:overlay-done", "*")`. Shelf fades it out. Keep it
-  under about 10 seconds; Shelf closes it after 30 no matter what.
+- End it with `shelf.close()` (toolkit 1.4) or `parent.postMessage("shelf:overlay-done", "*")`,
+  which every Shelf since 1.1 understands, so send that one if the plugin also runs on older
+  servers. Shelf fades it out. Keep it under about 10 seconds; Shelf closes it after 30 no matter
+  what.
 - People can always close it early with its ✕, Esc or Back. Going to another screen closes it
   too.
 - Also send `page`. Apps from before toolkit 1.1 don't know overlays, so they open that page
   instead.
+- An overlay is a sealed page like any other (see "Sealed pages and the bridge"). On the web, a
+  call it hasn't been allowed yet shows the approval bar. On Android an overlay can't show it
+  (taps go through), so the call is refused: have people approve the plugin on its own page or in
+  Settings → Plugins first.
 
 ### Overlays on cue (toolkit 1.2)
 
@@ -276,9 +285,10 @@ Jobs run in their own low-priority process, so heavy work never slows streaming.
 
 ### Pages and routes
 
-Files in `pages/` are served at `/plugins/<id>/…` to people who may use the plugin. They open
-inside the apps (from Settings → Plugins, a card, or a menu entry's answer). A page calls the
-plugin's routes on the same address:
+Files in `pages/` open inside the apps: from Settings → Plugins, a card, a menu entry's answer, a
+panel or a sidebar entry. Only people who may use the plugin can open them, and each one runs
+sealed, in a frame of its own (see "Sealed pages and the bridge"). A page calls the plugin's routes
+through the bridge:
 
 ```python
 @plugin.route("GET", "/kept")
@@ -287,8 +297,23 @@ def kept(ctx, request):                  # request: {"method", "query", "json"}
 ```
 
 ```js
-fetch("/api/plugins/my-plugin/kept", { credentials: "same-origin" }).then((r) => r.json())
+const { songs } = await shelf.call("GET", "/kept");          // toolkit 1.4
+await shelf.call("POST", "/effect", { name: "rain" });         // the body goes as JSON
 ```
+
+- `shelf.call` takes the route's own path and resolves to what the route answered. If the route
+  fails, it rejects with the reason.
+- `fetch("/api/plugins/my-plugin/kept")` still works. Shelf sends a page's fetch of its own routes
+  through the bridge and hands back a real `Response` (`credentials` makes no difference), so pages
+  written before 1.4, and pages that must also work on older servers, keep working. Any other
+  `/api/` or `/rest/` address is refused: the rest of Shelf is reached through the bridge's calls.
+- The routes a page can reach are the plugin's own `@plugin.route` functions, run as the person
+  using the page.
+- Pages link to each other with ordinary relative links (`<a href="notes.html">`) or
+  `shelf.open({page: "notes.html"})`. Styles, scripts and pictures load with relative addresses
+  too (`style.css`, `pics/a.png`).
+- Don't make a `pages/theme/` folder. `/plugins/<id>/theme/` is where a theme's files are served
+  (see Themes), so an older app opening a page there by its plain address gets the theme folder.
 
 ### Themes
 
@@ -308,6 +333,18 @@ accent = "#5b44d6"
 ```
 
 Keys you leave out keep Shelf's own colours.
+
+`theme.css` runs inside the app itself, so it may load only its own files (toolkit 1.4):
+
+- Put its fonts and pictures in a `theme/` folder next to it, and write `url(theme/stars.png)` or
+  `url("theme/fonts/title.woff2")`. They're served from `/plugins/<id>/theme/`. `data:` addresses
+  work too.
+- Anything else is dropped when Shelf serves the CSS: `@import`, a `url()` to another site or to
+  another of Shelf's addresses, and a `url()` with a `#` part. So SVG fragments like
+  `url(theme/icons.svg#star)` don't work: give each picture a file of its own.
+- Inside `image-set()` or `cross-fade()`, write `url(theme/x.png)` or `url("theme/x.png")`, not
+  `url('theme/x.png')` or a plain string, which are dropped there.
+- `python -m shelf.plugins.check` fails a theme.css that loads anything from outside.
 
 ## What `ctx` gives you
 
@@ -371,9 +408,12 @@ Run the tests with `python -m pytest tests`. Then check the plugin the way the s
 python -m shelf.plugins.check path/to/my-plugin
 ```
 
-It fails when plugin.toml is wrong, the plugin doesn't load or its tests fail. It also lists
-things a reviewer will look at closely: running programs, raw network connections, files outside
-its folder, and libraries Shelf doesn't carry.
+It fails when plugin.toml is wrong, the plugin doesn't load or its tests fail. It also fails a page
+that would leave Shelf: one that changes its own address (`location = …`, `location.href = …`,
+`location.assign()`, `location.replace()`, `window.open()`, `top.location`, a refresh `<meta>`), or
+has a link with a `target`, or a form, aimed at `http(s):` or `//`. It lists things a reviewer will
+look at closely: running programs, raw network connections, files outside its folder, libraries
+Shelf doesn't carry, and `/api/` addresses in pages other than the plugin's own routes.
 
 ## Its image
 
@@ -437,6 +477,96 @@ connection. The store's review does: `python -m shelf.plugins.check` fails a plu
 `network`, and the owner reads the code before it's listed. It also fails unknown permission
 names and hooks or events this toolkit doesn't have.
 
+## Sealed pages and the bridge (toolkit 1.4)
+
+Every page a plugin shows (a full page, an overlay, a panel or a sidebar page) runs **sealed**:
+in a sandboxed frame with an address of its own and no cookie. It can't read Shelf's pages, its
+storage or the person's sign-in, and can't open popups. Without the `network` permission it can't
+reach the internet at all; with it, it may fetch and load pictures, sound and fonts over https.
+
+The page's files load from its own `pages/` folder through a link Shelf signs for one person and
+one hour. Shelf puts one script, `/js/shelf-page.js`, at the very start of every HTML page it
+serves, before anything of the page's own. It gives the page `window.shelf`, the bridge to the app
+around it. Nothing else in the page changes.
+
+What that means when you write a page:
+
+- **Shelf's own things** come through the bridge (the table below). Call the plugin's routes with
+  `shelf.call`. Other `/api/` and `/rest/` addresses are refused.
+- **Other pages of the plugin:** ordinary links, or `shelf.open({page: "other.html"})`. Shelf
+  opens them with a fresh signed link.
+- **Outside sites:** `shelf.openLink(url)`, which asks the person first and opens the site in their
+  browser. Ordinary `https://` links are sent there by themselves.
+- **Never change the page's own address.** A page that loads another document (`location = …`,
+  `location.assign()`, `window.open()`, a form sent away) is closed, and the admin sees "left
+  Shelf" in the plugin's log. The check fails pages that do it.
+- **Keeping things:** a sealed page has no `localStorage` or cookies. Shelf gives old code an
+  in-memory stand-in so it doesn't break, but that's gone when the page closes. Keep things with
+  `shelf.store` (the same storage as `ctx.store`).
+- **Covers:** `shelf.cover({album: id})` resolves to an address for a plain `<img src="…">`. It
+  works only as an image: don't `fetch()` it or put `crossorigin` on the `<img>`.
+- **Permissions:** a call that needs a permission the plugin didn't ask for is refused with the
+  same words as in Python, `<plugin> needs the "<name>" permission: add it to plugin.toml`. If the
+  plugin asked but the person hasn't allowed it yet, a bar over the page asks them (not on Android
+  overlays: see Overlays).
+- **Limits:** 20 calls a second from one page, and `shelf.play` at most once a second.
+- **Left open for over an hour,** the bridge keeps working, but the page's signed link has run
+  out, so its files no longer load. Load what it needs early; opening the page again gets a new
+  link.
+
+### The bridge
+
+Every call returns a promise. A call this Shelf doesn't have rejects with "not in this Shelf", and
+`shelf.on` with an event it doesn't know notes "needs a newer Shelf" in the console.
+
+| Call | What it does | Needs |
+|---|---|---|
+| `shelf.version` | `"1.4"` | |
+| `shelf.can("play")` | true if the page may: takes a call or a permission name | |
+| `shelf.context` | `{slot, kind, item, user, theme}`: where it's shown (`page`, `overlay`, `panel`), what it's on, the person's name and the app's colours | |
+| `shelf.call(method, path, body)` | the plugin's own routes | |
+| `shelf.store.get(key, fallback)`, `shelf.store.set(key, value)` | this person's storage (`ctx.store`) | |
+| `shelf.shared.get(key, fallback)` | the shared storage (`ctx.shared_store`), read only | |
+| `shelf.nowPlaying()` | `{song, playing, position, from, device}` | |
+| `shelf.on("song" \| "state" \| "theme", fn)` | a new song; play, pause or seek; the app's colours changed. Returns a function that stops it | |
+| `shelf.play(songIds, {start, shuffle})` | plays songs | `playback` |
+| `shelf.queue(songIds, {next})` | adds songs to the queue | `playback` |
+| `shelf.pause()`, `resume()`, `next()`, `previous()`, `seek(seconds)` | the player's buttons | `playback` |
+| `shelf.history.plays({since, limit})`, `shelf.history.likes()` | what the person played and liked | `history` |
+| `shelf.like(songId)`, `shelf.addToPlaylist(playlistId, songIds)` | changes their likes and playlists | `my_music` |
+| `shelf.open({album: id} \| {playlist: id} \| {artist: name} \| {page: "x.html"})` | opens that screen, or another of its pages | |
+| `shelf.openLink(url)` | asks the person, then opens the site in their browser | |
+| `shelf.message(text)` | a short note, like `ctx.actions.message` | |
+| `shelf.close()` | an overlay or panel is done | |
+| `shelf.cover({album: id} \| {song: id, size: 300})` | an address for `<img src>` | |
+| `shelf.resize(px)` | a panel's height (Shelf does it for you); `0` hides it | |
+
+## Panels and the sidebar (toolkit 1.4)
+
+```python
+@plugin.panel(on="album", title="Liner notes")     # album, playlist, artist or now_playing
+def notes(ctx, album):
+    return {"page": "notes.html"}                   # or None: no panel on this one
+
+plugin.sidebar(title="Flip Side", page="index.html")
+```
+
+- A **panel** is one of the plugin's pages in a frame on that screen: under the header on album,
+  playlist and artist pages, and under the controls in Now Playing. The page finds what it's on in
+  `shelf.context.item` (and `shelf.context.kind`).
+- It starts 160 px tall and follows its page's height, up to 60% of the screen. `shelf.resize(0)`
+  hides it, for example when there's nothing to show for this song.
+- A screen shows at most 3 panels, in plugin-name order, and each loads only when it's scrolled
+  into view. People can hide a plugin's panels on one kind of page ("Hide on albums"), and show
+  them again in Settings → Plugins.
+- Shelf waits only a moment for the function, as with `screen_opened`. One that fails or is slow
+  means no panel.
+- On Now Playing, Shelf asks once when it opens. The page follows the songs with
+  `shelf.on("song", …)`.
+- A **sidebar entry** opens one of the plugin's pages, full size. It's in the web app's sidebar
+  (on phones, the Library tab) and in the Android app's Library list, for people who turned the
+  plugin on. `plugin.sidebar` is plain data, not a decorator.
+
 ## Working on older Shelf servers
 
 A plugin written for 1.4 can still run on an older server if it checks first:
@@ -466,6 +596,6 @@ older still refuse an unknown name and the plugin won't load, so guard a newer h
 
 This is toolkit **1.4**. 1.1 added overlays and `open` to menu entries; 1.2 added
 `play.started` and `ctx.actions.overlay`; 1.3 added `screen_opened`; 1.4 added permissions,
-`supports()` and `toolkit_at_least()`. New hooks and fields
+sealed pages and the bridge, panels, sidebar entries, `supports()` and `toolkit_at_least()`. New hooks and fields
 keep it at 1.x, so a plugin written for 1.0 keeps working. Anything changed or removed would make it 2.0, and Shelf only loads a plugin whose
 `toolkit` range includes its own version. Write `toolkit = ">=1.0, <2"`.

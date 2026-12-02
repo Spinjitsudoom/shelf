@@ -450,12 +450,61 @@ own wrapper HTML.
 - **Redmi checks,** batched for the owner: a panel on an album, the Now Playing panel, the
   sidebar entry, the Flip Side overlay still touch-through, and `shelf.play` from a page.
 
-## Left to the builder
+## Left to the builder (decided while building)
 
-- Exact CSP directives, after testing in both engines.
-- Cover delivery (signed links or data).
-- Where the sidebar entry sits on Android.
-- Whether panels and the screen hook share one hook-runner call.
-- How `shelf.js` reports errors to the console.
-- Splitting into two releases (Part A, then Part B) or one. Part A can ship alone; Part B relies
-  on Part A's permissions.
+- **Exact CSP directives.** Every file under a signed link is served with:
+
+  ```
+  sandbox allow-scripts; default-src 'none';
+  script-src <o>/js/shelf-page.js <o>/plugins/<id>/ 'unsafe-inline';
+  style-src <o>/plugins/<id>/ 'unsafe-inline';
+  img-src <o>/plugins/<id>/ <o>/api/plugin-covers/ data: blob: [https:];
+  media-src <o>/plugins/<id>/ <o>/api/plugin-covers/ data: blob: [https:];
+  font-src <o>/plugins/<id>/ data: [https:];
+  connect-src 'none'            (with network: connect-src https:)
+  ```
+
+  - `<o>` is the request's own scheme and Host, checked so a Host header can't add anything.
+    `'self'` isn't used: in a sandboxed (opaque-origin) document it doesn't mean the server in
+    every engine. The `[https:]` parts are there only with `network`.
+  - An http `<o>` is also listed as https at the same host and port. Behind an https proxy that
+    Shelf wasn't told to trust (`FORWARDED_ALLOW_IPS`), the request looks like http while the
+    browser is on https, and Chromium doesn't let `http://host:8443` cover `https://host:8443`.
+    Checked in headless Chromium behind a TLS proxy (Task 16): with the Host kept (Caddy, or nginx
+    with `proxy_set_header Host $host` as docs/docker.md says) pages load whether or not the proxy
+    is trusted, on 443 and on other ports. A proxy that rewrites Host to the backend's address
+    isn't supported (Connect doesn't work there either).
+  - `'unsafe-inline'` stays: inline scripts are common in plugin pages (the Flip Side's), and what
+    seals a page is the sandbox and `connect-src`, not the script list.
+  - Every other answer under a signed link (404, 403, 400, 416, HEAD) carries at least `sandbox`.
+    Page files also get `X-Content-Type-Options: nosniff`, `Referrer-Policy: no-referrer` and
+    `Access-Control-Allow-Origin: *` (a sealed page's module scripts and fonts load as
+    `Origin: null` requests; the signature is what guards them). HTML is `no-store`.
+- **The bridge script's place.** `/js/shelf-page.js` goes first in every HTML file: after a
+  byte-order mark and doctype, before any of the page's own markup, not "at the start of
+  `<head>`". A `<head>` can sit inside a comment or a script, or come after a script of the
+  page's, which would then run before the bridge. A comment before the doctype isn't skipped.
+- **Cover delivery: signed links.** `shelf.cover` resolves to
+  `/api/plugin-covers/<album|song>/<id>?plugin=<id>&sig=<coverSig>[&size=]`. The signature binds
+  person, plugin and expiry (an hour) under its own key, so it can't open pages and a page link
+  can't fetch covers. Album and song covers only. The host fetches a new signature after 50
+  minutes. Pages use it in a plain `<img>` only: `connect-src` blocks `fetch()`, and `crossorigin`
+  would make it a CORS request.
+- **The sidebar entry on Android:** in the Library screen's list of places, after Favourites and
+  Your Episodes, as a "Plugin" row with a sparkle icon. On the web it's in the desktop sidebar
+  under the library entries, and on phone-width screens in the Library tab.
+- **Panels and the screen hook share a round trip, not a hook call.** `POST
+  /api/plugin-screens/{on}` answers the overlay and the panels together; `screen_opened` and
+  `panel` run as separate hook calls, each with its own short wait. Now Playing asks for panels
+  only.
+- **How the page side reports errors.** The page script is `shelf-page.js` (the spec's
+  `shelf.js`). A refused call rejects its promise with an `Error` carrying the reason (the
+  permission words, "not in this Shelf", "too many calls", or the route's own error); nothing is
+  thrown synchronously. The console gets one "needs a newer Shelf: <name>" per unknown event, one
+  hint about `shelf.store` when a page touches `localStorage`, and a warning when a link can't be
+  opened. The host warns "<plugin>: its page …, so Shelf closed it (it left Shelf)" and reports
+  it to `POST /api/plugin-frames/<id>/left` for the admin's log.
+- **One release or two:** Parts A and B are both on main, written up as one "toolkit 1.4"
+  release (release notes, What's new and FEATURES). The Android app's plugin frames need the
+  server's `plugin-frame.html`, so the Android app and the server go out together. The owner
+  picks the version number.

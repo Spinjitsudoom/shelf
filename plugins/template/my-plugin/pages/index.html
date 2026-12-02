@@ -14,7 +14,8 @@
   <h1>Songs to come back to</h1>
   <ul id="list"><li>Loading…</li></ul>
   <script>
-    // A plugin page is on the same address as Shelf, so it can call the plugin's routes.
+    // Shelf passes a page's fetch of its own routes on to the plugin (on toolkit 1.4 and later,
+    // shelf.call("GET", "/kept") does the same in fewer words).
     fetch("/api/plugins/my-plugin/kept", { credentials: "same-origin" })
       .then((r) => r.json())
       .then(({ songs }) => {

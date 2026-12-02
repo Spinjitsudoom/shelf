@@ -1,3 +1,17 @@
+## Unreleased: toolkit 1.4
+
+**Plugins now ask before they do things.** Each plugin lists what it needs: seeing what you've played and liked, changing your playlists and likes, controlling what's playing, showing effects over the app, or talking to services on the internet. You see that list in plain words, and say yes, before it turns on. If an update asks for more, the plugin keeps running with what you allowed, and Settings → Plugins shows what it wants, with an Allow button. Plugins made before this keep working, marked "Made before permissions".
+
+**Plugin pages are sealed.** A plugin's pages, effects and panels now run closed off from the rest of Shelf. They can't see your sign-in, Shelf's other pages or its storage, and they can't reach the internet unless the plugin asked to. They reach Shelf only through a small set of calls that check the plugin's permissions. A page that tries to go somewhere else is closed, and the admin sees it in the plugin's log.
+
+**Plugin panels and sidebar entries.** A plugin can now add a panel to album, playlist and artist pages and to Now Playing (liner notes, say), and an entry in the sidebar (in the Android app, in the Library list). A panel's menu hides that plugin's panels on that kind of page, and Settings → Plugins shows them again.
+
+**Themes can't load anything from outside.** A theme's extra styling may use only its own pictures and fonts.
+
+**Update the Android app together with the server.** Older Android apps open plugin pages sealed but without the new calls, so pages that use their plugin's own features (the Flip Side's, for one) don't work there until the app is updated.
+
+**For plugin writers (toolkit 1.4):** plugins you already have keep working. Without a `permissions` list a plugin keeps everything it could do before, and a page that calls its own routes with `fetch("/api/plugins/<id>/…")` still works. A page that called any other part of Shelf's API directly stops working: use the bridge instead (`shelf.call`, `shelf.play`, `shelf.store` and the rest). A page can't change its own address any more: link between your pages or use `shelf.open`, and open outside sites with `shelf.openLink`. `localStorage` doesn't last in a sealed page, so keep things with `shelf.store`. `python -m shelf.plugins.check` now fails a plugin that uses the network without asking, and a page that would leave Shelf. See "Permissions", "Sealed pages and the bridge" and "Panels and the sidebar" in the [plugin guide](https://github.com/Spinjitsudoom/shelf/blob/main/docs/plugins/guide.md).
+
 ## Shelf 2.1.2: plugin effects when you open a page
 
 **Open a playlist, and its effect plays.** A plugin can now play its moment the instant you open an album, playlist or artist, with nothing to press. The Flip Side 0.4.0 uses this: open a playlist you gave its own effect and the storm plays over it, then fades away. In its settings you choose when: when you open it, when it starts playing, or both. The same playlist never plays twice within a minute. On Android, an effect now also closes when you go to another page, as it already did on the web. For plugin writers this is toolkit 1.3: `@plugin.screen_opened` (see "Overlays when a page opens" in the [plugin guide](https://github.com/Spinjitsudoom/shelf/blob/main/docs/plugins/guide.md)).

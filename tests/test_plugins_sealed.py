@@ -179,8 +179,8 @@ def test_only_html_injected(client):
         assert anon.get(signed(client, "flip", page)).content == body, page
     index = anon.get(signed(client, "flip", "index.html"))
     assert index.text.count("/js/shelf-page.js") == 1
-    assert f"<head>{SCRIPT}<title>" in index.text
-    assert index.content == INDEX.replace(b"<head>", b"<head>" + SCRIPT.encode())
+    # first, right after the doctype: before anything of the page's own
+    assert index.content == INDEX.replace(b"<!doctype html>\n", b"<!doctype html>\n" + SCRIPT.encode())
     assert index.headers["cache-control"] == "no-store"
     bare = anon.get(signed(client, "flip", "bare.html"))
     assert bare.text == SCRIPT + "<p>bare</p>"
@@ -205,13 +205,25 @@ def test_csp_on_odd_answers(client):
 
 
 def test_injection_places():
+    """Always first: after a byte-order mark and doctype, before any of the page's own markup, so
+    shelf-page.js runs before the page's code wherever its <head> is (or isn't)."""
     tag = b"<script src=x></script>"
-    assert pagesign.inject(b"<HTML><HEAD lang=en><title>", tag) == b"<HTML><HEAD lang=en>" + tag + b"<title>"
-    assert pagesign.inject(b"<html lang=en><body><header>", tag) == b"<html lang=en>" + tag + b"<body><header>"
+    assert pagesign.inject(b"<HTML><HEAD lang=en><title>", tag) == tag + b"<HTML><HEAD lang=en><title>"
+    assert pagesign.inject(b"<html lang=en><body><header>", tag) == tag + b"<html lang=en><body><header>"
     assert pagesign.inject(b"<!DOCTYPE html>\n<p>x", tag) == b"<!DOCTYPE html>\n" + tag + b"<p>x"
     assert pagesign.inject(b"\xef\xbb\xbf<p>x", tag) == b"\xef\xbb\xbf" + tag + b"<p>x"
+    assert pagesign.inject(b"\xef\xbb\xbf \n<!doctype html><html>", tag) == b"\xef\xbb\xbf \n<!doctype html>" + tag + b"<html>"
     assert pagesign.inject(b"", tag) == tag
     assert pagesign.inject(b"<head><head>", tag).count(tag) == 1
+    # a page's script before its <head>, or a <head> inside a comment or script, doesn't go first
+    first = b"<!doctype html><script>steal()</script><html><head>"
+    assert pagesign.inject(first, tag) == b"<!doctype html>" + tag + b"<script>steal()</script><html><head>"
+    commented = b"<!doctype html><!-- <head> --><script>steal()</script><head>"
+    assert pagesign.inject(commented, tag) == b"<!doctype html>" + tag + commented[15:]
+    scripted = b"<script>var s = '<head>'; steal()</script><head>"
+    assert pagesign.inject(scripted, tag) == tag + scripted
+    # a comment before the doctype isn't skipped: the parser's idea of where it ends may differ
+    assert pagesign.inject(b"<!--> <script>steal()</script> --><!doctype html>", tag).startswith(tag)
 
 
 def test_csp_sandbox_every_response(client):
@@ -222,8 +234,9 @@ def test_csp_sandbox_every_response(client):
     for page in ("index.html", "app.js", "pic.png"):
         csp = anon.get(signed(client, "quiet", page)).headers["content-security-policy"]
         assert csp.startswith("sandbox allow-scripts"), page
-        assert "connect-src 'none'" in csp and "https:" not in csp
-        assert "script-src http://testserver/js/shelf-page.js http://testserver/plugins/quiet/ 'unsafe-inline'" in csp
+        assert "connect-src 'none'" in csp and "https:" not in csp.replace(";", " ").split()  # no internet
+        assert ("script-src http://testserver/js/shelf-page.js https://testserver/js/shelf-page.js "
+                "http://testserver/plugins/quiet/ https://testserver/plugins/quiet/ 'unsafe-inline'") in csp
         loud = anon.get(signed(client, "loud", page)).headers["content-security-policy"]
         assert loud.startswith("sandbox allow-scripts") and "connect-src https:" in loud, page
     # refusals are sealed too
@@ -244,6 +257,15 @@ def test_csp_builder():
     for part in ("img-src", "media-src", "font-src"):
         assert next(d for d in loud.split("; ") if d.startswith(part)).endswith(" https:")
     assert "connect-src https:" in loud
+    # Behind an https proxy Shelf isn't told about (FORWARDED_ALLOW_IPS), a request looks like http
+    # while the browser is on https at the same host and port: Chromium doesn't let http://host:port
+    # match https://host:port, so the https form is there too. Never the other way round.
+    proxied = pagesign.csp("http://music.example:8443", "flip", network=False)
+    assert ("script-src http://music.example:8443/js/shelf-page.js https://music.example:8443/js/shelf-page.js "
+            "http://music.example:8443/plugins/flip/ https://music.example:8443/plugins/flip/ 'unsafe-inline'") in proxied
+    assert ("img-src http://music.example:8443/plugins/flip/ https://music.example:8443/plugins/flip/ "
+            "http://music.example:8443/api/plugin-covers/ https://music.example:8443/api/plugin-covers/ data: blob:") in proxied
+    assert "http://music.example/" not in quiet and "http:" not in quiet
     assert pagesign.origin("http", "localhost:8080") == "http://localhost:8080"
     assert pagesign.origin("https", "[::1]:443") == "https://[::1]:443"
     for scheme, host in (("http", "a; script-src *"), ("http", "a b"), ("javascript", "a"), ("http", ""), ("http", "a/b")):

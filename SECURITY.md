@@ -30,3 +30,24 @@ Only the latest release gets security fixes. The server tells its admin when the
 
 For using Shelf away from home, Tailscale (see the README) or HTTPS through a reverse proxy
 (see docs/docker.md) keep passwords from crossing the internet in the clear.
+
+## Plugins
+
+- A plugin's Python code runs on the server with Shelf's own access, so every plugin in the
+  store is read and tested before it's listed. Install plugins from the store, or from people
+  you trust.
+- A plugin says what it needs (its permissions), and each person sees that list and approves it
+  before turning the plugin on. Asking for something it didn't declare is refused.
+- Plugin pages are sealed. They run in a sandboxed frame with no cookie and no way into Shelf's
+  pages or storage, and they load only their own files: without the `network` permission they
+  can't reach the internet at all. They reach Shelf only through the bridge, which checks the
+  plugin's permissions and limits how often it's called. A page that sends itself to another
+  address is closed, and the admin sees it in the plugin's log.
+- A theme's CSS can load only the theme's own files.
+- **Signing in through a reverse proxy? Keep browsers up to date.** Shelf doesn't take the
+  proxy's word for requests made by a sealed page or by another website, which it recognises by
+  `Origin: null` or `Sec-Fetch-Site: cross-site`. Browsers that don't send `Sec-Fetch-Site`
+  (Safari before 16.4, Firefox before 90) leave a gap there: another site, or a sealed page, could
+  make the proxy sign in a plain image or link request. It can't read the answer, but a Subsonic
+  address that changes something with a plain GET (starring a song, for example) could still
+  happen. Signing in with Shelf's own accounts (no proxy sign-in) isn't affected.

@@ -77,14 +77,23 @@ def origin(scheme: str, host: str) -> str | None:
 def csp(origin: str, plugin: str, network: bool) -> str:
     """The Content-Security-Policy for every file of a plugin's pages. `sandbox allow-scripts` seals
     the page however it's opened; the rest keeps it to its own files, the bridge script and, with the
-    `network` permission, https."""
-    own = f"{origin}/plugins/{plugin}/"
+    `network` permission, https.
+
+    An http origin is also allowed as https at the same host and port: behind an https proxy that
+    Shelf wasn't told to trust (FORWARDED_ALLOW_IPS), the request looks like http while the browser
+    is on https, and Chromium doesn't count http://host:port as covering https://host:port."""
+    bases = [origin] + (["https://" + origin[len("http://"):]] if origin.startswith("http://") else [])
+
+    def at(path: str) -> str:
+        return " ".join(base + path for base in bases)
+
+    own = at(f"/plugins/{plugin}/")
     net = " https:" if network else ""
-    images = f"{own} {origin}/api/plugin-covers/ data: blob:{net}"
+    images = f"{own} {at('/api/plugin-covers/')} data: blob:{net}"
     return "; ".join([
         "sandbox allow-scripts",
         "default-src 'none'",
-        f"script-src {origin}/js/shelf-page.js {own} 'unsafe-inline'",
+        f"script-src {at('/js/shelf-page.js')} {own} 'unsafe-inline'",
         f"style-src {own} 'unsafe-inline'",
         f"img-src {images}",
         f"media-src {images}",
@@ -93,15 +102,17 @@ def csp(origin: str, plugin: str, network: bool) -> str:
     ])
 
 
-_HEAD = re.compile(rb"<head(?:\s[^>]*)?>", re.IGNORECASE)
-_HTML = re.compile(rb"<html(?:\s[^>]*)?>", re.IGNORECASE)
-_LEAD = re.compile(rb"(?:\xef\xbb\xbf)?\s*(?:<!doctype[^>]*>\s*)?", re.IGNORECASE)
+# A byte-order mark, white space (as HTML counts it) and a doctype: nothing that runs. A doctype ends at its first ">"
+# for the browser too. A comment isn't skipped, since where one ends is easy to read differently.
+_LEAD = re.compile(rb"(?:\xef\xbb\xbf)?[ \t\n\f\r]*(?:<!doctype[^>]*>[ \t\n\f\r]*)?", re.IGNORECASE)
 
 
 def inject(html: bytes, tag: bytes) -> bytes:
-    """`tag` put into a page once: right after <head…>, else after <html…>, else before the first
-    element (after any byte-order mark and doctype). Nothing else changes. This is only how the
-    bridge arrives; the policy above is what keeps a page sealed, wherever the tag lands."""
-    found = _HEAD.search(html) or _HTML.search(html)
-    at = found.end() if found else _LEAD.match(html).end()
+    """`tag` put into a page once, first: after any byte-order mark and doctype, before any of the
+    page's own markup. Not after the first <head…>: that could be inside a comment or a script, or
+    come after a script of the page's, which would then run before the bridge. A script before
+    <html> lands in the head the browser makes, and the page's own <html>/<head> tags still work.
+    Nothing else changes. This is only how the bridge arrives; the policy above is what keeps a
+    page sealed, wherever the tag lands."""
+    at = _LEAD.match(html).end()
     return html[:at] + tag + html[at:]
