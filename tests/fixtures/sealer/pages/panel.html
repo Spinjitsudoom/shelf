@@ -1,0 +1,14 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>panel</title></head>
+<body style="margin:0;height:300px">
+<script>
+// A panel: asks for 300 px and shows which item it was opened on (read by tests/browser/sealed_check.py).
+shelf.resize(300);
+const wait = setInterval(() => {
+  const c = shelf.context;
+  if (!c) return;
+  clearInterval(wait);
+  document.title = JSON.stringify({ slot: c.slot, kind: c.kind, id: c.item && c.item.id });
+}, 50);
+</script>
+</body></html>

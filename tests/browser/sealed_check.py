@@ -521,6 +521,69 @@ def test_sealed_pages_in_chromium():
         b.wait("the close.html overlay", lambda: b.in_frame("/close.html", "document.title"))
         b.wait("shelf.close() to close the overlay", lambda: b.eval("!document.querySelector('.plugin-overlay')"), 10)
 
+        # ---- a panel on an album page, and the sidebar entry ----
+        # a window tall enough for 300 px (panels stop at 60% of the height)
+        b.send("Emulation.setDeviceMetricsOverride", {"width": 1280, "height": 900, "deviceScaleFactor": 1, "mobile": False}, session=b.page)
+        b.pump(1)
+        if b.eval("document.getElementById('btn-npv').getAttribute('aria-pressed')") == "true":
+            b.eval("document.getElementById('btn-npv').click(), true")  # Now Playing has its own panel, tested below
+        b.wait("Now Playing to be closed", lambda: b.eval("!document.querySelector('#npv-panels iframe')"))
+        b.send("Page.navigate", {"url": server.base + "/#/album/1"}, session=b.page)
+        b.wait("the panel's box", lambda: b.eval("!!document.querySelector('.album-page .plugin-panels .plugin-panel')"))
+        assert b.eval("document.querySelector('.plugin-panel-head h3').textContent") == "Sealer · Sealer panel"
+        b.eval("document.querySelector('.plugin-panel').scrollIntoView(), true")  # panels mount once they're in view
+        size = b.wait("the panel's frame at 300 px", lambda: b.eval(
+            "(() => { const f = document.querySelector('.plugin-panels iframe'); "
+            "return f && Math.round(f.getBoundingClientRect().height) === 300 && {h: Math.round(f.getBoundingClientRect().height), "
+            "cls: f.className, sandbox: f.getAttribute('sandbox')}; })()"))
+        assert size == {"h": 300, "cls": "plugin-panel-frame", "sandbox": "allow-scripts"}, size
+        ctx = b.wait("the panel's context", lambda: (lambda t: json.loads(t) if t and t.startswith("{") else None)(
+            b.in_frame("/panel.html", "document.title")))
+        print("panel context:", ctx)
+        assert ctx == {"slot": "panel", "kind": "album", "id": 1}, ctx
+        side = b.eval("[...document.querySelectorAll('#lib-plugins .lib-plugin')].map((a) => [a.getAttribute('href'), a.textContent.trim()])")
+        assert side == [["#/plugin/sealer/probe.html", "Sealer side"]], side
+        b.eval("document.querySelector('[data-panel-menu]').click(), true")  # ⋯, then "Hide on albums"
+        menu = b.wait("the panel's menu", lambda: b.eval("[...document.querySelectorAll('#menu-layer .menu-item')].map((i) => i.textContent.trim())"))
+        assert menu == ["Hide on albums", "Hide on playlists", "Hide on artists", "Hide on Now Playing"], menu
+        b.eval("document.querySelector('#menu-layer .menu-item').click(), true")
+        b.wait("the panel to go", lambda: b.eval("!document.querySelector('.plugin-panels iframe')"))
+        assert server.get("/api/plugin-panels/hidden", token) == [{"plugin": "sealer", "kind": "album"}]
+        server.host.state.hide(1, "sealer", "album", False)
+        b.send("Page.navigate", {"url": server.base + "/#/albums"}, session=b.page)
+        b.wait("the panel's frame to be taken away", lambda: b.eval("!document.querySelector('.plugin-panels iframe')"))
+
+        # ---- a playlist panel ----
+        pid = b.eval("fetch('/api/playlists', {method: 'POST', headers: {'Content-Type': 'application/json'}, "
+                     "body: JSON.stringify({name: 'Panel list', trackIds: [1, 2]})}).then((r) => r.json()).then((j) => j.id)")
+        b.send("Page.navigate", {"url": server.base + f"/#/playlist/{pid}"}, session=b.page)
+        b.wait("the playlist's panel box", lambda: b.eval("!!document.querySelector('.playlist-page .plugin-panel')"))
+        b.eval("document.querySelector('.plugin-panel').scrollIntoView(), true")
+        pctx = b.wait("the playlist panel's context", lambda: (lambda t: json.loads(t) if t and t.startswith("{") and '"playlist"' in t else None)(
+            b.in_frame("/panel.html", "document.title")))
+        assert pctx == {"slot": "panel", "kind": "playlist", "id": pid}, pctx
+
+        # ---- a Now Playing panel: mounts once, and keeps its frame when the song changes ----
+        b.send("Page.navigate", {"url": server.base + "/#/album/1"}, session=b.page)
+        b.wait("the album page", lambda: b.eval("!!document.querySelector('.album-page [data-action=play-list]')"))
+        b.eval("document.querySelector('[data-action=play-list]').click(), true")
+        b.wait("a song to be current", lambda: b.eval("!!document.querySelector('#btn-play')") and
+               b.eval("document.getElementById('player').dataset.empty !== 'true'"))
+        if b.eval("document.getElementById('btn-npv').getAttribute('aria-pressed')") != "true":
+            b.eval("document.getElementById('btn-npv').click(), true")
+        b.wait("the Now Playing panel's frame", lambda: b.eval("!!document.querySelector('#npv-panels iframe')"))
+        b.eval("window.__npFrame = document.querySelector('#npv-panels iframe'), true")
+        nctx = b.wait("the Now Playing panel's context", lambda: (lambda t: json.loads(t) if t and t.startswith("{") and '"now_playing"' in t else None)(
+            b.in_frame("/panel.html", "document.title")))
+        assert nctx["slot"] == "panel" and nctx["kind"] == "now_playing", nctx
+        first = b.eval("document.querySelector('#npv-body .npv-title')?.textContent")
+        b.eval("document.getElementById('btn-next').click(), true")
+        b.wait("the next song in the panel", lambda: b.eval("document.querySelector('#npv-body .npv-title')?.textContent") not in (None, first))
+        assert b.eval("window.__npFrame === document.querySelector('#npv-panels iframe') && window.__npFrame.isConnected"), "the panel was remounted"
+        b.eval("document.getElementById('btn-npv').click(), true")  # closing Now Playing takes the panel away
+        b.wait("the Now Playing panel to go", lambda: b.eval("!document.querySelector('#npv-panels iframe')"))
+        b.send("Emulation.clearDeviceMetricsOverride", session=b.page)
+
         # ---- the Flip Side, unchanged ----
         if server.host.get("flip-side"):
             b.send("Page.navigate", {"url": server.base + "/#/plugin/flip-side/index.html"}, session=b.page)
