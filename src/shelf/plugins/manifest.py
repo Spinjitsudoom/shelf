@@ -80,9 +80,9 @@ class Manifest:
 
     @property
     def wants(self) -> frozenset[str]:
-        """The permissions this plugin asks for: all of them when legacy, else the known ones it lists."""
-        from . import PERMISSIONS
-        return frozenset(PERMISSIONS) if self.legacy else frozenset(self.permissions) & frozenset(PERMISSIONS)
+        """The permissions this plugin asks for: the frozen legacy set when legacy, else the known ones it lists."""
+        from . import LEGACY_PERMISSIONS, PERMISSIONS
+        return frozenset(LEGACY_PERMISSIONS) if self.legacy else frozenset(self.permissions) & frozenset(PERMISSIONS)
 
 
 def _fields(raw, where: str) -> list[Field]:

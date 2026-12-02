@@ -4920,6 +4920,9 @@ def create_app(cfg: Config, start_scanner: bool = True) -> FastAPI:
             server = plugin_grants.effective(m, state, item.id, None)
             have = (server - _PERSONAL_DATA) | (server & own & _PERSONAL_DATA)
         missing = [p for p in PLUGIN_PERMISSIONS if p in _PERSONAL_DATA and p in m.wants and p not in own]
+        if not personal:
+            # Only what the server's approval allows can take effect; asking for the rest is pointless.
+            missing = [p for p in missing if p in server]
         return [p for p in PLUGIN_PERMISSIONS if p in have], missing
 
     @app.get("/api/tracks")

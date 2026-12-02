@@ -219,11 +219,34 @@ def test_injection_places():
     first = b"<!doctype html><script>steal()</script><html><head>"
     assert pagesign.inject(first, tag) == b"<!doctype html>" + tag + b"<script>steal()</script><html><head>"
     commented = b"<!doctype html><!-- <head> --><script>steal()</script><head>"
-    assert pagesign.inject(commented, tag) == b"<!doctype html>" + tag + commented[15:]
+    assert pagesign.inject(commented, tag) == b"<!doctype html><!-- <head> -->" + tag + b"<script>steal()</script><head>"
     scripted = b"<script>var s = '<head>'; steal()</script><head>"
     assert pagesign.inject(scripted, tag) == tag + scripted
-    # a comment before the doctype isn't skipped: the parser's idea of where it ends may differ
-    assert pagesign.inject(b"<!--> <script>steal()</script> --><!doctype html>", tag).startswith(tag)
+
+
+def test_injection_skips_leading_comments_like_the_tokenizer():
+    """Comments, an XML prolog and bogus comments before the doctype are skipped exactly where the HTML
+    tokenizer ends them, so the page keeps its doctype (standards mode) and the tag is still the first
+    thing that runs."""
+    tag = b"<script src=x></script>"
+
+    def at(page, rest):
+        out = pagesign.inject(page, tag)
+        assert out == page[:len(page) - len(rest)] + tag + rest, out
+    at(b"<!-- made by x -->\n<!doctype html>\n<p>x", b"<p>x")
+    at(b"\xef\xbb\xbf<?xml version='1.0'?>\n<!DOCTYPE html><html>", b"<html>")
+    at(b"<!--> <script>steal()</script> --><!doctype html>", b"<script>steal()</script> --><!doctype html>")
+    at(b"<!---> <script>steal()</script> -->", b"<script>steal()</script> -->")
+    at(b"<!----><script>s()</script>", b"<script>s()</script>")
+    at(b"<!-- a --!> <script>s()</script>", b"<script>s()</script>")
+    at(b"<!-- a --!x <script>s()</script> --><p>", b"<p>")       # "--!x" doesn't end it
+    at(b"<!-- a -- > b --><p>", b"<p>")                          # nor does "-- >"
+    at(b"<![CDATA[ x ]]><p>", b"<p>")                            # a bogus comment, to the first ">"
+    at(b"<!x <script>s()</script>", b"s()</script>")             # "<!x <script>" is one bogus comment
+    at(b"<!doctype html><!-- a --> <!-- b --><p>", b"<p>")
+    # an unclosed comment: the tag goes before it (everything after is comment anyway)
+    at(b"<!doctype html><!-- never closed <script>s()</script>", b"<!-- never closed <script>s()</script>")
+    at(b"<!-- a > b <script>s()</script>", b"<!-- a > b <script>s()</script>")
 
 
 def test_csp_sandbox_every_response(client):

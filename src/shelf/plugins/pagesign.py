@@ -102,14 +102,17 @@ def csp(origin: str, plugin: str, network: bool) -> str:
     ])
 
 
-# A byte-order mark, white space (as HTML counts it) and a doctype: nothing that runs. A doctype ends at its first ">"
-# for the browser too. A comment isn't skipped, since where one ends is easy to read differently.
-_LEAD = re.compile(rb"(?:\xef\xbb\xbf)?[ \t\n\f\r]*(?:<!doctype[^>]*>[ \t\n\f\r]*)?", re.IGNORECASE)
+# A byte-order mark, then any run of white space (as HTML counts it), comments, bogus comments (an XML
+# prolog "<?xml …?>", "<!…>") and the doctype: nothing that runs. Each ends exactly where the HTML
+# tokenizer ends it: a comment at "<!-->", "<!--->", or the first "-->" / "--!>"; a bogus comment and a
+# doctype ("<!doctype …>" is "<!" + not "--") at the first ">". An unclosed "<!--" stops the skipping, so
+# the tag lands before it. Skipping them keeps a page that starts with a comment in standards mode.
+_LEAD = re.compile(rb"(?:\xef\xbb\xbf)?(?:[ \t\n\f\r]+|<!--(?:-?>|[\s\S]*?--!?>)|<\?[^>]*>|<!(?!--)[^>]*>)*")
 
 
 def inject(html: bytes, tag: bytes) -> bytes:
-    """`tag` put into a page once, first: after any byte-order mark and doctype, before any of the
-    page's own markup. Not after the first <head…>: that could be inside a comment or a script, or
+    """`tag` put into a page once, first: after any byte-order mark, leading comments and doctype,
+    before any of the page's own markup. Not after the first <head…>: that could be inside a comment or a script, or
     come after a script of the page's, which would then run before the bridge. A script before
     <html> lands in the head the browser makes, and the page's own <html>/<head> tags still work.
     Nothing else changes. This is only how the bridge arrives; the policy above is what keeps a

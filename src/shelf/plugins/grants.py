@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from . import PERMISSIONS
+from . import LEGACY_PERMISSIONS, PERMISSIONS
 
 
 def effective(manifest, state, plugin_id: str, user_id: int | None) -> frozenset[str]:
@@ -14,9 +14,9 @@ def effective(manifest, state, plugin_id: str, user_id: int | None) -> frozenset
     granted = state.granted(plugin_id, row)
     if granted is not None:
         return wants & granted
-    # No row: only a turn-on from before permissions existed. Keep what it had.
+    # No row: only a turn-on from before permissions existed. Keep what it had, never anything newer.
     on = state.server(plugin_id)[0] if user_id is None else state.person(plugin_id, user_id)[0]
-    return wants if on else frozenset()
+    return wants & frozenset(LEGACY_PERMISSIONS) if on else frozenset()
 
 
 def missing(manifest, state, plugin_id: str, user_id: int | None) -> list[str]:

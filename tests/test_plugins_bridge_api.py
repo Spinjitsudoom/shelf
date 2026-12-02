@@ -178,6 +178,17 @@ def test_server_part_needs_the_server_grant_too(client):
     assert frame(other, "srvp").json()["permissions"] == ["network"]
 
 
+def test_server_part_missing_lists_only_what_the_server_allows(client):
+    """A server plugin's page doesn't ask for personal data the server's approval leaves out: it couldn't take effect."""
+    login(client)
+    host = server_plugin(client)
+    host.state.grant("srvp", 0, ["network"])
+    other = sam(client)
+    assert frame(other, "srvp").json()["missing"] == []
+    host.state.grant("srvp", 0, ["network", "playback"])
+    assert names(frame(other, "srvp").json()["missing"]) == ["playback"]
+
+
 def test_grants_only_what_it_asks_for(client):
     login(client)
     host, _ = pages_plugin(client, permissions=["history"])

@@ -363,3 +363,24 @@ def test_the_listing_carries_what_the_store_page_shows(shop):
     entry.update(official="yes", author_avatar="javascript:alert(1)", settings="nope")
     [item] = s.listing(fresh=True)
     assert item["official"] is False and item["authorAvatar"] == "" and item["settings"] == []
+
+
+def test_the_listing_says_what_it_asks_for_when_the_store_does(shop):
+    """The store page shows "It can: …" before installing, from the index: the version's list,
+    else the plugin's; nothing when the index doesn't say (an older store)."""
+    from shelf.plugins import PERMISSION_TEXT
+    s, fake = shop
+    fake.add("hello", "1.0.0", a_zip({"plugin.toml": toml(), "plugin.py": CODE}))
+    [item] = s.listing()
+    assert item["permissions"] is None
+    fake.plugins[0]["permissions"] = ["network", "History", "teleport", 5, "network"]
+    [item] = s.listing(fresh=True)
+    assert item["permissions"] == [{"name": "history", "text": PERMISSION_TEXT["history"]},
+                                   {"name": "network", "text": PERMISSION_TEXT["network"]}]
+    fake.plugins[0]["versions"][0]["permissions"] = []        # the version says: nothing
+    [item] = s.listing(fresh=True)
+    assert item["permissions"] == []
+    fake.plugins[0]["permissions"] = "network"                # odd: as if unsaid
+    del fake.plugins[0]["versions"][0]["permissions"]
+    [item] = s.listing(fresh=True)
+    assert item["permissions"] is None

@@ -39,13 +39,16 @@ SCREEN_KINDS = ("album", "playlist", "artist")
 PANEL_KINDS = ("album", "playlist", "artist", "now_playing")
 
 PERMISSIONS = ("history", "my_music", "playback", "overlay", "network")
+# What a plugin from before permissions (no `permissions` key, or turned on before approvals
+# existed) keeps. Frozen: a permission added to PERMISSIONS later is never handed to them.
+LEGACY_PERMISSIONS = ("history", "my_music", "playback", "overlay", "network")
 RESERVED_PERMISSIONS = ("edit_library", "import", "outside_links")  # accepted, grant nothing
 PERMISSION_TEXT = {
     "history": "See what you've played and liked, and your playlists",
     "my_music": "Make and change your playlists and likes",
     "playback": "Control what's playing",
     "overlay": "Show effects over the app",
-    "network": "Talk to services on the internet. Pages are kept off the internet; plugin code that runs on the server is checked when it's reviewed for the store.",
+    "network": "Talk to services on the internet, from its pages and from its code on the server. Server code is checked when it's reviewed for the store.",
 }
 
 

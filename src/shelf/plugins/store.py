@@ -7,7 +7,8 @@ its SHA-256:
 
     {"format": 1, "plugins": [{"id", "name", "author", "summary", "what_it_uses", "homepage",
       "icon", "tags", "author_avatar", "official",       (newer stores; older ones leave them out)
-      "versions": [{"version", "toolkit", "url", "sha256", "size", "published"}]}]}
+      "permissions",                                      (what it asks for; also per version, which wins)
+      "versions": [{"version", "toolkit", "url", "sha256", "size", "published", "permissions"}]}]}
 
 Shelf only installs what index.json lists, and only when the download's hash matches, so the
 code reaching a server is the code that was reviewed. A version installs to
@@ -31,7 +32,7 @@ import zipfile
 from pathlib import Path, PurePosixPath
 
 from .. import __version__
-from . import TOOLKIT, manifest as manifests
+from . import PERMISSION_TEXT, PERMISSIONS, TOOLKIT, manifest as manifests
 
 log = logging.getLogger("shelf.plugins.store")
 
@@ -87,6 +88,28 @@ def _labels(raw) -> list[str]:
     return [str(x)[:120] for x in raw if isinstance(x, str) and x.strip()][:30] if isinstance(raw, list) else []
 
 
+def _perms(raw) -> list[str] | None:
+    """The permissions a listing says it asks for, as names: None when the store doesn't say (an older
+    store), so nothing is shown rather than a guess. Only for showing before installing: what's
+    approved comes from the installed plugin.toml."""
+    if not isinstance(raw, list):
+        return None
+    out: list[str] = []
+    for x in raw:
+        if isinstance(x, str) and manifests.PERMISSION_NAME.match(x.strip().lower()) and x.strip().lower() not in out:
+            out.append(x.strip().lower())
+    return out[:20]
+
+
+def _shown(version_perms, plugin_perms) -> list[dict] | None:
+    """What the store page shows ("It can: …"): the version's list, else the plugin's; the ones this
+    Shelf knows, with their text. None when the store says nothing."""
+    names = version_perms if version_perms is not None else plugin_perms
+    if names is None:
+        return None
+    return [{"name": n, "text": PERMISSION_TEXT[n]} for n in PERMISSIONS if n in names]
+
+
 def parse_index(raw: bytes | str) -> list[dict]:
     """The store's plugins, each with its versions newest first. Entries that don't make sense are
     left out, so one bad listing never hides the rest."""
@@ -111,7 +134,8 @@ def parse_index(raw: bytes | str) -> list[dict]:
                 continue
             versions.append({"version": v["version"], "toolkit": v["toolkit"], "url": v["url"], "sha256": v["sha256"].lower(),
                              "size": v.get("size") if isinstance(v.get("size"), int) else None,
-                             "published": v.get("published") if isinstance(v.get("published"), str) else None})
+                             "published": v.get("published") if isinstance(v.get("published"), str) else None,
+                             "permissions": _perms(v.get("permissions"))})
         if not versions:
             continue
         versions.sort(key=lambda v: _version_key(v["version"]), reverse=True)
@@ -120,7 +144,7 @@ def parse_index(raw: bytes | str) -> list[dict]:
                     "homepage": web_address(p.get("homepage")), "icon": web_address(p.get("icon")), "tags": _tags(p.get("tags")),
                     "author_avatar": web_address(p.get("author_avatar")), "official": p.get("official") is True,
                     "settings": _labels(p.get("settings")), "server_settings": _labels(p.get("server_settings")),
-                    "versions": versions})
+                    "permissions": _perms(p.get("permissions")), "versions": versions})
     return sorted(out, key=lambda p: p["name"].casefold())
 
 
@@ -223,7 +247,8 @@ class Store:
                         "update": bool(v and have and _version_key(v["version"]) > _version_key(have)),
                         "authorAvatar": p["author_avatar"], "official": p["official"],
                         "settings": p["settings"], "serverSettings": p["server_settings"],
-                        "published": (v or p["versions"][0])["published"], "size": (v or p["versions"][0])["size"]})
+                        "published": (v or p["versions"][0])["published"], "size": (v or p["versions"][0])["size"],
+                        "permissions": _shown((v or p["versions"][0]).get("permissions"), p.get("permissions"))})
         return out
 
     def updates(self, ask: bool = True) -> dict[str, str]:

@@ -37,7 +37,14 @@ RISKY_MODULES = {
     "importlib": "imports modules chosen at run time",
     "sqlite3": "opens SQLite databases (its own storage is ctx.store; a database file is a new thing to look at)",
 }
-NETWORK_MODULES = ("urllib.request", "http.client", "socket", "requests", "ssl")
+NETWORK_MODULES = ("urllib.request", "http.client", "socket", "requests", "ssl", "smtplib", "ftplib", "imaplib",
+                   "poplib", "xmlrpc.client", "urllib3", "httpx", "aiohttp", "websocket", "websockets",
+                   "socketserver", "telnetlib", "asyncio.open_connection", "asyncio.start_server",
+                   "asyncio.open_unix_connection", "asyncio.start_unix_server")
+# asyncio itself is fine; these calls on it (or on its event loop) open connections.
+NETWORK_ASYNCIO = ("open_connection", "start_server", "open_unix_connection", "start_unix_server")
+NETWORK_LOOP = ("create_connection", "create_server", "create_datagram_endpoint", "create_unix_connection",
+                "create_unix_server", "sock_connect")
 RISKY_CALLS = {
     "eval": "runs text as code", "exec": "runs text as code", "compile": "compiles text into code",
     "__import__": "imports a module chosen at run time",
@@ -167,6 +174,9 @@ def network_uses(folder: Path) -> list[str]:
                     break
             if isinstance(node, ast.Attribute) and node.attr == "http" and _dotted(node).split(".")[-2:] == ["ctx", "http"]:
                 found.append(f"`{rel}:{node.lineno}` uses `ctx.http`")
+            if isinstance(node, ast.Attribute) and ((node.attr in NETWORK_ASYNCIO and _dotted(node.value) == "asyncio")
+                                                    or node.attr in NETWORK_LOOP):
+                found.append(f"`{rel}:{node.lineno}` uses `{_dotted(node) or node.attr}`")
     return found
 
 
@@ -174,15 +184,20 @@ def network_uses(folder: Path) -> list[str]:
 
 PAGE_SUFFIXES = (".html", ".htm", ".js", ".mjs")
 # What sends the frame to another address. The host closes a page that does ("it left Shelf").
+# `location` on its own (not song.location, $location or data-location) or on the window's names.
+_LOC = r"(?:\b(?:window|document|self|top|parent|globalThis)\.|(?<![\w$.-]))location"
+_LOC_PARTS = r"\.(?:href|search|pathname|host|hostname|protocol|port)"   # not .hash: that stays on the page
 _NAVIGATION = [
-    (re.compile(r"\blocation\s*=(?!=)"), "location ="),
-    (re.compile(r"\blocation\.(?:href|search|pathname|host|hostname|protocol|port)\s*=(?!=)"), "location.… ="),
-    (re.compile(r"\blocation\.(?:assign|replace|reload)\s*\("), "location.assign/replace/reload()"),
+    (re.compile(_LOC + r"\s*\+?=(?!=)"), "location ="),
+    (re.compile(_LOC + _LOC_PARTS + r"\s*\+?=(?!=)"), "location.… ="),
+    (re.compile(r"\[\s*['\"`]location['\"`]\s*\](?:" + _LOC_PARTS + r")?\s*\+?=(?!=)"), '["location"] ='),
+    (re.compile(_LOC + r"\.(?:assign|replace|reload)\s*\("), "location.assign/replace/reload()"),
     (re.compile(r"\b(?:window|self|globalThis|top|parent)\.open\s*\("), "window.open()"),
     (re.compile(r"\b(?:top|parent)\.location\b"), "top.location"),
     (re.compile(r"<meta\b[^>]*\bhttp-equiv\s*=\s*[\"']?refresh", re.I), '<meta http-equiv="refresh">'),
 ]
-_TAG = re.compile(r"<(a|form|button|input)\b([^>]*)>", re.I)
+_TAG = re.compile(r"""<(a|area|form|button|input)\b((?:[^>"']|"[^"]*"|'[^']*')*)>""", re.I)   # a ">" in a quoted value doesn't end it
+_DECLARED = re.compile(r"\b(?:let|const|var)\s+$")   # `let location = …` is the page's own variable
 _ATTR = re.compile(r"""([\w:-]+)\s*=\s*("[^"]*"|'[^']*'|[^\s>]+)""")
 _OUTSIDE = re.compile(r"\s*(?:https?:|[/\\]{2})", re.I)
 _API = re.compile(r"(?<![\w.-])/(?:api|rest)(?![\w.-])[^\s\"'`<>()\\]*")
@@ -212,6 +227,8 @@ def scan_pages(folder: Path, plugin_id: str) -> tuple[list[str], list[str], int]
         lines = set()
         for pattern, label in _NAVIGATION:
             for m in pattern.finditer(text):
+                if label == "location =" and _DECLARED.search(text, max(0, m.start() - 12), m.start()):
+                    continue
                 line = _line(text, m.start())
                 if line in lines:
                     continue
@@ -222,9 +239,9 @@ def scan_pages(folder: Path, plugin_id: str) -> tuple[list[str], list[str], int]
         for m in _TAG.finditer(text):
             tag = m.group(1).lower()
             attrs = {k.lower(): v.strip("\"'") for k, v in _ATTR.findall(m.group(2))}
-            name = {"a": "href", "form": "action"}.get(tag, "formaction")
+            name = {"a": "href", "area": "href", "form": "action"}.get(tag, "formaction")
             value = attrs.get(name)
-            if value is None or not _OUTSIDE.match(value) or (tag == "a" and "target" not in attrs):
+            if value is None or not _OUTSIDE.match(value) or (tag in ("a", "area") and "target" not in attrs):
                 continue
             failures.append(f"`{rel}:{_line(text, m.start())}`: `<{tag} {name}=\"{value}\">` points outside Shelf, which "
                             "a sealed page can't open: use shelf.openLink(url), which asks the person first")

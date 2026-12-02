@@ -95,6 +95,25 @@ def test_existing_users_keep_legacy_rights(tmp_path):
     assert effective(m, s, "p", None) == {"network"}
 
 
+def test_legacy_rights_are_frozen(tmp_path, monkeypatch):
+    """A permission added later is never handed to legacy plugins or old turn-ons with no row."""
+    from shelf.plugins import LEGACY_PERMISSIONS
+    assert LEGACY_PERMISSIONS == ("history", "my_music", "playback", "overlay", "network")
+    monkeypatch.setattr(shelf.plugins, "PERMISSIONS", PERMISSIONS + ("edit_library",))
+    s = state(tmp_path)
+    legacy = mf(tmp_path)
+    assert legacy.wants == set(LEGACY_PERMISSIONS)
+    s.set_person("p", 1, on=True)
+    assert "edit_library" not in effective(legacy, s, "p", 1)
+    m = mf(tmp_path, '["network", "edit_library"]')
+    assert m.wants == {"network", "edit_library"}
+    assert effective(m, s, "p", 1) == {"network"}       # old turn-on, no row: legacy set only
+    s.set_server("p", on=True)
+    assert effective(m, s, "p", None) == {"network"}
+    s.grant("p", 1, ["network", "edit_library"])        # approved explicitly: then it counts
+    assert effective(m, s, "p", 1) == {"network", "edit_library"}
+
+
 def test_forget_clears_grants(tmp_path):
     s = state(tmp_path)
     s.grant("p", 1, ["network"])
