@@ -75,6 +75,9 @@ const DEFAULTS = {
   shelfFormat: "cd", // "cd": jewel cases and a CD; "vinyl": record sleeves and an LP
   deviceName: "", // empty: named after the browser, e.g. "Firefox on Linux"
   downloadQuality: "veryhigh",
+  padMove: "stick", // what moves the focus on a controller: "stick" or "dpad" (the other seeks and sets the volume)
+  consoleStart: false, // open in console mode
+  seekStep: 10, // seconds a controller press seeks
 };
 
 const values = { ...DEFAULTS, ...store.get("settings", {}) };

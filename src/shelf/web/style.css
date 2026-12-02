@@ -2819,3 +2819,44 @@ input.range.balance::-moz-range-progress { background: transparent; }
 /* Plugin permissions: the approval dialog and the "wants to" row */
 .perm-list { margin: 8px 0 12px; padding-left: 20px; display: grid; gap: 6px; }
 .plugin-wants { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; margin: 6px 0 0; font-size: 13px; color: var(--ink-2); }
+
+/* ---------- console mode ---------- */
+/* A controller across the room (js/console.js): a rail of sections on the left, everything
+   bigger, a simpler player bar. Wide windows only. Nothing here touches the usual layout. */
+
+body:not(.console) .console-only { display: none !important; }
+
+body.console { --console-zoom: 1.35; --rail-w: 88px; }
+body.console .app {
+  zoom: var(--console-zoom);
+  height: calc(100dvh / var(--console-zoom));
+  grid-template-columns: var(--rail-w) minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr) var(--player-h);
+  column-gap: var(--gap); padding-top: var(--gap);
+}
+body.console .topbar, body.console #library, body.console .resizer, body.console #npv,
+body.console #btn-npv, body.console #btn-queue, body.console .dj-skip, body.console .dj-req,
+body.console .player-extra a[data-route="mixer"], body.console #btn-fullscreen { display: none !important; }
+body.console .view { grid-column: 2; grid-row: 1; }
+body.console .player { grid-column: 1 / -1; grid-row: 2; }
+
+/* the sections, down the left; Controller settings at the bottom */
+body.console .tabbar {
+  grid-column: 1; grid-row: 1;
+  display: flex; flex-direction: column; gap: 4px;
+  min-height: 0; padding: 8px 0; overflow-y: auto; scrollbar-width: none;
+}
+body.console .tabbar a {
+  display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 3px;
+  flex: none; min-height: 62px; padding: 6px 4px; border-radius: 12px;
+  color: var(--ink-2); font-size: 11.5px; font-weight: 600;
+}
+body.console .tabbar a:hover { background: var(--hover); }
+body.console .tabbar a[aria-current="page"] { color: var(--cobalt); }
+body.console .tabbar a[data-nav="console-settings"] { margin-top: auto; }
+
+/* track rows keep Favourite and the menu; the rest is in the menu */
+body.console .track-row .row-actions .desk { display: none; }
+
+/* where the controller is: the usual ring, thicker (.pad-focus marks a plugin's frame) */
+body.console :focus-visible:not(.view), body.console .pad-focus { outline: 3px solid var(--cobalt); outline-offset: 2px; }

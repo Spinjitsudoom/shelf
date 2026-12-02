@@ -40,6 +40,7 @@ import { requestsView } from "./requests.js";
 import { podcastsView, podcastView, yourEpisodesView } from "./podcasts.js";
 import { offline } from "./offline.js";
 import { claimHandoff, moveToSecure } from "./secure.js";
+import { consoleSettingsView, mountConsole } from "./console.js";
 
 const $ = (id) => document.getElementById(id);
 const view = $("view");
@@ -106,6 +107,7 @@ function parseRoute() {
     case "settings": return { name: "settings", nav: "settings" };
     case "admin": return { name: "admin", nav: "admin" };
     case "mixer": return { name: "mixer", nav: "settings" };
+    case "console-settings": return { name: "console-settings", nav: "console-settings" };
     case "lyrics": return { name: "lyrics", nav: "lyrics" };
     case "playlists": return { name: "playlists", nav: "playlists" };
     case "liked": return { name: "liked", nav: "playlists" };
@@ -186,6 +188,7 @@ async function drawRoute(route, key) {
       case "settings": unmountPage = await settingsView(view, player, session); break;
       case "admin": unmountPage = await adminView(view, session, { dialog }); break;
       case "mixer": mixerView(view); unmountPage = mountMixer(view, local); break;
+      case "console-settings": consoleSettingsView(view); break;
       case "lyrics": unmountPage = lyricsPage(); break;
       case "playlists": await playlistsView(view); fillSidebars(); break;
       case "stats": await statsView(view, route.period); break;
@@ -307,6 +310,7 @@ async function render() {
         view.querySelectorAll("[data-album-case]").forEach((el) => { el.style.viewTransitionName = ""; });
       }).catch(() => {});
       await vt.updateCallbackDone.catch(() => {});
+      rendered(key);
       return;
     }
   }
@@ -320,9 +324,16 @@ async function render() {
   }, 140);
   await drawRoute(route, key);
   clearTimeout(placeholder);
+  rendered(key);
+}
+
+/** A page is drawn (the controller's focus starts on it). */
+function rendered(key) {
+  dispatchEvent(new CustomEvent("shelf:rendered", { detail: { key } }));
 }
 
 window.addEventListener("hashchange", render);
+mountConsole();
 
 // ---------- actions (event delegation) ----------
 

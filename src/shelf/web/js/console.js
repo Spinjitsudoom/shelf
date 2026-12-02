@@ -1,0 +1,90 @@
+// Console mode: the app laid out for a controller across the room (a rail on the left, bigger
+// everything, a simpler player bar). The look is all in style.css under body.console; this
+// switches it on and off, and draws its settings page (#/console-settings).
+
+import { settings } from "./settings.js";
+import { group } from "./settingsnav.js";
+import { row } from "./views.js";
+import { esc } from "./util.js";
+
+const WIDE = matchMedia("(min-width: 761px)"); // narrower, the phone layout stays
+const DOUBLED_MS = 150; // a click or key this soon after a controller press came from the controller too
+const MODIFIERS = new Set(["Shift", "Control", "Alt", "AltGraph", "Meta", "OS", "Super", "Hyper", "Fn", "FnLock",
+  "CapsLock", "NumLock", "ScrollLock", "Symbol", "SymbolLock"]);
+
+let lastPad = -Infinity;
+let mounted = false;
+
+export const consoleOn = () => document.body.classList.contains("console");
+
+/** Console mode on or off; on only in a wide window. Says "shelf:console" when it changes. */
+export function setConsole(on) {
+  const next = !!on && WIDE.matches;
+  if (next === consoleOn()) return;
+  document.body.classList.toggle("console", next);
+  dispatchEvent(new CustomEvent("shelf:console", { detail: { on: next } }));
+}
+
+/** A controller press just happened. */
+export function markPad(now = performance.now()) {
+  lastPad = now;
+}
+
+/** True for a real event that came with a controller press (some controllers also click or type). */
+export function fromPad(e) {
+  return !!e.isTrusted && performance.now() - lastPad <= DOUBLED_MS;
+}
+
+/** Starts in console mode if asked to, and leaves it for the mouse, a touch or the keyboard. */
+export function mountConsole() {
+  if (mounted) return;
+  mounted = true;
+  if (settings.get("consoleStart")) setConsole(true);
+
+  // The controller already did what this event would do: it goes no further.
+  const doubled = (e) => {
+    if (!fromPad(e)) return false;
+    e.preventDefault();
+    e.stopImmediatePropagation();
+    return true;
+  };
+  for (const type of ["click", "mousedown", "contextmenu"]) addEventListener(type, doubled, true);
+  addEventListener("pointerdown", (e) => {
+    if (doubled(e)) return;
+    if (e.isTrusted && ["mouse", "pen", "touch"].includes(e.pointerType)) setConsole(false);
+  }, true);
+  addEventListener("keydown", (e) => {
+    if (doubled(e)) return;
+    if (e.isTrusted && !MODIFIERS.has(e.key)) setConsole(false);
+  }, true);
+  WIDE.addEventListener("change", () => { if (!WIDE.matches) setConsole(false); });
+}
+
+// A select like Settings' own; `attr` is data-setting (the app stores it) or data-console (this page does).
+const choice = (attr, key, options, label, value = String(settings.get(key))) => `
+  <select class="select" ${attr}="${key}" aria-label="${esc(label)}">
+    ${options.map(([v, text]) => `<option value="${v}"${value === v ? " selected" : ""}>${esc(text)}</option>`).join("")}
+  </select>`;
+
+/** The Controller page: how the controller moves, starting in console mode, the seek step and the Mixer. */
+export function consoleSettingsView(view) {
+  view.innerHTML = `
+    <div class="page set-page console-settings">
+      <header class="page-head"><div><h1 class="page-title">Controller</h1>
+        <p class="page-sub">How Shelf works with a game controller on this device.</p></div></header>
+      <div class="settings">
+        ${group("controller", "Controls", `
+          ${row("Move with", "The other one seeks and changes the volume.",
+            choice("data-setting", "padMove", [["stick", "Left stick"], ["dpad", "D-pad"]], "Move with"))}
+          ${row("Start in console mode", "Shelf opens in console mode. A mouse click, a touch or a key still leaves it.",
+            `<button class="switch" type="button" role="switch" data-setting="consoleStart" aria-checked="${!!settings.get("consoleStart")}" aria-label="Start in console mode"></button>`)}
+          ${row("Seek step", "How far one press seeks.", choice("data-console", "seekStep", [["10", "10 s"], ["30", "30 s"]], "Seek step"))}
+          ${row("Mixer", "The equalizer, balance and crossfade.", `<a class="btn" href="#/mixer"><svg><use href="#i-eq"/></svg>Open the Mixer</a>`)}`,
+          { scope: "This device only" })}
+      </div>
+    </div>`;
+  // The seek step is a number of seconds (the app's own select handler would keep it as text).
+  view.querySelector('[data-console="seekStep"]').addEventListener("change", (e) => {
+    settings.set({ seekStep: Number(e.target.value) });
+  });
+}
