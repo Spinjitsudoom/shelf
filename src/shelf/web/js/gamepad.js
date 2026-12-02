@@ -93,6 +93,15 @@ function nudge(input, sign) {
   input.dispatchEvent(new Event("change", { bubbles: true }));
 }
 
+/** Picks a select's next option (round to the first after the last), as choosing it would. */
+function nextOption(select) {
+  const options = [...select.options].filter((o) => !o.disabled);
+  if (options.length < 2) return;
+  select.value = options[(options.indexOf(select.selectedOptions[0]) + 1) % options.length].value;
+  select.dispatchEvent(new Event("input", { bubbles: true }));
+  select.dispatchEvent(new Event("change", { bubbles: true }));
+}
+
 // ---------- moving ----------
 
 function move(dir) {
@@ -151,7 +160,7 @@ function ident(el) {
   return attrs.length ? el.localName + attrs.map(([n, v]) => `[${n}="${CSS.escape(v)}"]`).join("") : null;
 }
 
-/** A: let go of a slider, take hold of one, type in a field, or click. */
+/** A: let go of a slider, take hold of one, step a list, type in a field, or click. */
 function activate() {
   if (grabbed) { letGo(); return; }
   const el = current(itemsIn(topLayer()));
@@ -159,6 +168,10 @@ function activate() {
   if (el.matches("input[type=range]")) {
     grabbed = el;
     el.classList.add("pad-grab");
+    return;
+  }
+  if (el.localName === "select") { // a native list can't be opened from a script: A steps through it
+    nextOption(el);
     return;
   }
   if (el.matches(TEXT)) {

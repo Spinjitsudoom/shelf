@@ -2866,3 +2866,5 @@ body.console .search-page .search-box { display: block; }
 
 /* where the controller is: the usual ring, thicker (.pad-focus marks a plugin's frame) */
 body.console :focus-visible:not(.view), body.console .pad-focus { outline: 3px solid var(--cobalt); outline-offset: 2px; }
+/* a slider A has taken hold of: the same ring, doubled */
+body.console .pad-grab:focus-visible:not(.view), body.console .pad-grab.pad-grab.pad-grab { outline: 7px double var(--cobalt); outline-offset: 3px; }

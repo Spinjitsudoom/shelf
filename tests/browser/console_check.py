@@ -374,8 +374,15 @@ def test_grab_released_on_b(shelf):
     set_console(b, True)
     focus(b, "#view .vfader")
     start = b.eval("Number(document.querySelector('#view .vfader').value)")
+    ring = "(() => { const s = getComputedStyle(document.querySelector('#view .vfader')); " \
+           "return { style: s.outlineStyle, width: s.outlineWidth, offset: s.outlineOffset, color: s.outlineColor }; })()"
+    focused = b.eval(ring)
     tap(b, A)
     assert b.eval("document.querySelector('#view .vfader').classList.contains('pad-grab')"), "A didn't grab the fader"
+    grabbed = b.eval(ring)
+    print("\nfader ring, focused:", focused, "| grabbed:", grabbed)
+    assert grabbed != focused, "a grabbed fader looks the same as a focused one"
+    assert focused["style"] != "none" and grabbed["color"] == focused["color"], (focused, grabbed)  # the same ring, made more
     push(b, LEFT_Y, -1)  # up
     raised = b.eval("Number(document.querySelector('#view .vfader').value)")
     assert raised > start, (start, raised)
@@ -384,6 +391,19 @@ def test_grab_released_on_b(shelf):
     b.pump(0.5)
     assert b.eval("location.hash") == "#/mixer", "B went back instead of letting go"
     assert b.eval("Number(document.querySelector('#view .vfader').value)") == raised
+
+
+def test_a_steps_a_select(shelf):
+    b = open_app(shelf, "#/console-settings")
+    select = "#view select[data-setting='padMove']"
+    focus(b, select)
+    assert b.eval(f"document.querySelector({json.dumps(select)}).value") == "stick"
+    tap(b, A)
+    b.wait("Move with: D-pad", lambda: b.eval(f"document.querySelector({json.dumps(select)}).value === 'dpad'"), 3)
+    stored = json.loads(b.eval("localStorage.getItem('shelf.settings')"))
+    assert stored["padMove"] == "dpad", stored
+    tap(b, A)  # round to the first again
+    b.wait("Move with: stick", lambda: b.eval(f"document.querySelector({json.dumps(select)}).value === 'stick'"), 3)
 
 
 def test_empty_page_b_goes_back(shelf):
