@@ -2868,3 +2868,24 @@ body.console .search-page .search-box { display: block; }
 body.console :focus-visible:not(.view), body.console .pad-focus { outline: 3px solid var(--cobalt); outline-offset: 2px; }
 /* a slider A has taken hold of: the same ring, doubled */
 body.console .pad-grab:focus-visible:not(.view), body.console .pad-grab.pad-grab.pad-grab { outline: 7px double var(--cobalt); outline-offset: 3px; }
+
+/* the on-screen keyboard (js/osk.js): docked at the bottom, over the player bar, the field and its
+   results still in sight above; the usual buttons, bigger. In a dialog it's inside it (already zoomed). */
+.osk {
+  position: fixed; z-index: 95; left: 0; right: 0; bottom: 0;
+  display: flex; flex-direction: column; align-items: center; gap: 6px;
+  padding: 10px 16px calc(14px + var(--safe-b));
+  background: var(--sleeve); box-shadow: 0 -1px 0 var(--rule), 0 -18px 40px -24px rgba(0, 0, 0, .45);
+}
+body.console .osk { zoom: var(--console-zoom); }
+body.console dialog .osk { zoom: 1; }
+.osk-text {
+  width: min(680px, 100%); min-height: 36px; padding: 5px 14px; border-radius: 10px;
+  background: var(--tray); color: var(--ink); font-size: 20px; font-weight: 600;
+  white-space: pre; overflow: hidden;
+}
+.osk-caret { display: inline-block; width: 2px; height: 1.15em; margin: 0 1px; vertical-align: text-bottom; background: var(--cobalt); }
+.osk-row { display: flex; justify-content: center; gap: 6px; width: min(680px, 100%); }
+.osk .osk-key { flex: 0 1 62px; min-width: 0; height: 46px; padding: 0; justify-content: center; font-size: 21px; font-weight: 700; }
+.osk .osk-wide { flex-basis: 120px; font-size: 17px; }
+.osk .osk-space { flex-basis: 260px; font-size: 17px; }

@@ -479,5 +479,133 @@ def test_swap_roles(shelf):
     quiet(b)
 
 
+
+# ---------- the on-screen keyboard (osk.js) ----------
+
+FIELD = "document.getElementById('search-input')"
+ON_KEY = "(() => { const a = document.activeElement; return !!a && a.localName === 'button' && !!a.closest('#osk'); })()"
+
+
+def open_keyboard(shelf):
+    """Home, then Y: the Search page with the keyboard open on its box."""
+    b = open_app(shelf)
+    tap(b, Y)
+    b.wait("the Search page", lambda: b.eval("window.__rendered === '#/search'"), 5)
+    b.wait("the keyboard", lambda: visible(b, "#osk"), 3)
+    return b
+
+
+def keys(b, text):
+    """Types `text` by clicking the keyboard's keys (as A on each would)."""
+    for ch in text:
+        b.eval(f"document.querySelector('#osk [data-key={json.dumps(ch)}]').click()")
+
+
+def test_y_opens_search_keyboard(shelf):
+    b = open_keyboard(shelf)
+    assert b.eval("location.hash").startswith("#/search")
+    assert b.eval(ON_KEY), b.eval("document.activeElement.outerHTML.slice(0, 80)")
+    assert b.eval("document.activeElement.dataset.key") == "q", "not on the first letter key"
+    assert b.eval(f"document.activeElement !== {FIELD}"), "the field took the focus (a system keyboard would show)"
+    # docked at the bottom, under the search box
+    box = b.eval("(() => { const k = document.getElementById('osk').getBoundingClientRect(); "
+                 f"const f = {FIELD}.getBoundingClientRect(); "
+                 "return { top: k.top, bottom: k.bottom, field: f.bottom, h: innerHeight }; })()")
+    print("\nkeyboard:", box)
+    assert abs(box["bottom"] - box["h"]) <= 1 and box["field"] <= box["top"], box
+    text = b.eval("document.getElementById('osk').textContent")
+    for label in ("Space", "Clear", "Search"):
+        assert label in text, label
+    for ch in "1234567890qwertyuiopasdfghjklzxcvbnm":
+        assert b.eval(f"!!document.querySelector('#osk button[data-key={json.dumps(ch)}]')"), ch
+
+
+def test_typing_searches(shelf):
+    b = open_keyboard(shelf)
+    tap(b, A)  # A types the key it's on (q)
+    b.wait("q typed", lambda: b.eval(f"{FIELD}.value") == "q", 3)
+    tap(b, X)
+    keys(b, "open")
+    assert b.eval(f"{FIELD}.value") == "open"
+    b.wait("a result", lambda: "Opening" in b.eval("document.getElementById('search-results').textContent"), 5)
+    assert b.eval(ON_KEY), "typing lost the keyboard's focus"
+    assert b.eval("window.__errors") == []
+
+
+def test_keyboard_buttons(shelf):
+    b = open_keyboard(shelf)
+    keys(b, "ab")
+    tap(b, X)
+    assert b.eval(f"{FIELD}.value") == "a", "X didn't remove the last letter"
+    tap(b, Y)
+    assert b.eval(f"{FIELD}.value") == "a ", "Y didn't add a space"
+    assert visible(b, "#osk") and b.eval("location.hash").startswith("#/search"), "Y did its usual job too"
+    tap(b, LB)
+    keys(b, "c")
+    assert b.eval(f"{FIELD}.value") == "ac ", "LB then a letter didn't go before the last character"
+    tap(b, RB)
+    keys(b, "d")
+    assert b.eval(f"{FIELD}.value") == "ac d"
+    b.eval("document.querySelector('#osk [data-osk=backspace]').click()")  # ⌫
+    assert b.eval(f"{FIELD}.value") == "ac "
+    b.eval("document.querySelector('#osk [data-osk=clear]').click()")
+    assert b.eval(f"{FIELD}.value") == ""
+    keys(b, "ab")
+    b.eval(f"window.__enter = 0; {FIELD}.addEventListener('keydown', (e) => {{ if (e.key === 'Enter') window.__enter++; }})")
+    tap(b, START)  # Done (Search): Enter, then closed
+    assert b.eval("window.__enter") == 1, "Start didn't send Enter"
+    b.wait("the keyboard closed", lambda: not b.eval("!!document.getElementById('osk')"), 3)
+    assert b.eval(f"{FIELD}.value") == "ab"
+    assert b.eval("document.getElementById('btn-play').getAttribute('aria-label')") == "Play", "Start played too"
+
+
+def test_keyboard_wraps(shelf):
+    b = open_keyboard(shelf)
+    assert b.eval("document.activeElement.dataset.key") == "q"
+    tap(b, LEFT)  # the D-pad moves while the keyboard is open (it seeks otherwise)
+    b.wait("on p", lambda: b.eval("document.activeElement.dataset.key") == "p", 3)
+    tap(b, RIGHT)
+    b.wait("back on q", lambda: b.eval("document.activeElement.dataset.key") == "q", 3)
+    push(b, LEFT_Y, 1)  # down: a
+    b.wait("on a", lambda: b.eval("document.activeElement.dataset.key") == "a", 3)
+    tap(b, UP)
+    tap(b, UP)  # q, then the digits' 1
+    b.wait("on 1", lambda: b.eval("document.activeElement.dataset.key") == "1", 3)
+    tap(b, UP)  # round to the bottom row
+    b.wait("on the bottom row", lambda: b.eval("document.activeElement.closest('.osk-row') === "
+                                                "[...document.querySelectorAll('#osk .osk-row')].at(-1)"), 3)
+    assert b.eval(ON_KEY)
+
+
+def test_keyboard_closes_on_mouse(shelf):
+    b = open_keyboard(shelf)
+    keys(b, "ab")
+    time.sleep(0.3)  # not the controller's own click
+    click(b, 800, 250)
+    b.wait("the keyboard closed", lambda: not b.eval("!!document.getElementById('osk')"), 3)
+    assert not b.eval(IS_ON)
+    assert b.eval(f"{FIELD}.value") == "ab"
+
+
+def test_b_closes_keyboard_first(shelf):
+    b = open_keyboard(shelf)
+    keys(b, "ab")
+    tap(b, B)
+    b.wait("the keyboard closed", lambda: not b.eval("!!document.getElementById('osk')"), 3)
+    b.pump(0.5)
+    assert b.eval("location.hash").startswith("#/search"), "B went back too"
+    assert b.eval(f"{FIELD}.value") == "ab"
+    assert b.eval(f"document.activeElement !== {FIELD}"), "the field took the focus in console mode"
+    tap(b, A)  # the controller is still on the field: A opens the keyboard again
+    b.wait("the keyboard again", lambda: visible(b, "#osk"), 3)
+    tap(b, B)
+
+
+def test_keyboard_closes_on_page_change(shelf):
+    b = open_keyboard(shelf)
+    go(b, "#/album/1")
+    assert not b.eval("!!document.getElementById('osk')"), "the keyboard stayed open on another page"
+
+
 if __name__ == "__main__":
     raise SystemExit(pytest.main(["-q", "-p", "no:cacheprovider", "-s", __file__]))

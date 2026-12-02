@@ -7,16 +7,7 @@ import { createPadReader } from "./padmap.js";
 import { consoleOn, markPad, setConsole } from "./console.js";
 import { closeMenu, menuOpen } from "./menu.js";
 import { settings } from "./settings.js";
-
-// The on-screen keyboard (osk.js, to come). Until it's here there's none: a text field just takes the focus.
-const keyboard = {
-  keyboardOpen: () => false,
-  keyboardRoot: () => null,
-  openKeyboard: (input) => input.focus(),
-  closeKeyboard: () => {},
-  keyboardMove: () => {},
-  keyboardButton: () => false,
-};
+import * as keyboard from "./osk.js";
 
 const ITEMS = 'a[href], button, input, select, textarea, [tabindex]:not([tabindex="-1"]), iframe';
 const TEXT_TYPES = new Set(["text", "search", "url", "email", "number", "password", "tel"]);
@@ -29,7 +20,8 @@ const $ = (id) => document.getElementById(id);
 const pageKey = () => location.hash.split("?")[0] || "#/";
 
 let acts = null;          // what mountGamepad was given: transport, player, Now Playing
-let padEl = null;         // an item the focus can't go into (a plugin frame), marked instead
+let padEl = null;         // an item the focus doesn't go into (a plugin frame, a field typed in), marked instead
+let typingIn = null;      // the field the on-screen keyboard was opened on
 let grabbed = null;       // the slider A took hold of
 let afterRender = null;   // { key, run }: to do once that page is drawn (Y's search box)
 const opened = new Map(); // page key -> { sel, nth }: the item A activated there, to come back to
@@ -73,16 +65,35 @@ function current(items) {
 /** Where to start with nothing focused: the page's first item, else the layer's. */
 const firstOf = (items) => items.find((el) => $("view").contains(el)) ?? items[0] ?? null;
 
+/** The controller is on `el` without it taking the focus (it shows the focus ring all the same). */
+function mark(el) {
+  if (padEl && padEl !== el) padEl.classList.remove("pad-focus");
+  document.activeElement?.blur?.();
+  el.classList.add("pad-focus");
+  padEl = el;
+}
+
 function focusItem(el) {
   if (padEl && padEl !== el) { padEl.classList.remove("pad-focus"); padEl = null; }
-  if (el.localName === "iframe") { // a plugin's frame is passed over, never entered
-    document.activeElement?.blur?.();
-    el.classList.add("pad-focus");
-    padEl = el;
-  } else {
-    el.focus({ preventScroll: true, focusVisible: true });
-  }
+  if (el.localName === "iframe") mark(el); // a plugin's frame is passed over, never entered
+  else el.focus({ preventScroll: true, focusVisible: true });
   el.scrollIntoView({ block: "nearest", inline: "nearest" });
+}
+
+/** Typing in a field: the on-screen keyboard in console mode, else the field's own focus. */
+function typeIn(el) {
+  if (!consoleOn()) { el.focus(); return; }
+  typingIn = el;
+  keyboard.openKeyboard(el);
+}
+
+/** The keyboard just closed (B, Done): the controller is back on its field, still without a
+ *  system keyboard, unless what Done did went somewhere else. */
+function keyboardClosed() {
+  const el = typingIn;
+  typingIn = null;
+  const active = document.activeElement;
+  if (consoleOn() && el?.isConnected && (!active || active === document.body)) mark(el);
 }
 
 // ---------- sliders ----------
@@ -195,11 +206,7 @@ function activate() {
     nextOption(el);
     return;
   }
-  if (isText(el)) {
-    if (consoleOn()) keyboard.openKeyboard(el);
-    else el.focus();
-    return;
-  }
+  if (isText(el)) { typeIn(el); return; }
   const place = placeOf(el);
   if (place) opened.set(pageKey(), place);
   el.click();
@@ -235,19 +242,23 @@ function itemMenu() {
 
 /** Y: the Search page, typing in its box. */
 function search() {
-  const type = () => {
-    const input = $("search-input");
-    if (!input) return;
-    if (consoleOn()) keyboard.openKeyboard(input);
-    else input.focus();
-  };
+  const type = () => { if ($("search-input")) typeIn($("search-input")); };
   if (pageKey() === "#/search") { type(); return; }
   afterRender = { key: "#/search", run: type };
   location.hash = "#/search";
 }
 
 function button(name) {
-  if (keyboard.keyboardOpen() && ["x", "y", "start", "lb", "rb"].includes(name) && keyboard.keyboardButton(name)) return;
+  const typing = keyboard.keyboardOpen();
+  if (typing && ["x", "y", "start", "lb", "rb"].includes(name) && keyboard.keyboardButton(name)) {
+    if (!keyboard.keyboardOpen()) keyboardClosed();
+    return;
+  }
+  pressed(name);
+  if (typing && !keyboard.keyboardOpen()) keyboardClosed();
+}
+
+function pressed(name) {
   const { transport } = acts;
   if (name === "a") activate();
   else if (name === "b") back();
