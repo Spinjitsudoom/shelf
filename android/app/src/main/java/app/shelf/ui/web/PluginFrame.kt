@@ -62,12 +62,13 @@ const val MAX_PANELS = 3
 private fun base(server: String): HttpUrl? = server.trim().let { if (it.endsWith("/")) it else "$it/" }.toHttpUrlOrNull()
 
 /** The frame host page for one of a plugin's pages: `plugin-frame.html?plugin=…&page=…&slot=…&item=…` on the server. */
-fun frameUrl(server: String, plugin: String, page: String, slot: String, item: JsonObject?): String {
+fun frameUrl(server: String, plugin: String, page: String, slot: String, item: JsonObject?, kind: String? = null): String {
     val b = base(server) ?: return "about:blank"
     return b.newBuilder().addPathSegment("plugin-frame.html")
         .addQueryParameter("plugin", plugin)
         .addQueryParameter("page", page.trimStart('/').ifBlank { "index.html" })
         .addQueryParameter("slot", slot)
+        .apply { if (slot == "panel" && !kind.isNullOrBlank()) addQueryParameter("kind", kind) }
         .apply { if (item != null) addQueryParameter("item", item.toString()) }
         .build().toString()
 }
@@ -198,7 +199,7 @@ internal fun sealFrame(web: WebView, server: String, token: String?, plugin: Str
  */
 @Composable
 fun PluginFrame(server: String, token: String?, plugin: String, page: String, slot: String, item: JsonObject?,
-                host: ShelfHostActions, modifier: Modifier = Modifier, onHeight: (Int) -> Unit = {}) {
+                host: ShelfHostActions, modifier: Modifier = Modifier, onHeight: (Int) -> Unit = {}, kind: String? = null) {
     val current by rememberUpdatedState(host)
     val height by rememberUpdatedState(onHeight)
     val events = LocalPluginFrames.current?.events
@@ -213,7 +214,7 @@ fun PluginFrame(server: String, token: String?, plugin: String, page: String, sl
     }
     var link by remember { mutableStateOf<FrameLink?>(null) }
     var hello by remember { mutableIntStateOf(0) }
-    val url = remember(server, plugin, page, slot, item) { frameUrl(server, plugin, page, slot, item) }
+    val url = remember(server, plugin, page, slot, item, kind) { frameUrl(server, plugin, page, slot, item, kind) }
     key(url) {
         AndroidView(
             modifier = modifier,
@@ -252,6 +253,16 @@ fun PluginPanels(kind: String, item: JsonObject?, panels: List<PluginPanel>, mod
     }
 }
 
+/** A panel's header: "Name · Title", just the name when the title is empty or the same, the title for an older server that sends no name. */
+fun panelHeader(p: PluginPanel, known: String? = null): String {
+    val name = p.pluginName.ifBlank { known.orEmpty() }
+    return when {
+        name.isBlank() -> p.title.ifBlank { p.plugin }
+        p.title.isBlank() || p.title == name -> name
+        else -> "$name · ${p.title}"
+    }
+}
+
 /** A screen's panels as the app found them when it opened ([PluginFrames.panels]). */
 @Composable
 fun ScreenPanels(kind: String, id: Int? = null, name: String? = null) {
@@ -275,8 +286,7 @@ private fun Panel(frames: PluginFrames, kind: String, item: JsonObject?, p: Plug
     val tall = px.coerceIn(0, most)
     Column(Modifier.fillMaxWidth().testTag("plugin-panel-${p.plugin}")) {
         if (tall > 0) Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 4.dp, top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-            val name = frames.names[p.plugin] ?: p.plugin
-            Text(if (p.title.isNotBlank() && p.title != name) "$name · ${p.title}" else name, style = MaterialTheme.typography.labelLarge,
+            Text(panelHeader(p, frames.names[p.plugin]), style = MaterialTheme.typography.labelLarge,
                 color = Shelf.colors.ink2, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
             Box {
                 IconButton(onClick = { menu = true }) { Icon(painterResource(R.drawable.ic_more), "More", tint = Shelf.colors.ink2) }
@@ -288,7 +298,7 @@ private fun Panel(frames: PluginFrames, kind: String, item: JsonObject?, p: Plug
         Box(Modifier.fillMaxWidth().height(tall.dp).onGloballyPositioned { if (!seen && it.boundsInWindow().height > 0f) seen = true }) {
             if (seen) PluginFrame(frames.server, frames.token, p.plugin, p.page, "panel", item,
                 host = frames.host(p.plugin, p.page) { closed = true }, modifier = Modifier.fillMaxWidth().height(tall.dp),
-                onHeight = { px = it })
+                onHeight = { px = it }, kind = kind)
         }
     }
 }

@@ -236,7 +236,14 @@ fun AppNav(container: AppContainer, signedOut: SignedOutHandler, player: PlayerC
         }
         override fun message(text: String) = say(text)
         override fun close() = onClose()
-        override fun openLink(url: String) { linkAsk = url }
+        override fun openLink(url: String): Boolean { if (linkAsk != null) return false; linkAsk = url; return true }
+        override fun refresh(what: String) {
+            when (what) {
+                "likes" -> scope.launch { container.likes.refresh() }
+                // The Library reloads its playlists whenever it opens; the add-to-playlist sheet's list is reloaded here.
+                "playlists" -> if (adding != null) scope.launch { playlists = try { source.playlists() } catch (e: app.shelf.data.ShelfError) { emptyList() } } else playlists = null
+            }
+        }
         override fun nowPlaying(): kotlinx.serialization.json.JsonObject =
             app.shelf.ui.web.nowPlayingJson(player?.state?.value ?: PlayerUi(), playingDevice())
     }

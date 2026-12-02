@@ -163,7 +163,8 @@ data class MixDetail(
 /** A plugin's panel on an album, playlist, artist or Now Playing (toolkit 1.4). `name` is the kind of page; `src` its
  * signed link, which the app doesn't use: its frame host page asks for a fresh one each time it opens. */
 @Serializable data class PluginPanel(val plugin: String, val name: String = "", val title: String = "", val page: String,
-                                     val src: String = "")
+                                     val src: String = "",
+                                     val pluginName: String = "")
 
 /** A plugin's entry among the Library's places: it opens the plugin's page (toolkit 1.4). */
 @Serializable data class PluginSidebarEntry(val plugin: String, val name: String = "", val title: String = "", val page: String)
