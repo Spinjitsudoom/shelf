@@ -1,74 +1,180 @@
-# Controller support (design, short)
+# Controller support and console mode (design)
 
 ## Why
 
 The owner uses Shelf on an HTPC from bed and wants to drive it with a game controller instead of a
-mouse and keyboard. **No UI changes**: the screens stay exactly as they are; the controller moves the
-focus outline Shelf already draws for the keyboard (`:focus-visible`, the cobalt ring in style.css).
+mouse and keyboard. The current layout is made for phones and desktops; with a controller in hand it
+should switch to a **console mode**: the same app, simplified, with bigger targets, easy from across
+the room. Typing a search needs a **pop-up keyboard** (owner's explicit ask).
+
+Success: from bed, with only a controller, the owner can find music (browse or search), play it, and
+control playback without reaching for the mouse, and the normal layout is untouched for mouse, touch
+and keyboard users.
 
 ## Goals
 
-- Every screen of the web app (so the desktop player, any browser, Edge on Xbox) works from a
-  standard controller (Xbox / PlayStation / generic, the browser's "standard" mapping).
-- Move between things by direction, not Tab order: the nearest focusable item that way.
-- Player buttons work from anywhere without moving the focus.
-- The native Android app gets the same player buttons (owner's parity rule).
+- Works in every place the web app runs: the desktop player (Electron, Windows/Linux/Mac), browsers,
+  Edge on Xbox, Shelf Lite (WebView). Standard controllers (Xbox, PlayStation, generic) through the
+  Gamepad API's "standard" mapping.
+- Console mode switches on by itself when the controller is used, and off when the mouse or keyboard
+  is used.
+- Move by direction (nearest item that way), not Tab order.
+- A pop-up on-screen keyboard for text fields in console mode, search first.
+- Native Android app: the controller's player buttons (owner's parity rule; see Android below).
 
-## Non-goals and anti-goals
+## Non-goals
 
-- No new layout, TV mode, bigger tiles, on-screen hints or settings switch. (Anti-goal: anything a
-  mouse or touch user would notice.)
-- No on-screen keyboard of our own: typing (search, forms) uses the system's (Steam's, Windows'
-  touch keyboard, Android's).
-- No remapping screen.
+- No change to the normal layout. Everything in console mode hangs off one body class.
+- No separate console screens (rejected approach 2 below).
+- No remapping screen, no settings switch for console mode, no on-screen button hints.
+- No console layout in the native Android app in this project (possible later, if the owner wants it on
+  a TV box).
+- Heavy pages aren't offered in console mode: Admin, the plugin store, Requests, Your listening/Wrapped,
+  the Mixer, Settings, playlist editing, imports. They stay a mouse away.
+
+## Anti-goals (a failure even if it works)
+
+- A mouse/touch/keyboard user ever seeing console mode, or a controller left plugged in on a desktop
+  flipping the layout by itself without being touched.
+- Getting stuck: a place the controller can't leave (a menu it can't close, a page with nothing
+  focusable, the keyboard it can't dismiss).
+- Breaking the plugin seal to reach inside plugin pages.
 
 ## Approaches
 
-1. **Built into the web app with the Gamepad API (chosen by the owner).** One module reads the
-   controller and moves focus spatially; the desktop player, browsers and Shelf Lite share it.
-2. Map the controller to keys outside Shelf (Steam Input, AntiMicroX, JoyToKey). Nothing to build, but
-   only Tab moves focus, one item at a time: painful on a grid of albums.
-3. Controller as mouse pointer (same tools). Works anywhere, fiddly: what the owner wants to avoid.
+1. **Same pages, dressed for the couch (chosen by the owner).** A `console` class on `<body>` makes the
+   existing screens bigger and calmer, hides the extras, turns the existing tab bar into a short
+   left rail and uses the full-screen Now Playing. Every fix and new feature reaches console mode for
+   free. Limit: simplification is mostly hiding and resizing, not redesign.
+2. Separate console screens (new home, album, artist, playlist, search, Now Playing on the same API).
+   Free to lay out for the couch, but a second copy of the app to keep in step. Rejected.
+3. (Earlier round) mapping the controller to keys or a mouse pointer with Steam Input / AntiMicroX /
+   JoyToKey: nothing to build, but Tab-by-Tab or pointer driving is what the owner wants to avoid.
 
 ## Design
 
-**Web: `src/shelf/web/js/gamepad.js`, started from main.js.**
-- Listens for `gamepadconnected`; polls `navigator.getGamepads()` on `requestAnimationFrame` only
-  while a pad is connected and the page is visible. Does nothing until a button or stick is used.
-- Buttons (standard mapping):
-  | Button | Does |
-  |---|---|
-  | D-pad / left stick | move focus to the nearest focusable item in that direction; holding repeats (first after ~400 ms, then ~120 ms) |
-  | A | activate the focused item (click; on a text field, focus it so the system keyboard can type) |
-  | B | back: close the open menu / dialog / overlay / Now Playing if one is open, else `history.back()` |
-  | X | the focused item's menu (as a right-click / its ⋯ button) |
-  | Y | search (same as `/`) |
-  | Start | play / pause |
-  | LB / RB | previous / next song |
-  | LT / RT | seek back / forward 10 s |
-  | Right stick | scroll the page under the focus |
-  | Select (View) | open / close Now Playing |
-- **Where focus can go:** only the top layer: an open menu, else an open `<dialog>`, else an open
-  overlay, else Now Playing if open, else the page (sidebar, main view, player bar).
-- **Spatial move:** candidates are visible, enabled focusables (`a[href]`, `button`, `input`,
-  `select`, `textarea`, `[tabindex]:not([tabindex="-1"])`, track rows) in that layer; pick the one in
-  the pressed direction with the smallest distance, weighting off-axis distance more heavily. Nothing
-  focused yet → the first item of the main view. Moving brings the item into view
-  (`scrollIntoView({block: "nearest"})`). On a range input, left/right change its value instead.
-- **The outline must show** for controller moves: focus the same way the keyboard does, so the
-  existing `:focus-visible` ring appears (if a browser won't show it for script focus, mark the
-  element in a way the existing rule already covers; no new look).
-- Reuse what exists: B sends Escape where the open thing already handles it (menus, overlays, Now
-  Playing), closes `<dialog>`s directly; player buttons call the same `transport` the keyboard uses.
-- Plugin frames (sealed, cross-origin) can't be reached inside; focus treats a frame as one item.
+### Controller input: `src/shelf/web/js/gamepad.js`
 
-**Android (native app).** Compose already moves focus with a D-pad and system Back is B. Add the
-player buttons in the activity's key handling: Start / `KEYCODE_BUTTON_START` play/pause, L1/R1
-previous/next, L2/R2 seek 10 s, Y search, Select Now Playing. Make sure focused items show a
-highlight where Compose's default doesn't (only where a controller is used: no change for touch).
+- Started from main.js. Listens for `gamepadconnected` / `gamepaddisconnected`; polls
+  `navigator.getGamepads()` on `requestAnimationFrame` only while a pad is connected and the page is
+  visible (`document.visibilityState`). Browsers only report a pad after a button is pressed, which
+  suits the anti-goal above.
+- Button map (standard mapping; the same everywhere, since using the controller means console mode):
+
+  | Control | Does |
+  |---|---|
+  | Left stick | move the focus to the nearest item in that direction; holding repeats (first after ~400 ms, then ~120 ms) |
+  | Right stick | scroll the scrollable area under the focus, speed by how far it's pushed |
+  | D-pad left / right | seek back / forward 10 s |
+  | D-pad up / down | volume up / down 5 % |
+  | A | activate the focused item (click); on a text field, open the on-screen keyboard |
+  | B | back: close the on-screen keyboard / open menu / dialog / overlay / Now Playing if one is open, else `history.back()`; on Home with nothing open, nothing |
+  | X | the focused item's menu (its ⋯ button, or the context menu a right-click opens) |
+  | Y | search: go to `#/search` and open the keyboard on its box |
+  | Start (Menu) | play / pause |
+  | Select (View) | open / close Now Playing |
+  | LB / RB | previous / next song |
+  | LT / RT | page up / page down: jump the focus about a screen up/down in the current list or grid |
+
+  **Inside a menu, a dialog or the on-screen keyboard the D-pad moves the focus too** (there is nothing to
+  seek there), as does the left stick. Holding a D-pad direction repeats there like the stick.
+- Seek and volume go through the same `player` (Connect Controller) the keyboard shortcuts use, so
+  with another device playing they act on that device.
+- **Doubled input (my call):** Steam's desktop controller layout, AntiMicroX/JoyToKey, Android WebView
+  (A as Enter/D-pad centre, B as system Back) and Edge on Xbox (controller as a pointer) can send a
+  mouse click or key press for the same physical press the Gamepad API reports. Clicks and key presses
+  arriving within ~150 ms of a controller press are treated as the controller's: they don't switch
+  console mode off and aren't acted on a second time (A doesn't activate twice, B doesn't go back
+  twice).
+- Reuse what exists: B sends an Escape keydown to the open thing that already handles Escape
+  (menus, overlay.js, Now Playing via main.js); `<dialog>`s are closed directly (a synthetic key
+  doesn't fire their cancel), with the same effect as their cancel/close button.
+
+### Moving the focus
+
+- Only the top layer can take focus: the on-screen keyboard if open, else an open menu (menu.js
+  layer), else an open `<dialog>`, else the full-screen Now Playing if open,
+  else the page (rail, main view, player bar).
+- Candidates: visible, enabled focusables in that layer (`a[href]`, `button`, `input`, `select`,
+  `textarea`, `[tabindex]:not([tabindex="-1"])`, track rows, plugin `<iframe>`s as one item). Pick the
+  one in the pressed direction with the smallest distance, off-axis distance weighted more. Nothing
+  focused (or the focus is outside the layer) → the first item of the layer (main view's first item
+  on a page). Moving brings the item into view (`scrollIntoView({block: "nearest"})`).
+- After navigating to a new page, focus its first item, so A works straight away. Going back restores
+  the focus to the item you opened, when it's still there.
+- The outline: the existing `:focus-visible` ring, made a little thicker in console mode so it reads from
+  across the room. If a browser doesn't show `:focus-visible` for script focus, mark the element so the
+  same rule applies (`focus({focusVisible: true})` where supported).
+
+### Console mode: `body.console`
+
+- **On** when a controller button is pressed or a stick moves past the dead zone (~0.5). **Off** on a
+  mouse click, a touch, or a non-modifier key from a physical keyboard. Mouse movement alone doesn't
+  switch (a bumped mouse in bed shouldn't). Not remembered across reloads: the app starts normal and
+  the first controller press switches it. Switching keeps the page you're on.
+- Applies to the shell, all in CSS under `body.console` plus small JS hooks where needed:
+  - **Rail:** the existing `.tabbar` (Home, Albums, Artists, Search, Playlists) becomes a vertical
+    rail on the left, with Podcasts added (console only). The top bar, Your Library sidebar,
+    resizers and the side Now Playing panel are hidden.
+  - **Bigger:** text, covers, rows and buttons scale up (aim ~1.3–1.5×, readable from ~3 m on a
+    1080p TV; Chromium's `zoom` on the app area is acceptable if it's the cleanest).
+  - **Player bar:** keeps cover/title, previous/play/next, seek, volume, lyrics, sleep timer and
+    devices, shuffle and repeat; hides DJ, Mixer, the side-panel and queue toggles, full screen
+    (Queue stays reachable from Now Playing).
+  - **Now Playing:** Select and the player bar's cover open the full-screen Now Playing (`#nowplaying`),
+    never the side panel.
+  - **Pages:** Home, Search, Albums, Artists, Playlists, Podcasts, album / artist / playlist / podcast
+    pages, Lyrics and Queue as they are, bigger, with secondary buttons in track rows hidden (the menu
+    on X still offers everything). Home keeps its cover rows; non-cover extras may be hidden.
+  - **Heavy pages** (non-goals list) aren't linked in console mode. Reached anyway (an old link,
+    the back stack), they show normally; no blocking.
+- Plugin rows and panels show as they do now (bigger). **Plugin pages and panels are view-only from
+  the controller (my call):** each sealed frame is one item the focus passes over; A does nothing
+  inside it, and focus never enters the frame (no stuck controller, no toolkit change, the seal
+  stays). Controller input for plugins could be a later toolkit message.
+- **Plugin overlays are skipped (my call),** as they are for the mouse: they never take focus, the
+  controller keeps working the app underneath (the owner's click-through rule), and they close on
+  their own or with the mouse's ✕.
+- **Wide screens only (my call):** console mode switches on only when the window is wider than 760 px
+  (the phone breakpoint). Narrower (a phone with a controller), the controller still moves the
+  focus and works the player, but the layout stays the phone one.
+
+### On-screen keyboard: `src/shelf/web/js/osk.js`
+
+- In console mode, A on a text field (or Y) opens it docked at the bottom of the screen, leaving the
+  field and the results above it visible. Search results update as you type (it types into the field
+  and fires `input` events, so the search page's existing live search works).
+- Keys: a–z in QWERTY rows, a row of 0–9, and space, backspace, clear, and Done (Search on a search
+  field). Big keys, same look as the app (no new visual language: existing button styles, bigger).
+- Controller on the keyboard: D-pad or left stick move between keys (wrapping at the edges), A types,
+  X backspace, Y space, Start = Done/Search (runs what Enter would), B closes it keeping the text,
+  LB/RB move the text cursor. Holding a direction repeats.
+- Closes on Done, B, or switching out of console mode (then the system keyboard / real keyboard
+  takes over as usual).
+- Used for any text field reached in console mode, but search is the one that must be good.
+
+### Android (native app)
+
+- Compose already moves focus with a D-pad and system Back is B; that stays as is (Android's D-pad
+  focus isn't replaced by volume/seek: Compose relies on it to move).
+- Add the player buttons in new key handling in `MainActivity` (it has none today): Start play/pause, L1/R1 previous/next,
+  Select Now Playing, Y search. Make sure the focused item shows a visible highlight in the screens a
+  controller reaches (only when a controller/D-pad is used; no change for touch).
+- Shelf Lite and Edge on Xbox are **best effort, untested (my call)**: they get the web code and the
+  doubled-input rule; no Lite-specific native work. Must-pass targets: the desktop player on Windows
+  (the owner's HTPC), Linux and Mac, and desktop browsers. (The owner uses the native app, not Lite.)
+
+### Testing
+
+- Headless Chromium checks (tests/browser/) with a stubbed `navigator.getGamepads`: console mode on/off
+  rules, directional moves on a real page, B closing a menu/dialog/Now Playing, the keyboard typing a
+  search that shows results, nothing focusable never traps. Mute/close test audio.
+- Unit tests for the pure parts (nearest-item choice, repeat timing, key map) where they can run
+  without a browser.
+- Android: unit tests for the key mapping; a Redmi check with a controller if one can be connected.
 
 ## Left to the builder
 
-Exact weights for picking the nearest item, repeat timings, stick dead zone (~0.5), how tests fake a
-gamepad (a stub `navigator.getGamepads` in a headless browser check), and which Compose screens need a
-focus highlight.
+Exact weights for the nearest-item choice, repeat and scroll speeds, the dead zone, the console scale
+factor and spacing, which Home extras to hide, how the rail draws (existing tab bar styles, bigger),
+and how page up/down picks its target.
