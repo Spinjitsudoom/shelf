@@ -51,7 +51,8 @@ PAD_STUB = """(() => {
 })();"""
 
 # Each drawn page says so: the checks wait for it.
-RENDERED = """addEventListener("shelf:rendered", (e) => { window.__rendered = e.detail.key; });"""
+RENDERED = """window.__renders = 0;
+addEventListener("shelf:rendered", (e) => { window.__rendered = e.detail.key; window.__renders++; });"""
 
 # Script errors the page didn't catch.
 ERRORS = """window.__errors = [];
@@ -183,6 +184,9 @@ def test_untouched_pad_stays_normal(shelf):
     b.pump(1)
     assert b.eval("window.__polls") > polls + 10, "the app isn't reading the controller"
     assert not b.eval(IS_ON)
+    go(b, "#/album/1")  # with no controller in use, a new page leaves the focus alone
+    assert not b.eval("document.getElementById('view').contains(document.activeElement) "
+                      "&& document.activeElement !== document.getElementById('view')"), "a page took the focus"
 
 
 def test_console_settings_page(shelf):
@@ -317,6 +321,45 @@ def test_a_opens_album(shelf):
     tap(b, B)
     b.wait("back on Home", lambda: b.eval("window.__rendered === '#/'"), 5)
     b.wait("the same card focused", lambda: b.eval(ACTIVE_IS.format(json.dumps(CARD))), 3)
+
+
+def test_redraw_keeps_focus(shelf):
+    """Home is drawn anew when the song changes: the focus stays on the same item."""
+    b = open_app(shelf, "#/album/1")
+    b.eval("document.querySelectorAll('#view .track-row')[0].click()")  # Opening, then RB to Closer
+    b.wait("the first song current", lambda: b.eval("document.getElementById('player-title').textContent === 'Opening'"))
+    go(b, "#/")
+    set_console(b, True)
+    title = "#view .card-title a[href='#/album/1']"  # the card's second link (its cover is the first)
+    push(b, LEFT_Y, 1)  # the controller in use
+    focus(b, title)
+    renders = b.eval("window.__renders")
+    tap(b, RB)
+    b.wait("Home drawn again", lambda: b.eval(f"window.__renders > {renders} && window.__rendered === '#/'"), 5)
+    b.pump(0.2)
+    assert b.eval("document.getElementById('player-title').textContent") == "Closer"
+    assert b.eval(ACTIVE_IS.format(json.dumps(title))), b.eval("document.activeElement.outerHTML.slice(0, 100)")
+    quiet(b)
+
+
+def test_narrow_window_focus(shelf):
+    """A phone-width window keeps its layout, but the controller's focus still follows pages."""
+    _, b = shelf
+    open_app(shelf)
+    window(b, 700, 800)
+    b.wait("the narrow window", lambda: b.eval("innerWidth === 700"))
+    try:
+        focus(b, CARD)
+        tap(b, A)
+        b.wait("the album page", lambda: b.eval("window.__rendered === '#/album/1'"), 5)
+        assert not b.eval(IS_ON)
+        b.wait("an item focused on it", lambda: b.eval("document.getElementById('view').contains(document.activeElement) "
+                                                        "&& document.activeElement !== document.getElementById('view')"), 3)
+        tap(b, B)
+        b.wait("back on Home", lambda: b.eval("window.__rendered === '#/'"), 5)
+        b.wait("the same card focused", lambda: b.eval(ACTIVE_IS.format(json.dumps(CARD))), 3)
+    finally:
+        window(b)
 
 
 def test_b_closes_layers(shelf):

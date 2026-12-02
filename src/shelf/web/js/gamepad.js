@@ -19,8 +19,9 @@ const keyboard = {
 };
 
 const ITEMS = 'a[href], button, input, select, textarea, [tabindex]:not([tabindex="-1"]), iframe';
-const TEXT = 'input:is([type=text], [type=search], [type=url], [type=email], [type=number], [type=password]), textarea';
+const TEXT_TYPES = new Set(["text", "search", "url", "email", "number", "password", "tel"]);
 const MENU_BUTTON = '[data-action$="menu"], [data-action="menu-track"]';
+const RECENT_MS = 60_000; // the controller counts as in use this long after its last press
 const SCROLL_SPEED = 1200; // px a second with the right stick pushed all the way
 const VOLUME_STEP = 0.05;
 
@@ -32,6 +33,14 @@ let padEl = null;         // an item the focus can't go into (a plugin frame), m
 let grabbed = null;       // the slider A took hold of
 let afterRender = null;   // { key, run }: to do once that page is drawn (Y's search box)
 const opened = new Map(); // page key -> { sel, nth }: the item A activated there, to come back to
+let lastFocus = null;     // { key, sel, nth }: the page item focused last, found again when the page redraws
+let lastUsed = -Infinity; // when the controller was last pressed or pushed
+
+const padRecent = () => performance.now() - lastUsed < RECENT_MS;
+
+/** A field to type in (an input's type is "text" when it has none); not one that's read-only. */
+const isText = (el) => !el.readOnly
+  && (el.localName === "textarea" || (el.localName === "input" && TEXT_TYPES.has(el.type)));
 
 /** What takes the focus now: the keyboard, a menu, a dialog, Now Playing, else the page. */
 function topLayer() {
@@ -160,6 +169,18 @@ function ident(el) {
   return attrs.length ? el.localName + attrs.map(([n, v]) => `[${n}="${CSS.escape(v)}"]`).join("") : null;
 }
 
+/** Where a page item is, to find it again after the page is drawn anew: { sel, nth }, or null. */
+function placeOf(el) {
+  const sel = $("view").contains(el) && ident(el);
+  return sel ? { sel, nth: itemsIn($("view")).filter((i) => i.matches(sel)).indexOf(el) } : null;
+}
+
+/** That item on the page now, if it's there. */
+function findPlace(items, place) {
+  const matches = place ? items.filter((el) => el.matches(place.sel)) : [];
+  return matches[place?.nth] ?? matches[0] ?? null;
+}
+
 /** A: let go of a slider, take hold of one, step a list, type in a field, or click. */
 function activate() {
   if (grabbed) { letGo(); return; }
@@ -174,13 +195,13 @@ function activate() {
     nextOption(el);
     return;
   }
-  if (el.matches(TEXT)) {
+  if (isText(el)) {
     if (consoleOn()) keyboard.openKeyboard(el);
     else el.focus();
     return;
   }
-  const sel = $("view").contains(el) && ident(el);
-  if (sel) opened.set(pageKey(), { sel, nth: itemsIn($("view")).filter((i) => i.matches(sel)).indexOf(el) });
+  const place = placeOf(el);
+  if (place) opened.set(pageKey(), place);
   el.click();
 }
 
@@ -266,14 +287,15 @@ function rendered(e) {
     if (key === want) { afterRender = null; run(); return; }
     if (pageKey() !== want) afterRender = null; // gone somewhere else meanwhile
   }
-  if (!consoleOn() || keyboard.keyboardOpen()) return;
-  // The same page drawn again (a song changed on Home): the focus stays where it is outside it.
+  // Only for someone using the controller (console mode or not): nobody else's focus moves.
+  if (!padRecent() || keyboard.keyboardOpen()) return;
+  // The same page drawn again (a song changed on Home): the focus stays where it is outside it,
+  // and goes back to the same item if it was in it.
   const active = document.activeElement;
   if (redraw && active && active !== document.body && !$("view").contains(active)) return;
   const items = itemsIn($("view"));
-  const back = opened.get(key);
-  const matches = back ? items.filter((el) => el.matches(back.sel)) : [];
-  const el = matches[back?.nth] ?? matches[0] ?? items[0];
+  const el = (redraw && lastFocus?.key === key ? findPlace(items, lastFocus) : null)
+    ?? findPlace(items, opened.get(key)) ?? items[0];
   if (el) focusItem(el);
 }
 
@@ -300,7 +322,7 @@ export function mountGamepad(actions) {
     last = now;
     const dpadMoves = keyboard.keyboardOpen() || menuOpen() || !!document.querySelector("dialog[open]");
     const { actions: todo, used } = reader.step(p, now, { moveWith: settings.get("padMove"), dpadMoves });
-    if (used) { markPad(now); setConsole(true); }
+    if (used) { lastUsed = now; markPad(now); setConsole(true); }
     for (const action of todo) act(action, seconds);
   }
 
@@ -310,9 +332,13 @@ export function mountGamepad(actions) {
     raf = requestAnimationFrame(frame);
   }
   const disconnected = () => { reader = createPadReader(); }; // a fresh one: nothing held
-  // Something else took the focus (the mouse, the app): the frame mark goes.
+  // Something else took the focus (the mouse, the app): the frame mark goes. While the controller
+  // is in use, a page item taking the focus is remembered for when the page redraws.
   const focused = (e) => {
     if (padEl && e.target !== padEl) { padEl.classList.remove("pad-focus"); padEl = null; }
+    if (!padRecent()) return;
+    const place = placeOf(e.target);
+    if (place) lastFocus = { key: pageKey(), ...place };
   };
 
   addEventListener("gamepadconnected", start);
