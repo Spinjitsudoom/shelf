@@ -86,12 +86,19 @@ class PlaybackService : MediaLibraryService() {
                 sendKeptPlays()
             } catch (e: app.shelf.data.ShelfError) {
                 // No connection or trouble on the way: keep it, with when it was. Refused for good: nothing to keep.
-                if (keepForLater(e)) outbox.add(id, at)
+                val keep = keepForLater(e)
+                android.util.Log.w("Shelf", "Listen of $id not sent (${if (keep) "kept for later" else "dropped"}): ${describe(e)}")
+                if (keep) outbox.add(id, at)
             } catch (e: Exception) {
+                android.util.Log.w("Shelf", "Listen of $id not sent (kept for later): $e")
                 outbox.add(id, at) // anything unexpected: keep it rather than lose the listen
             }
         }
     }
+
+    /** For the log: what went wrong sending a listen (the server's code and words when it answered). */
+    private fun describe(e: app.shelf.data.ShelfError): String =
+        if (e is app.shelf.data.ShelfError.Server) "${e.code} ${e.message}" else "${e::class.simpleName} ${e.cause ?: ""}"
 
     private val sendingKept = java.util.concurrent.atomic.AtomicBoolean(false)
 
@@ -100,7 +107,10 @@ class PlaybackService : MediaLibraryService() {
         val a = api ?: return
         if (outbox.all().isEmpty() || !sendingKept.compareAndSet(false, true)) return
         scope.launch(Dispatchers.IO) {
-            try { runCatching { outbox.flush { id, at -> a.played(id, at) } } } finally { sendingKept.set(false) }
+            try {
+                runCatching { outbox.flush { id, at -> a.played(id, at) } }
+                    .onSuccess { n -> if (n > 0) android.util.Log.i("Shelf", "Sent $n kept listens") }
+            } finally { sendingKept.set(false) }
         }
     }
 
