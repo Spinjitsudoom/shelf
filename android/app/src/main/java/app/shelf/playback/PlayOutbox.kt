@@ -24,8 +24,9 @@ class PlayOutbox(private val load: () -> String, private val save: (String) -> U
         write((all() + (trackId to at)).takeLast(MAX))
     }
 
-    /** Send what's kept with [send], oldest first. Offline again (or signed out) stops and keeps
-     * the rest for later; a play the server refuses is dropped. Returns how many were sent. */
+    /** Send what's kept with [send], oldest first. Anything [keepForLater] keeps (offline, signed
+     * out, trouble on the way) stops and keeps the rest for later; a play the server refuses for
+     * good is dropped. Returns how many were sent. */
     suspend fun flush(send: suspend (trackId: Int, at: Double) -> Unit): Int {
         var sent = 0
         while (true) {
@@ -33,12 +34,9 @@ class PlayOutbox(private val load: () -> String, private val save: (String) -> U
             try {
                 send(next.first, next.second)
                 sent++
-            } catch (e: ShelfError.Offline) {
-                return sent
-            } catch (e: ShelfError.SignedOut) {
-                return sent
             } catch (e: ShelfError) {
-                // refused (the song's gone, say): drop it
+                if (keepForLater(e)) return sent
+                // refused for good (the song's gone, say): drop it
             }
             synchronized(lock) { write(all().drop(1)) }
         }
@@ -48,3 +46,12 @@ class PlayOutbox(private val load: () -> String, private val save: (String) -> U
 
     companion object { const val MAX = 5000 }
 }
+
+/**
+ * Whether a listen that couldn't be sent is kept to send later. Only the server's own "no" for
+ * good goes: the song isn't there any more (404) or the play can't be taken (422). Anything else
+ * (no connection, signed out, a server or proxy error: some mobile networks put plain-http
+ * requests through a proxy that turns them away) is kept, so a listen is never lost to a bad
+ * moment on the way.
+ */
+fun keepForLater(e: Throwable): Boolean = !(e is ShelfError.Server && e.code in setOf(404, 422))

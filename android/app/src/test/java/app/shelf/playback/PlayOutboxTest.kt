@@ -44,4 +44,25 @@ class PlayOutboxTest {
         b.flush { _, _ -> throw ShelfError.SignedOut() }
         assertEquals(listOf(7 to 1000.0), box().all())
     }
+
+    /** Trouble on the way (a proxy or the server failing, 502, 400 from a mobile network's proxy): keep it and stop, to try again later. */
+    @Test fun keepsPlaysOnServerTrouble() = runTest {
+        val b = box()
+        b.add(7, 1000.0); b.add(8, 1060.0)
+        assertEquals(0, b.flush { _, _ -> throw ShelfError.Server(502, "Bad gateway") })
+        assertEquals(listOf(7 to 1000.0, 8 to 1060.0), box().all())
+        b.flush { _, _ -> throw ShelfError.Server(400, "Bad request") }
+        assertEquals(listOf(7 to 1000.0, 8 to 1060.0), box().all())
+    }
+
+    /** What's kept for later and what's dropped: only a song the server doesn't have (404) or a play it can't take (422) goes. */
+    @Test fun whatIsKeptForLater() {
+        assertEquals(true, keepForLater(ShelfError.Offline()))
+        assertEquals(true, keepForLater(ShelfError.SignedOut()))
+        assertEquals(true, keepForLater(ShelfError.Server(500, "x")))
+        assertEquals(true, keepForLater(ShelfError.Server(403, "x")))
+        assertEquals(true, keepForLater(ShelfError.NotShelf()))
+        assertEquals(false, keepForLater(ShelfError.Server(404, "Track not found")))
+        assertEquals(false, keepForLater(ShelfError.Server(422, "x")))
+    }
 }

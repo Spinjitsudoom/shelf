@@ -84,9 +84,12 @@ class PlaybackService : MediaLibraryService() {
             try {
                 a.played(id)
                 sendKeptPlays()
-            } catch (e: app.shelf.data.ShelfError.Offline) {
-                outbox.add(id, at) // no connection: keep it, with when it was
-            } catch (e: Exception) { /* refused: nothing to keep */ }
+            } catch (e: app.shelf.data.ShelfError) {
+                // No connection or trouble on the way: keep it, with when it was. Refused for good: nothing to keep.
+                if (keepForLater(e)) outbox.add(id, at)
+            } catch (e: Exception) {
+                outbox.add(id, at) // anything unexpected: keep it rather than lose the listen
+            }
         }
     }
 
