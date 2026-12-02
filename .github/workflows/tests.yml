@@ -66,4 +66,4 @@ jobs:
       - name: Desktop app tests
         run: node --test desktop/test/*.test.js
       - name: Controller tests
-        run: node --test tests/js/
+        run: node --test tests/js/*.test.mjs
