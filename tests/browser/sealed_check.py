@@ -297,13 +297,17 @@ class Browser:
                 continue
         return None
 
-    def in_frame(self, url_part, expr):
-        """Evaluate `expr` in the plugin frame whose address has `url_part`; None when there's none."""
+    def in_frame(self, url_part, expr, ok=None):
+        """Evaluate `expr` in the plugin frame whose address has `url_part`; None when there's none.
+        With `ok`, frames whose answer it refuses are passed over (a closed panel's frame can linger
+        a moment beside the new one, at the same address)."""
         self.pump()
         for sid in list(self.frames):  # a frame in its own process (Chromium isolates sandboxed frames)
             try:
                 if url_part in (self.eval("location.href", session=sid) or ""):
-                    return self.eval(expr, session=sid)
+                    got = self.eval(expr, session=sid)
+                    if ok is None or ok(got):
+                        return got
             except (RuntimeError, TimeoutError):
                 continue
         tree = self.send("Page.getFrameTree", session=self.page)["frameTree"]  # or in the page's process
@@ -561,7 +565,7 @@ def test_sealed_pages_in_chromium():
         b.wait("the playlist's panel box", lambda: b.eval("!!document.querySelector('.playlist-page .plugin-panel')"))
         b.eval("document.querySelector('.plugin-panel').scrollIntoView(), true")
         pctx = b.wait("the playlist panel's context", lambda: (lambda t: json.loads(t) if t and t.startswith("{") and '"playlist"' in t else None)(
-            b.in_frame("/panel.html", "document.title")))
+            b.in_frame("/panel.html", "document.title", ok=lambda t: bool(t) and '"playlist"' in t)))
         assert pctx == {"slot": "panel", "kind": "playlist", "id": pid}, pctx
 
         # ---- a Now Playing panel: mounts once, and keeps its frame when the song changes ----
@@ -574,8 +578,8 @@ def test_sealed_pages_in_chromium():
             b.eval("document.getElementById('btn-npv').click(), true")
         b.wait("the Now Playing panel's frame", lambda: b.eval("!!document.querySelector('#npv-panels iframe')"))
         b.eval("window.__npFrame = document.querySelector('#npv-panels iframe'), true")
-        nctx = b.wait("the Now Playing panel's context", lambda: (lambda t: json.loads(t) if t and t.startswith("{") and '"now_playing"' in t else None)(
-            b.in_frame("/panel.html", "document.title")))
+        nctx = b.wait("the Now Playing panel's context", lambda: (lambda t: json.loads(t) if t else None)(
+            b.in_frame("/panel.html", "document.title", ok=lambda t: bool(t) and '"now_playing"' in t)))
         assert nctx["slot"] == "panel" and nctx["kind"] == "now_playing", nctx
         first = b.eval("document.querySelector('#npv-body .npv-title')?.textContent")
         b.eval("document.getElementById('btn-next').click(), true")
