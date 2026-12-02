@@ -168,7 +168,8 @@ class _PersonLibrary:
         return self._lib.playlist_for(self._user, playlist_id) if self._user else None
 
     def plays(self, since: float | None = None, limit: int = 1000) -> list[dict]:
-        """This person's plays, newest first: [{"song", "at"}] (at: seconds since 1970)."""
+        """This person's plays, newest first: [{"song", "at"}] (at: seconds since 1970). Plays
+        made in a private session aren't included."""
         self._need_perm("history")
         return self._lib.plays(self._user, since, limit) if self._user else []
 

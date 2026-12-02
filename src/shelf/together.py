@@ -4,7 +4,9 @@ apart, by one person). A small playlist says more about its songs belonging toge
 big one, so each shared group counts for the share of it that the songs make up.
 
 Everyone's playlists and listening on the server count (a score says nothing about who played
-what). Worked out from the database and cached until the next play or playlist change.
+what), except plays in a private session: with only a few people on a server, what one person's
+session puts together would show in everyone's suggestions. Worked out from the database and
+cached until the next play or playlist change.
 """
 
 from __future__ import annotations
@@ -61,7 +63,7 @@ def load(db_path: Path) -> tuple[list[list[int]], list[list[int]]]:
         by_list: dict[int, list[int]] = {}
         for pid, tid in conn.execute("SELECT playlist_id, track_id FROM playlist_tracks ORDER BY playlist_id, position"):
             by_list.setdefault(pid, []).append(tid)
-        plays = conn.execute("SELECT user_id, track_id, played_at FROM plays WHERE played_at > ?",
+        plays = conn.execute("SELECT user_id, track_id, played_at FROM plays WHERE played_at > ? AND private = 0",
                              (time.time() - 365 * 86400,)).fetchall()
     groups = (list(by_list.values()), sessions([tuple(p) for p in plays]))
     with _lock:

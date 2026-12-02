@@ -1558,7 +1558,7 @@ def create_app(cfg: Config, start_scanner: bool = True) -> FastAPI:
             r = conn.execute(
                 """SELECT u.username, COUNT(*) AS n FROM plays p JOIN users u ON u.id = p.user_id
                    JOIN tracks t ON t.id = p.track_id
-                   WHERE p.user_id != ? AND u.share_activity = 1 AND p.played_at > ?
+                   WHERE p.user_id != ? AND u.share_activity = 1 AND p.private = 0 AND p.played_at > ?
                      AND (t.artist = ? COLLATE NOCASE OR t.album_artist = ? COLLATE NOCASE)
                    GROUP BY u.id ORDER BY n DESC LIMIT 1""", (me_id, now - 7 * 86400, artist, artist)).fetchone()
         return f"{r['username'].split()[0]} has played {artist} {r['n']} times this week." if r and r["n"] >= 3 else None
@@ -2508,18 +2508,22 @@ def create_app(cfg: Config, start_scanner: bool = True) -> FastAPI:
         return {"ok": True}
 
     @app.post("/api/tracks/{track_id}/skipped")
-    def skipped(track_id: int):
-        """Moved on before 30 seconds of it (the apps send this; not in a private session)."""
+    def skipped(track_id: int, private: bool = Query(False)):
+        """Moved on before 30 seconds of it (the apps send this). `private`: in a private session;
+        it still teaches your suggestions, but plugins aren't told."""
         if podcasts.is_episode(track_id):
             return {"ok": True}  # podcasts don't teach the music recommenders
         with db() as conn:
             conn.execute("INSERT INTO feedback(user_id, track_id, kind, at) VALUES(?, ?, 'skip', ?)", (uid(), track_id, time.time()))
-        _plugin_song_event("song.skipped", track_id)
+        if not private:
+            _plugin_song_event("song.skipped", track_id)
         return {"ok": True}
 
     @app.post("/api/tracks/{track_id}/played")
-    def played(track_id: int, at: float | None = Query(None)):
-        """A listen. `at`: when, for listens made offline and sent later (up to 60 days back)."""
+    def played(track_id: int, at: float | None = Query(None), private: bool = Query(False)):
+        """A listen. `at`: when, for listens made offline and sent later (up to 60 days back).
+        `private`: in a private session; it counts for you (history, stats, mixes) but others
+        don't see it, and it isn't scrobbled or sent to webhooks and plugins."""
         if podcasts.is_episode(track_id):
             return {"ok": True}  # episodes keep a place instead; they aren't music plays
         now = time.time()
@@ -2529,11 +2533,12 @@ def create_app(cfg: Config, start_scanner: bool = True) -> FastAPI:
             if not row:
                 raise HTTPException(404, "Track not found")
             conn.execute(
-                "INSERT INTO plays (track_id, album_key, played_at, user_id) VALUES (?, ?, ?, ?)",
-                (track_id, row["album_key"], when, uid()),
+                "INSERT INTO plays (track_id, album_key, played_at, user_id, private) VALUES (?, ?, ?, ?, ?)",
+                (track_id, row["album_key"], when, uid(), int(private)),
             )
-        scrobbler.queue(uid(), track_id, when)
-        _tell_played(uid(), track_id)
+        if not private:
+            scrobbler.queue(uid(), track_id, when)
+            _tell_played(uid(), track_id)
         return {"ok": True}
 
     @app.get("/api/tracks/random")
@@ -2982,11 +2987,13 @@ def create_app(cfg: Config, start_scanner: bool = True) -> FastAPI:
         except (ValueError, TypeError):
             return None
 
-    def _smart_rows(conn, pid: int, rules: dict, user_id: int) -> list:
-        """The songs a smart playlist's rules pick for this person, now."""
+    def _smart_rows(conn, pid: int, rules: dict, user_id: int, shown: bool = False) -> list:
+        """The songs a smart playlist's rules pick for this person, now. `shown`: for others to see
+        (a share link), so their private-session plays are left out."""
         rows = conn.execute(TRACK_SELECT).fetchall()
         facts = smart.Facts(likes={r[0] for r in conn.execute("SELECT track_id FROM likes WHERE user_id = ?", (user_id,))})
-        for r in conn.execute("SELECT track_id, COUNT(*), MAX(played_at) FROM plays WHERE user_id = ? GROUP BY track_id", (user_id,)):
+        for r in conn.execute("SELECT track_id, COUNT(*), MAX(played_at) FROM plays WHERE user_id = ?"
+                              f"{' AND private = 0' if shown else ''} GROUP BY track_id", (user_id,)):
             facts.plays[r[0]], facts.last[r[0]] = r[1], r[2]
         if smart.uses_moods(rules):
             known = releases.artist_genres(cfg.db_path)
@@ -3407,7 +3414,7 @@ def create_app(cfg: Config, start_scanner: bool = True) -> FastAPI:
                             "device": dev.name if dev else None}
                 last = conn.execute(
                     f"""SELECT p.played_at, q.* FROM plays p JOIN ({TRACK_SELECT}) q ON q.id = p.track_id
-                        WHERE p.user_id = ? ORDER BY p.played_at DESC LIMIT 1""", (u["id"],)).fetchone()
+                        WHERE p.user_id = ? AND p.private = 0 ORDER BY p.played_at DESC LIMIT 1""", (u["id"],)).fetchone()
                 if not live and not last:
                     continue
                 out.append({
@@ -3444,8 +3451,8 @@ def create_app(cfg: Config, start_scanner: bool = True) -> FastAPI:
             top_artists, top_tracks = [], []
             if sharing:
                 counts = conn.execute(
-                    "SELECT track_id, COUNT(*) AS n FROM plays WHERE user_id = ? AND played_at > ? GROUP BY track_id",
-                    (user_id, now - 30 * 86400)).fetchall()
+                    "SELECT track_id, COUNT(*) AS n FROM plays WHERE user_id = ? AND played_at > ? AND private = 0 "
+                    "GROUP BY track_id", (user_id, now - 30 * 86400)).fetchall()
                 plays = {r[0]: r[1] for r in counts}
                 rows = {r["id"]: r for r in conn.execute(
                     f"{TRACK_SELECT} WHERE t.id IN ({','.join('?' * len(plays)) or 'NULL'})", list(plays))}
@@ -3484,9 +3491,10 @@ def create_app(cfg: Config, start_scanner: bool = True) -> FastAPI:
                 raise HTTPException(403, f"{other['username']} keeps their listening to themselves")
             rows = conn.execute(TRACK_SELECT).fetchall()
 
-            def taste(user_id):
+            def taste(user_id):  # private plays left out on both sides: the other person sees it too
                 plays = [(r[0], r[1]) for r in conn.execute(
-                    "SELECT track_id, played_at FROM plays WHERE user_id = ? AND played_at > ?", (user_id, now - 400 * 86400))]
+                    "SELECT track_id, played_at FROM plays WHERE user_id = ? AND played_at > ? AND private = 0",
+                    (user_id, now - 400 * 86400))]
                 liked = {r[0] for r in conn.execute("SELECT track_id FROM likes WHERE user_id = ?", (user_id,))}
                 return mixes.affinity(plays, liked, now)
             mine, theirs = taste(me_user.id), taste(other_id)
@@ -4076,7 +4084,7 @@ def create_app(cfg: Config, start_scanner: bool = True) -> FastAPI:
             return []
         rules = _rules_of(p)
         if rules:
-            return _smart_rows(conn, item, rules, row["user_id"])
+            return _smart_rows(conn, item, rules, row["user_id"], shown=True)
         return conn.execute(f"""SELECT q.* FROM playlist_tracks e JOIN ({TRACK_SELECT}) q ON q.id = e.track_id
                                 WHERE e.playlist_id = ? ORDER BY e.position""", (item,)).fetchall()
 

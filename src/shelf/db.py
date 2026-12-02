@@ -459,6 +459,8 @@ def init_db(db_path: Path) -> None:
         _add_column(conn, "scrobbles", cols, "service", "TEXT NOT NULL DEFAULT 'listenbrainz'")
         cols = {r["name"] for r in conn.execute("PRAGMA table_info(plays)")}
         _add_column(conn, "plays", cols, "user_id", "INTEGER NOT NULL DEFAULT 1")
+        # Played in a private session: counts for its listener, hidden from everyone else.
+        _add_column(conn, "plays", cols, "private", "INTEGER NOT NULL DEFAULT 0")
         cols = {r["name"] for r in conn.execute("PRAGMA table_info(likes)")}
         if "user_id" not in cols:  # liked songs were keyed by song alone
             conn.executescript("""

@@ -183,7 +183,8 @@ This person's own playlists.
 
 #### `ctx.library.plays(since: 'float | None' = None, limit: 'int' = 1000)`
 
-This person's plays, newest first: [{"song", "at"}] (at: seconds since 1970).
+This person's plays, newest first: [{"song", "at"}] (at: seconds since 1970). Plays
+made in a private session aren't included.
 
 ### `ctx.actions`
 

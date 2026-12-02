@@ -79,7 +79,7 @@ class DbLibrary:
     def plays(self, user_id: int, since: float | None = None, limit: int = 1000) -> list[dict]:
         with self.db() as conn:
             rows = conn.execute(f"SELECT p.played_at AS played, x.* FROM plays p JOIN ({self.TRACK_SELECT}) x ON x.id = p.track_id "
-                                "WHERE p.user_id = ? AND p.played_at > ? ORDER BY p.played_at DESC LIMIT ?",
+                                "WHERE p.user_id = ? AND p.played_at > ? AND p.private = 0 ORDER BY p.played_at DESC LIMIT ?",
                                 (user_id, since or 0, max(1, min(int(limit), 20000)))).fetchall()
         return [{"song": self.track_json(r), "at": r["played"]} for r in rows]
 
