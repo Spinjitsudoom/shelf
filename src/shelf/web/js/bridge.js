@@ -13,7 +13,7 @@
 //   storage only to /api/plugin-store/<that plugin>/…, signed in as the person.
 // - It limits rates: 20 calls a second from one frame, and play at most once a second.
 // - Playback, opening things, toasts and the app's colours go to an adapter: webAdapter (below) in
-//   the web app; the Android app's host page brings its own.
+//   the web app, androidAdapter (below) on plugin-frame.html, the Android app's host page.
 // - A frame gets one document. One that loads another, says hello twice, or never says hello
 //   within 3 s is taken away and the server notes it ("left Shelf"); a full page is shown again
 //   from a fresh signed link. Links between a plugin's own pages go through shelf.open.
@@ -618,6 +618,128 @@ export function webAdapter(player) {
         watch.disconnect();
         scheme.removeEventListener("change", onTheme);
       };
+    },
+  };
+}
+
+// ---------- the Android app's adapter ----------
+
+const HOST_WAIT = 15000; // ms the app has to answer a call (playback waits for its own check) before it fails
+const APP_EVENTS = new Set(["song", "state", "theme"]);
+
+/** A small "Allow <name>?" question listing what it would be allowed, for a host page without the
+ *  web app's (plugins.js's) dialog. Resolves to the names allowed, or null. */
+function askAllow(plugin, needs) {
+  return new Promise((resolve) => {
+    const el = (tag, cls, text) => {
+      const e = document.createElement(tag);
+      if (cls) e.className = cls;
+      if (text != null) e.textContent = text;
+      return e;
+    };
+    const d = el("dialog", "dialog perm-dialog");
+    const form = el("form");
+    form.method = "dialog";
+    const list = el("ul", "perm-list");
+    for (const n of needs) list.append(el("li", null, n.text ?? n.name));
+    const actions = el("div", "dialog-actions");
+    const cancel = el("button", "btn", "Cancel");
+    cancel.type = "button";
+    cancel.value = "cancel";
+    const ok = el("button", "btn btn-primary", "Allow");
+    ok.type = "submit";
+    ok.value = "ok";
+    actions.append(cancel, ok);
+    form.append(el("h2", null, `Allow ${plugin.name}?`), list, actions);
+    d.append(form);
+    let result = null;
+    cancel.addEventListener("click", () => d.close("cancel"));
+    form.addEventListener("submit", (e) => { e.preventDefault(); result = needs.map((n) => n.name); d.close("ok"); });
+    d.addEventListener("close", () => { d.remove(); resolve(result); });
+    document.body.append(d);
+    d.showModal();
+  });
+}
+
+/**
+ * The Android app's adapter, for plugin-frame.html in the app's WebView. `host` is the app's
+ * `ShelfHost` (a web message listener, given only to the server's own origin; see ShelfHostBridge.kt):
+ * messages to it are JSON text {id, call, args}, and it answers through `host.onmessage` with
+ * {id, ok, value | error}, or sends events {event: "song" | "state" | "theme", data}. It says hello
+ * (id 0) at once, so the app can send events.
+ *
+ * Only playback, opening things, toasts, closing, height, links out and what's playing go to the app;
+ * everything else (the page's own routes, its store, history, likes, covers) stays on the host page's
+ * own requests, signed in by the cookie the app set. The app's errors reach the page word for word;
+ * a call it doesn't answer within HOST_WAIT fails rather than hangs.
+ */
+export function androidAdapter(host = window.ShelfHost) {
+  if (!host || typeof host.postMessage !== "function") throw new Error("This page is for the Shelf app");
+  let nextId = 1, closed = false, me = null, theme = null, gotTheme;
+  const firstTheme = new Promise((r) => { gotTheme = r; });
+  const waiting = new Map(); // id -> {resolve, reject, timer}
+  const listeners = new Set();
+
+  host.onmessage = (e) => {
+    let m;
+    try { m = JSON.parse(typeof e?.data === "string" ? e.data : ""); } catch { return; }
+    if (!m || typeof m !== "object") return;
+    if (typeof m.event === "string") {
+      if (!APP_EVENTS.has(m.event)) return;
+      const data = m.data ?? null;
+      if (m.event === "theme" && data && typeof data === "object") { theme = data; gotTheme(data); }
+      for (const fn of [...listeners]) { try { fn(m.event, data); } catch (err) { console.error(err); } }
+      return;
+    }
+    const w = waiting.get(m.id);
+    if (!w) return;
+    waiting.delete(m.id);
+    clearTimeout(w.timer);
+    if (m.ok === true) w.resolve(m.value ?? null);
+    else w.reject(new Error(typeof m.error === "string" && m.error ? m.error : "failed"));
+  };
+
+  function ask(call, args, id = nextId++) {
+    return new Promise((resolve, reject) => {
+      const timer = setTimeout(() => { waiting.delete(id); reject(new Error("The app didn't answer")); }, HOST_WAIT);
+      waiting.set(id, { resolve, reject, timer });
+      try {
+        host.postMessage(JSON.stringify(args === undefined ? { id, call } : { id, call, args }));
+      } catch {
+        clearTimeout(timer);
+        waiting.delete(id);
+        reject(new Error("failed"));
+      }
+    });
+  }
+  const quietly = (p) => { p.catch(() => {}); };
+
+  quietly(ask("hello", undefined, 0)); // first, so the app can answer and send events (it sends theme next)
+
+  return {
+    play: (ids, { start = 0, shuffle = false } = {}) => ask("play", { ids, start, shuffle }),
+    queue: (ids, { next = false } = {}) => ask("queue", { ids, next }),
+    control: (name, arg) => ask("control", arg === undefined ? { name } : { name, arg }),
+    nowPlaying: () => ask("nowPlaying"),
+    open: (t) => ask("open", t.page != null ? { page: t.page } : t),
+    message(text) { if (String(text).trim()) quietly(ask("message", { text: String(text) })); },
+    close() { // once: the app takes the page away
+      if (closed) return;
+      closed = true;
+      quietly(ask("close"));
+    },
+    resize(px) { quietly(ask("resize", { px })); },
+    // The app asks the person ("Open <host>?") and opens it; it doesn't say what they answered.
+    openLink: (url) => ask("openLink", { url }).then(() => true),
+    confirm: askAllow,
+    async context() {
+      me ??= apiJson("GET", "session").then((s) => (s?.user ? { name: s.user.username } : null), () => null);
+      const t = theme ?? await Promise.race([firstTheme, new Promise((r) => setTimeout(() => r(null), 1000))]);
+      return { user: await me, theme: t };
+    },
+    subscribe(emit) {
+      listeners.add(emit);
+      return () => listeners.delete(emit);
     },
   };
 }

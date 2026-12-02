@@ -19,6 +19,7 @@ self.addEventListener("activate", (e) => {
 self.addEventListener("fetch", (e) => {
   const url = new URL(e.request.url);
   if (e.request.method !== "GET" || url.origin !== location.origin || url.pathname.includes("/api/")) return;
+  if (url.pathname.endsWith("/plugin-frame.html")) return; // the Android app's host page: always fresh, never kept
   // Network first so updates show immediately; fall back to the cached shell when offline.
   e.respondWith(
     fetch(e.request)

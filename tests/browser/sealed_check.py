@@ -29,6 +29,7 @@ import pytest
 CHROMIUM = shutil.which("chromium-browser")
 HERE = Path(__file__).resolve().parent
 SEALER = HERE.parent / "fixtures" / "sealer"
+FRAME_HOST_TEST = HERE.parent / "fixtures" / "frame-host-test.html"  # served by this check's server only
 FLIP_SIDE = Path(os.environ.get("FLIP_SIDE", "/var/mnt/nas/Projects/Shelf plugins/flip-side"))
 
 pytestmark = pytest.mark.skipif(CHROMIUM is None, reason="chromium-browser isn't installed")
@@ -66,6 +67,13 @@ class HeaderLog:
         self.slow: dict[str, float] = {}  # path -> seconds to hold its answer (a slow server)
 
     async def __call__(self, scope, receive, send):
+        if scope["type"] == "http" and scope["path"] == "/frame-host-test.html":
+            # The Android app's stand-in around plugin-frame.html: this test server's alone, never Shelf's.
+            body = FRAME_HOST_TEST.read_bytes()
+            await send({"type": "http.response.start", "status": 200,
+                        "headers": [(b"content-type", b"text/html; charset=utf-8"), (b"cache-control", b"no-store")]})
+            await send({"type": "http.response.body", "body": body})
+            return
         if scope["type"] == "http" and scope["path"] in self.slow:
             import asyncio
 
@@ -105,7 +113,7 @@ class Server:
                      check_updates=False)
         self.app = create_app(cfg, start_scanner=False)
         self.app.state.scanner.run_once()
-        dev = data / "plugins-dev"
+        dev = self.dev = data / "plugins-dev"
         shutil.copytree(SEALER, dev / "sealer")
         if FLIP_SIDE.is_dir():  # read only: copied, never changed where it lives
             shutil.copytree(FLIP_SIDE, dev / "flip-side",
@@ -535,12 +543,112 @@ def test_sealed_pages_in_chromium():
             assert not [p for m, p, h in server.log.seen if p == "/api/plugin-frames/flip-side/left"]
         else:
             print("Flip Side not found at", FLIP_SIDE, "- skipped that part")
+
+        frame_host(b, server)
     finally:
         if browser:
             browser.close()
         if server:
             server.stop()
         shutil.rmtree(root, ignore_errors=True)
+
+
+def frame_host(b, server):
+    """plugin-frame.html, the Android app's host page, around a stand-in for the app's ShelfHost
+    (tests/fixtures/frame-host-test.html): bridge.js's Android adapter between the sealed page and it."""
+    refusal = 'sealer needs the "playback" permission: add it to plugin.toml'
+    calls = lambda: b.eval("__stub.calls")
+    stub = lambda what: b.eval(f"__stub.{what}")
+
+    def host(page, slot="page"):
+        b.send("Page.navigate", {"url": f"{server.base}/frame-host-test.html?plugin=sealer&page={page}&slot={slot}"}, session=b.page)
+        b.wait("the frame host page", lambda: b.eval("!!window.__stub && document.readyState === 'complete' && !!document.querySelector('iframe')"))
+
+    # In a browser, with no app around it, it only says where it belongs.
+    b.send("Page.navigate", {"url": server.base + "/plugin-frame.html?plugin=sealer&page=probe.html&slot=page"}, session=b.page)
+    b.wait("plugin-frame.html's note for browsers", lambda: b.eval(
+        "document.readyState === 'complete' && document.body.textContent.includes('Open this in the Shelf app') "
+        "&& !document.querySelector('iframe')"))
+
+    # Without playback: bridge.js refuses play before it reaches the app. Everything else works,
+    # the page's own routes, store and covers through the host page's own requests, as on the web.
+    b.pump(1.2)
+    host("probe.html")
+    r = probe_results(b)
+    seen = calls()
+    print("frame host, without playback:", [c["call"] for c in seen])
+    assert seen[0] == {"id": 0, "call": "hello"}, seen[0]
+    assert r["play"] == {"ok": False, "error": refusal, "type": "Error"}, r["play"]
+    assert not [c for c in seen if c["call"] == "play"], seen
+    assert r["nowPlaying"]["value"] == stub("now"), r["nowPlaying"]
+    assert [c for c in seen if c["call"] == "nowPlaying" and "args" not in c]
+    assert r["context"]["value"]["theme"] == stub("theme"), r["context"]  # the app's colours, from its first theme event
+    assert r["context"]["value"]["user"] == {"name": "admin"} and r["context"]["value"]["slot"] == "page"
+    assert r["ping"]["value"]["body"] == {"pong": True} and r["call"]["value"] == {"pong": True}
+    assert r["store"]["value"] == {"n": 42} and r["cover"]["value"]["loaded"], r
+    assert r["burst"]["value"]["refused"] == ["too many calls"], r["burst"]
+    assert b.eval("getComputedStyle(document.body).backgroundColor") != "rgba(0, 0, 0, 0)"  # a full page has the app's tray
+
+    # With playback (and my_music left for the approval bar): play reaches the app as the protocol says.
+    toml = server.dev / "sealer" / "plugin.toml"
+    toml.write_text(toml.read_text().replace('permissions = ["history", "my_music"]',
+                                             'permissions = ["history", "my_music", "playback"]'))
+    assert server.host.reload("sealer").error is None
+    server.host.state.grant("sealer", 1, ["history", "playback"])
+    grants = len(server.log.grants)
+    b.pump(1.2)
+    host("probe.html")
+    r = probe_results(b)
+    assert r["play"] == {"ok": True, "value": None}, r["play"]
+    plays = [c for c in calls() if c["call"] == "play"]
+    print("frame host, with playback:", plays)
+    assert len(plays) == 1 and plays[0]["args"]["ids"] == [1], plays
+    assert plays[0]["args"] == {"ids": [1], "start": 0, "shuffle": False}, plays
+
+    # The approval bar works on the host page too, with its own permission dialog.
+    bar = b.wait("the approval bar on the host page", lambda: b.eval("document.querySelector('.plugin-approve')?.textContent"))
+    assert "Sealer wants to:" in bar and "Make and change your playlists and likes" in bar, bar
+    b.eval("document.querySelector('.plugin-approve [data-allow]').click()")
+    b.wait("the host page's permission dialog", lambda: b.eval("!!document.querySelector('.perm-dialog[open]')"))
+    assert "Make and change your playlists and likes" in b.eval("document.querySelector('.perm-dialog').textContent")
+    b.eval("document.querySelector('.perm-dialog button[value=ok]').click()")
+    liked = b.wait("like() after Allow on the host page", lambda: (lambda r: r if "like" in r else None)(
+        json.loads(b.in_frame("/plugins/sealer/", "document.title") or "{}")))
+    assert liked["like"]["ok"] and liked["likeAfter"] is True, liked
+    assert server.log.grants[grants:] == [{"approve": ["my_music"]}], server.log.grants
+
+    # The app's errors reach the page's promise word for word.
+    for call, js, error in (("play", "shelf.play([1, 2], {start: 1})", "none of those songs are in this library"),
+                            ("play", "shelf.play([2])", refusal),
+                            ("control", "shelf.pause()", "too many calls")):
+        b.pump(1.2)
+        b.eval(f"__stub.fail[{json.dumps(call)}] = {json.dumps(error)}")
+        got = b.in_frame("/probe.html", f"{js}.then(() => 'went ahead', (e) => e.message)")
+        assert got == error, (call, got)
+        b.eval(f"delete __stub.fail[{json.dumps(call)}]")
+    sent = [c for c in calls() if c["call"] in ("play", "control")][1:]
+    assert [c["args"] for c in sent] == [{"ids": [1, 2], "start": 1, "shuffle": False}, {"ids": [2], "start": 0, "shuffle": False},
+                                         {"name": "pause"}], sent
+
+    # Events from the app reach the page: a new theme, and a song.
+    b.in_frame("/probe.html", "window.__got = [], shelf.on('theme', (t) => __got.push(['theme', t])), "
+                              "shelf.on('song', (s) => __got.push(['song', s])), true")
+    dark = {"dark": True, "colors": {"tray": "#101010", "accent": "#123456"}}
+    b.eval(f"__stub.emit('theme', {json.dumps(dark)}); __stub.emit('song', {{song: null, playing: true}})")
+    got = b.wait("the app's events in the page", lambda: b.in_frame("/probe.html", "__got.length === 2 && __got"))
+    assert got == [["theme", dark], ["song", {"song": None, "playing": True}]], got
+    assert b.in_frame("/probe.html", "shelf.context.theme") == dark
+
+    # An overlay: see-through, and shelf.close() closes it once; so does "shelf:overlay-done".
+    host("close.html", "overlay")
+    assert b.eval("getComputedStyle(document.body).backgroundColor") == "rgba(0, 0, 0, 0)"
+    b.wait("shelf.close() to reach the app", lambda: [c for c in calls() if c["call"] == "close"])
+    b.pump(0.5)
+    assert len([c for c in calls() if c["call"] == "close"]) == 1, calls()
+    host("other.html", "overlay")
+    b.wait("other.html", lambda: (b.in_frame("/other.html", "document.title") or "").startswith("other:"))
+    b.in_frame("/other.html", "parent.postMessage('shelf:overlay-done', '*'), true")
+    b.wait("overlay-done to reach the app as close", lambda: [c for c in calls() if c["call"] == "close"])
 
 
 def raw_call(b, url_part, call, id):

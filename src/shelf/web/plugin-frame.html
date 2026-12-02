@@ -1,0 +1,115 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="referrer" content="same-origin">
+<title>Shelf plugin</title>
+<!--
+  The Android app's host page for one of a plugin's sealed pages:
+  plugin-frame.html?plugin=<id>&page=<path>&slot=<page|overlay|panel>&item=<json>
+  The app loads it in a WebView and gives it `ShelfHost` (its own origin only); js/bridge.js shows
+  the page in a sandboxed frame and answers its calls, with androidAdapter between it and the app.
+  It isn't for browsers, and the service worker leaves it alone.
+-->
+<style>
+  :root {
+    --tray: #e9ebee; --sleeve: #f7f8fa; --ink: #1c2029; --ink-2: #5a6271; --rule: #d3d7de;
+    --cobalt: #2c4fd0; --cobalt-ink: #ffffff;
+  }
+  /* See-through until it knows its slot: an overlay or panel never flashes a background. */
+  html, body { margin: 0; height: 100%; background: transparent; }
+  body {
+    display: flex; flex-direction: column; color: var(--ink);
+    font: 15px/1.4 ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  }
+  body[data-slot="page"] { background: var(--tray); }
+  #host { position: relative; flex: 1 1 auto; display: flex; flex-direction: column; min-height: 0; }
+  /* The frame fills the WebView: the app sizes the WebView (a panel's height follows its page). */
+  #host iframe { display: block; flex: 1 1 auto; width: 100%; height: 100% !important; max-height: none; min-height: 0; border: 0; background: transparent; }
+  #host iframe[hidden] { display: none; }
+  .note, .plugin-left { margin: 0; padding: 24px 16px; color: var(--ink-2); text-align: center; }
+  .plugin-approve {
+    display: flex; gap: 10px; align-items: center; flex-wrap: wrap; padding: 10px 14px;
+    background: var(--sleeve); color: var(--ink); border-bottom: 1px solid var(--rule); font-size: 13px;
+  }
+  .plugin-approve span { flex: 1 1 220px; }
+  body[data-slot="overlay"] .plugin-approve {
+    position: absolute; left: 16px; right: 16px; bottom: calc(env(safe-area-inset-bottom, 0px) + 96px);
+    border: 1px solid var(--rule); border-radius: 12px; box-shadow: 0 8px 28px rgba(0, 0, 0, .35);
+  }
+  .btn {
+    display: inline-flex; align-items: center; height: 40px; padding: 0 18px; border: 0; border-radius: 999px;
+    font: inherit; font-size: 15px; font-weight: 650; white-space: nowrap; color: var(--ink);
+    background: var(--sleeve); box-shadow: inset 0 0 0 1px var(--rule);
+  }
+  .btn-small { height: 32px; padding: 0 14px; font-size: 14px; }
+  .btn-primary { background: var(--cobalt); color: var(--cobalt-ink); box-shadow: none; }
+  .btn:disabled { opacity: .6; }
+  .dialog {
+    width: min(440px, calc(100vw - 32px)); padding: 0; border: 0; border-radius: 14px;
+    background: var(--sleeve); color: var(--ink); box-shadow: 0 30px 80px -20px rgba(0, 0, 0, .6);
+  }
+  .dialog::backdrop { background: rgba(10, 12, 18, .5); }
+  .dialog form { display: flex; flex-direction: column; gap: 14px; padding: 22px 22px 18px; }
+  .dialog h2 { margin: 0; font-size: 20px; font-weight: 800; overflow-wrap: anywhere; }
+  .perm-list { margin: 0; padding-left: 20px; display: grid; gap: 6px; }
+  .dialog-actions { display: flex; justify-content: flex-end; gap: 10px; }
+</style>
+<script type="module">
+import { androidAdapter, mountPluginFrame } from "./js/bridge.js";
+
+const q = new URLSearchParams(location.search);
+const plugin = q.get("plugin") || "";
+const page = q.get("page") || "index.html";
+const slot = ["page", "overlay", "panel"].includes(q.get("slot")) ? q.get("slot") : "page";
+const kind = q.get("kind") || null; // a panel's kind, when the app says it
+let item = null;
+try {
+  const v = JSON.parse(q.get("item") || "null");
+  if (v && typeof v === "object" && !Array.isArray(v)) item = v;
+} catch { /* none */ }
+
+const box = document.getElementById("host");
+document.body.dataset.slot = slot;
+
+function note(text) {
+  const p = document.createElement("p");
+  p.className = "note";
+  p.textContent = text;
+  box.replaceChildren(p);
+}
+
+// The app's colours ({dark, colors}) for the approval bar and its dialog.
+const VARS = { tray: "--tray", sleeve: "--sleeve", ink: "--ink", ink2: "--ink-2", rule: "--rule", accent: "--cobalt", accent_ink: "--cobalt-ink" };
+function paint(theme) {
+  const colors = theme && typeof theme === "object" ? theme.colors : null;
+  if (!colors || typeof colors !== "object") return;
+  for (const [name, v] of Object.entries(VARS)) {
+    const c = colors[name];
+    if (typeof c === "string" && /^#[0-9a-f]{3,8}$/i.test(c)) document.documentElement.style.setProperty(v, c);
+  }
+}
+
+if (!window.ShelfHost || !plugin) {
+  document.body.dataset.slot = "page";
+  note("Open this in the Shelf app: it's where Shelf shows a plugin's page.");
+} else {
+  const adapter = androidAdapter(window.ShelfHost);
+  adapter.subscribe((event, data) => { if (event === "theme") paint(data); });
+  const close = () => adapter.close(); // once, however it's asked for
+  let mounted = null;
+  if (slot === "overlay") { // an overlay may also end itself the older way
+    addEventListener("message", (e) => {
+      if (mounted && e.source && e.source === mounted.frame?.contentWindow && e.data === "shelf:overlay-done") close();
+    });
+  }
+  mountPluginFrame(box, { plugin, page, slot, item, kind, adapter, onClose: slot === "overlay" ? close : null })
+    .then((m) => { mounted = m; }, (err) => { if (slot === "overlay") close(); else note(err.message); });
+}
+</script>
+</head>
+<body>
+<div id="host"></div>
+</body>
+</html>

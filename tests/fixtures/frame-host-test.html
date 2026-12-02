@@ -1,0 +1,52 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>frame host test</title>
+<script>
+// The browser check's stand-in for the Android app (tests/browser/sealed_check.py serves this page;
+// Shelf never does). It plays the app's side of ShelfHost (see ShelfHostBridge.kt): every message is
+// recorded in __stub.calls, answered through ShelfHost.onmessage, and hello is followed by a theme
+// event, as the app does. __stub.fail[call] = "text" makes the next answers to that call errors.
+// Then it puts plugin-frame.html itself into this page, its scripts run afresh, so the host page's
+// own code meets the stand-in exactly where it would meet the app's object.
+(() => {
+  const stub = window.__stub = {
+    calls: [],
+    fail: {},
+    theme: { dark: false, colors: { tray: "#f4f1ea", sleeve: "#ffffff", ink: "#1b1b1b", ink2: "#5f5f5f",
+                                    rule: "#dddddd", accent: "#2b50d8", accent_ink: "#ffffff" } },
+    now: { song: null, playing: false, position: 0, from: null, device: "Test phone" },
+    send(msg) { setTimeout(() => { if (typeof ShelfHost.onmessage === "function") ShelfHost.onmessage({ data: JSON.stringify(msg) }); }, 0); },
+    emit(event, data) { stub.send({ event, data }); },
+  };
+  window.ShelfHost = {
+    onmessage: null,
+    postMessage(text) {
+      if (typeof text !== "string") throw new TypeError("ShelfHost takes text");
+      const m = JSON.parse(text);
+      stub.calls.push(m);
+      if (m.call === "hello") { stub.send({ id: m.id, ok: true, value: null }); stub.emit("theme", stub.theme); return; }
+      if (stub.fail[m.call]) { stub.send({ id: m.id, ok: false, error: stub.fail[m.call] }); return; }
+      stub.send({ id: m.id, ok: true, value: m.call === "nowPlaying" ? stub.now : null });
+    },
+  };
+})();
+</script>
+<script type="module">
+const html = await (await fetch("plugin-frame.html" + location.search)).text();
+const doc = new DOMParser().parseFromString(html, "text/html");
+for (const s of doc.head.querySelectorAll("style")) document.head.append(document.importNode(s, true));
+const scripts = [...doc.querySelectorAll("script")];
+for (const s of scripts) s.remove();
+document.body.replaceWith(document.importNode(doc.body, true));
+for (const s of scripts) { // scripts parsed elsewhere don't run when moved: make them anew
+  const run = document.createElement("script");
+  for (const a of s.attributes) run.setAttribute(a.name, a.value);
+  run.textContent = s.textContent;
+  document.head.append(run);
+}
+</script>
+</head>
+<body></body>
+</html>
