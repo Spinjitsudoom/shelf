@@ -1,4 +1,4 @@
-## Unreleased: toolkit 1.4
+## Shelf 2.1.2: plugins ask first, and their pages are sealed
 
 **Plugins now ask before they do things.** Each plugin lists what it needs: seeing what you've played and liked, changing your playlists and likes, controlling what's playing, showing effects over the app, or talking to services on the internet. You see that list in plain words, and say yes, before it turns on. If an update asks for more, the plugin keeps running with what you allowed, and Settings → Plugins shows what it wants, with an Allow button. Plugins made before this keep working, marked "Made before permissions".
 
@@ -12,7 +12,7 @@
 
 **For plugin writers (toolkit 1.4):** plugins you already have keep working. Without a `permissions` list a plugin keeps everything it could do before, and a page that calls its own routes with `fetch("/api/plugins/<id>/…")` still works. A page that called any other part of Shelf's API directly stops working: use the bridge instead (`shelf.call`, `shelf.play`, `shelf.store` and the rest). A page can't change its own address any more: link between your pages or use `shelf.open`, and open outside sites with `shelf.openLink`. `localStorage` doesn't last in a sealed page, so keep things with `shelf.store`. `python -m shelf.plugins.check` now fails a plugin that uses the network without asking, and a page that would leave Shelf. See "Permissions", "Sealed pages and the bridge" and "Panels and the sidebar" in the [plugin guide](https://github.com/Spinjitsudoom/shelf/blob/main/docs/plugins/guide.md).
 
-## Shelf 2.1.2: plugin effects when you open a page
+## Also new in 2.1.2: plugin effects when you open a page
 
 **Open a playlist, and its effect plays.** A plugin can now play its moment the instant you open an album, playlist or artist, with nothing to press. The Flip Side 0.4.0 uses this: open a playlist you gave its own effect and the storm plays over it, then fades away. In its settings you choose when: when you open it, when it starts playing, or both. The same playlist never plays twice within a minute. On Android, an effect now also closes when you go to another page, as it already did on the web. For plugin writers this is toolkit 1.3: `@plugin.screen_opened` (see "Overlays when a page opens" in the [plugin guide](https://github.com/Spinjitsudoom/shelf/blob/main/docs/plugins/guide.md)).
 
