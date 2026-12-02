@@ -15,7 +15,7 @@ import { mountMixer } from "./mixer.js";
 import { adminView } from "./admin.js";
 import { settings } from "./settings.js";
 import { Player } from "./player.js";
-import { nativeApp as android, currentServer, switchServer } from "./server.js";
+import { nativeApp as android, currentServer, nativeChangeServer, switchServer } from "./server.js";
 import { manageLinks, shareLink } from "./sharelinks.js";
 import { manageKeys } from "./apikeys.js";
 import { maybeShowWhatsNew, showWhatsNew } from "./whatsnew.js";
@@ -700,7 +700,7 @@ async function runAction(action, el) {
       showLogin();
       break;
     case "change-server":
-      if (android) { android.changeServer(); break; }
+      if (android) { nativeChangeServer(); break; }
       await dialog({
         title: "Change server",
         text: "Open another Shelf server. You’ll sign in there with your account on that server.",
@@ -2369,7 +2369,7 @@ async function startOffline() {
     else await showApp();
   } catch {
     if (await startOffline().catch(() => false)) return;
-    document.body.innerHTML = `<div class="login"><div class="login-card"><h1>Shelf</h1><p>Can’t reach the server. Check it’s running and that you’re on the right address, then reload.</p>${android ? `<button class="btn btn-primary" type="button" onclick="(window.ShelfAndroid || window.ShelfDesktop).changeServer()">Change server</button>` : ""}</div></div>`;
+    document.body.innerHTML = `<div class="login"><div class="login-card"><h1>Shelf</h1><p>Can’t reach the server. Check it’s running and that you’re on the right address, then reload.</p>${android ? `<button class="btn btn-primary" type="button" onclick="(window.ShelfAndroid?.changeServerWith ? ShelfAndroid.changeServerWith(window.shelfAndroidToken || '') : (window.ShelfAndroid || window.ShelfDesktop).changeServer())">Change server</button>` : ""}</div></div>`;
   }
   if ("serviceWorker" in navigator && window.isSecureContext) {
     navigator.serviceWorker.register("sw.js").catch(() => {});

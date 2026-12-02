@@ -7,6 +7,28 @@
 /** The Android or desktop app this page runs in, or null in a browser. */
 export const nativeApp = window.ShelfAndroid ?? window.ShelfDesktop ?? null;
 
+// Shelf Lite's ShelfAndroid reaches every frame, a plugin's sealed page too, so its calls that change
+// things take the token the app hands this page alone after it loads (window.shelfAndroidToken).
+// index.html's shelf-android-token meta tag tells the app this page knows to.
+
+/** Back to the app's start page, to pick another server. */
+export function nativeChangeServer() {
+  if (nativeApp?.changeServerWith) nativeApp.changeServerWith(window.shelfAndroidToken || "");
+  else nativeApp?.changeServer();
+}
+
+/** Tell the app what's playing (JSON). False when it couldn't be told yet (no token so far: the app
+ *  asks for it again once it has given one, through shelfNative.resend). */
+export function nativeMediaState(json) {
+  if (nativeApp?.mediaStateWith) {
+    if (!window.shelfAndroidToken) return false;
+    nativeApp.mediaStateWith(window.shelfAndroidToken, json);
+    return true;
+  }
+  nativeApp?.mediaState?.(json);
+  return true;
+}
+
 /** This server's address as people type it, e.g. "http://192.168.1.20:4533". */
 export function currentServer() {
   return new URL(".", location.href).href.replace(/\/$/, "");

@@ -139,6 +139,9 @@ const pluginIcon = (p) => p.icon
 const pluginTags = (p) => p.tags?.length
   ? `<span class="plugin-tags">${p.tags.map((t) => `<span class="tag tag-quiet">${esc(t)}</span>`).join("")}</span>` : "";
 
+/** Inside the Android app's embedded settings (?embed): plugin pages open in the app instead. */
+const embedded = () => document.documentElement.classList.contains("embedded");
+
 const LEGACY_LABEL = "Made before permissions: it can do everything plugins could before Shelf 1.4.";
 
 /** Its permissions, one line each (and the legacy label), for the rows in Settings and Admin. */
@@ -220,7 +223,7 @@ export async function mountMyPlugins(box, row) {
         ${hiddenRow(p)}
         ${p.on && p.settings.length ? `<div class="plugin-form">${pluginForm(p.settings, p.values, p.set)}
           <div class="plugin-actions"><button class="btn btn-primary" type="button" data-plugin-save>Save</button></div></div>` : ""}
-        ${(p.on && p.pages.length) || (mine(p) && p.theme) ? `<p class="plugin-pages">${mine(p) && p.theme ? `<a class="btn btn-small" href="#/settings?g=display">Pick it in Display</a>` : ""}${p.on ? p.pages.map((pg) => `<a class="btn btn-small" href="#/plugin/${encodeURIComponent(p.id)}/${encodeURIComponent(pg)}">${esc(pg.replace(/\.html$/, "").replace(/^index$/, "Open"))}</a>`).join("") : ""}</p>` : ""}
+        ${(p.on && p.pages.length && !embedded()) || (mine(p) && p.theme) ? `<p class="plugin-pages">${mine(p) && p.theme ? `<a class="btn btn-small" href="#/settings?g=display">Pick it in Display</a>` : ""}${p.on && !embedded() ? p.pages.map((pg) => `<a class="btn btn-small" href="#/plugin/${encodeURIComponent(p.id)}/${encodeURIComponent(pg)}">${esc(pg.replace(/\.html$/, "").replace(/^index$/, "Open"))}</a>`).join("") : ""}</p>` : ""}
       </div>`).join("");
   };
   draw();
@@ -334,6 +337,7 @@ export function mountAdminPlugins(box, row, dialog) {
             `${esc(p.summary)}${p.error ? `<br><b class="plugin-error">Couldn’t load: ${esc(p.error)}</b>` : ""}${p.offReason ? `<br><b class="plugin-error">${esc(p.offReason)}</b>` : ""}
              <br><span class="plugin-uses">${whoUses(p)}${p.whatItUses ? ` · It uses: ${esc(p.whatItUses)}` : ""}</span>${pluginPerms(p) ? `<br>${pluginPerms(p)}` : ""}`,
             p.error ? "" : `<button class="switch" type="button" role="switch" data-plugin-server aria-checked="${p.serverOn}" aria-label="${esc(p.name)} on this server"></button>`)}
+          ${wantsRow(p)}
           ${p.source === "store" ? `<p class="plugin-pages">
             ${p.update ? `<button class="btn btn-small btn-primary" type="button" data-store-install="${esc(p.id)}">Update to ${esc(p.update)}</button>` : ""}
             <button class="btn btn-small" type="button" data-plugin-remove>Remove</button></p>` : ""}
@@ -375,6 +379,13 @@ export function mountAdminPlugins(box, row, dialog) {
           : await withApproval(p, (approve) => api.setAdminPlugin(p.id, approve ? { on: true, approve } : { on: true }));
         data.plugins = data.plugins.map((x) => (x.id === p.id ? got : x));
         draw();
+      } else if (e.target.closest("[data-plugin-allow]")) {
+        const approve = await confirmPermissions(p, p.wants, `Allow ${p.name} on this server?`);
+        if (!approve) return;
+        const got = await api.setAdminPlugin(p.id, { approve });
+        data.plugins = data.plugins.map((x) => (x.id === p.id ? got : x));
+        draw();
+        toast(`${got.name} can now do what it asked`);
       } else if (e.target.closest("[data-plugin-save]")) {
         const got = await api.setAdminPlugin(p.id, { values: readPluginForm(item, p.serverSettings) });
         data.plugins = data.plugins.map((x) => (x.id === p.id ? got : x));
@@ -515,6 +526,7 @@ export async function storeView(el, { id = null, dialog, admin }) {
         ${pluginTags(p)}
         <dl class="store-facts">
           ${p.whatItUses ? `<dt>What it uses</dt><dd>${esc(p.whatItUses)}</dd>` : ""}
+          ${p.permissions?.length ? `<dt>It can</dt><dd>${p.permissions.map((x) => esc(x.text)).join(" · ")}</dd>` : ""}
           ${p.settings?.length ? `<dt>What each person sets</dt><dd>${p.settings.map(esc).join(" · ")}</dd>` : ""}
           ${p.serverSettings?.length ? `<dt>What you set for the server</dt><dd>${p.serverSettings.map(esc).join(" · ")}</dd>` : ""}
           ${p.installed && !p.mine ? `<dt>On this server</dt><dd>Someone here has it already, so installing it is instant.</dd>` : ""}
@@ -589,6 +601,10 @@ export async function storeView(el, { id = null, dialog, admin }) {
 
 /** A plugin's page, sealed (js/bridge.js). Returns what closes it when the person goes elsewhere. */
 export function pluginPageView(el, id, page) {
+  if (embedded()) { // the Android app's own settings, embedded: its player never starts here, so the page opens in the app
+    el.innerHTML = `<div class="page"><div class="empty"><strong>Open this in the app</strong>A plugin's pages open from Settings → Plugins in the Shelf app.</div></div>`;
+    return () => {};
+  }
   el.innerHTML = `<div class="page plugin-page"></div>`;
   const box = el.firstElementChild;
   let gone = false, mounted = null;
@@ -608,12 +624,14 @@ const actions = Object.fromEntries(KINDS.map((k) => [k, []]));
 
 let asking = Promise.resolve();  // the latest refreshPluginActions: a page opened straight after sign-in waits for it
 let screenKinds = new Set();   // pages a plugin wants to hear about when they open (toolkit 1.3)
+let generation = 0;            // bumped on sign-out: answers to an older refresh are dropped
 
 /** Ask which plugin entries this person's menus have (at sign-in, every minute, and after Settings changes). */
 export async function refreshPluginActions() {
+  const gen = generation;
   asking = Promise.all([
-    ...KINDS.map(async (k) => { actions[k] = await api.pluginActions(k).catch(() => []); }),
-    api.pluginScreens().then((r) => { screenKinds = new Set(r?.on ?? []); }, () => { screenKinds = new Set(); }),
+    ...KINDS.map(async (k) => { const got = await api.pluginActions(k).catch(() => []); if (gen === generation) actions[k] = got; }),
+    api.pluginScreens().then((r) => r?.on ?? [], () => []).then((on) => { if (gen === generation) screenKinds = new Set(on); }),
     refreshSidebar(),
   ]);
   await asking;
@@ -743,6 +761,7 @@ export function fillSidebars() {
 
 /** Forget this person's plugin entries (signing out, or another person signing in). */
 export function clearPluginEntries() {
+  generation++; // a refresh still on its way belongs to whoever was signed in
   sidebarHtml = "";
   screenKinds = new Set();
   for (const k of KINDS) actions[k] = [];
@@ -751,8 +770,9 @@ export function clearPluginEntries() {
 }
 
 export async function refreshSidebar() {
+  const gen = generation;
   const list = await api.pluginSidebar().catch(() => null);
-  if (!list) return;
+  if (!list || gen !== generation) return;
   sidebarHtml = list.map((e) => `<a class="lib-plugin" href="#/plugin/${encodeURIComponent(e.plugin)}/${esc(String(e.page).split("/").map(encodeURIComponent).join("/"))}" title="${esc(e.title)}">
     <svg><use href="#i-sparkle"/></svg><span>${esc(e.title)}</span></a>`).join("");
   fillSidebars();

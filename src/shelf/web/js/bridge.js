@@ -7,7 +7,9 @@
 //   answers go over that port only, with the frame's random channel, so a document the frame
 //   loads later (another address) can never use the bridge.
 // - It checks each call against the permissions the server gave with the frame's signed link, and
-//   shows an approval bar for one the person could still allow.
+//   shows an approval bar for one the person could still allow. Before a guarded call (playback,
+//   history, my_music) it asks the server again when what it knows is over 30 s old, so a plugin
+//   turned off (or a permission taken back) since stops there; a plugin that's off is closed.
 // - Pages write their own routes as /api/plugins/<id>/…; it sends them only to
 //   /api/plugin-routes/<that plugin>/… (the plugin's routes and nothing else of Shelf's), and their
 //   storage only to /api/plugin-store/<that plugin>/…, signed in as the person.
@@ -26,6 +28,7 @@ const PLAY_GAP = 1000;     // ms between plays, across all of one plugin's frame
 const HELLO_WAIT = 3000;   // ms a loaded frame has to have said hello, and that its page loaded
 const STABLE = 10000;      // ms a page has to stay put before it may be shown again twice more
 const COVER_AGE = 50 * 60 * 1000; // cover links are signed for an hour: fetch a new signature before that
+const PERMS_AGE = 30 * 1000; // a guarded call first asks again what the frame may do, when that's older than this
 const CONTEXT_WAIT = 1500; // ms the welcome waits for the person's name and colours; they follow if slower
 const LINK_GAP = 2000;     // ms after one "Open …?" question before another
 const MAX_SONGS = 500;
@@ -64,7 +67,11 @@ async function apiJson(method, path, body) {
     headers: body !== undefined ? { "Content-Type": "application/json" } : undefined,
     body: body !== undefined ? JSON.stringify(body) : undefined,
   });
-  if (!res.ok) throw new Error(await why(res));
+  if (!res.ok) {
+    const err = new Error(await why(res));
+    err.status = res.status;
+    throw err;
+  }
   return res.status === 204 ? null : res.json();
 }
 
@@ -160,7 +167,7 @@ export async function mountPluginFrame(container, options = {}) {
     destroy() { closed = true; current?.destroy(); },
   };
   async function show() {
-    const m = await mountOnce(container, options, gone, () => { remounts = 0; });
+    const m = await mountOnce(container, options, gone, () => { remounts = 0; }, off);
     if (closed) { m.destroy(); return; }
     current = m;
     handle.frame = m.frame;
@@ -177,17 +184,27 @@ export async function mountPluginFrame(container, options = {}) {
     note.textContent = `${name}'s page left Shelf, so Shelf closed it.`;
     container.append(note);
   }
+  // The plugin was turned off (or the person may no longer use it) while its page was open.
+  function off(name) {
+    if (closed) return;
+    closed = true;
+    if (options.slot === "overlay") { options.onClose?.(); return; }
+    const note = document.createElement("p");
+    note.className = "plugin-left";
+    note.textContent = `${name} isn't on for you any more, so Shelf closed its page.`;
+    container.append(note);
+  }
   await show();
   return handle;
 }
 
 async function mountOnce(container, { plugin, page = "index.html", slot = "page", item = null, kind = null,
-                                      adapter = defaultAdapter, onClose = null, onResize = null, ask = true } = {}, gone, stable) {
+                                      adapter = defaultAdapter, onClose = null, onResize = null, ask = true } = {}, gone, stable, off) {
   const frameInfo = () => apiJson("GET", `plugin-frames/${enc(plugin)}?page=${enc(page)}`);
   // The person's name and the app's colours, asked for alongside the frame's own details.
   const base = Promise.resolve().then(() => adapter?.context?.()).then((b) => b || {}, () => ({}));
   let info = await frameInfo();
-  let refreshing = null; // one frame-info request at a time for new cover signatures
+  let refreshing = null; // one frame-info request at a time (new cover signatures, fresh permissions)
   let infoAt = Date.now();
   let perms = new Set(info.permissions || []);
   let missing = info.missing || [];
@@ -211,6 +228,30 @@ async function mountOnce(container, { plugin, page = "index.html", slot = "page"
 
   const toFrame = (msg) => { if (!dead) port?.postMessage(msg); };
   const emit = (event, data) => { if (hellos) toFrame({ shelf: 1, ch, event, data }); };
+
+  // What the frame may do now, from the server. A 404 means the plugin isn't on for the person any
+  // more: the frame goes (nothing is reported: the page did nothing wrong) and the call fails.
+  function refreshInfo() {
+    refreshing ??= frameInfo().then((fresh) => {
+      info = { ...info, coverSig: fresh.coverSig };
+      infoAt = Date.now();
+      const before = [...perms].join();
+      perms = new Set(fresh.permissions || []);
+      missing = fresh.missing || [];
+      if ([...perms].join() !== before) emit("permissions", [...perms]);
+    }, (err) => {
+      if (err?.status === 404) turnedOff();
+      throw err;
+    }).finally(() => { refreshing = null; });
+    return refreshing;
+  }
+  function turnedOff() {
+    if (dead) return;
+    destroy();
+    off?.(info.name || plugin);
+  }
+  // A 404 from the plugin's routes or store may just be its own answer: ask the frame info to be sure.
+  const checkOn = (status) => { if (status === 404) refreshInfo().catch(() => {}); };
 
   // A slow server never holds the page up: after CONTEXT_WAIT the welcome goes without the
   // person's name and colours, and they follow as a "context" event.
@@ -299,6 +340,7 @@ async function mountOnce(container, { plugin, page = "index.html", slot = "page"
   }
 
   // ---- the calls ----
+  const stored = (method, path, body) => apiJson(method, path, body).catch((err) => { checkOn(err?.status); throw err; });
   const control = (name, arg) => { if (!adapter?.control) throw new Error("not in this Shelf"); return adapter.control(name, arg); };
   const calls = new Map(Object.entries({
     async fetch(req) { // the page's own fetch("/api/plugins/<id>/…"), whole
@@ -309,6 +351,7 @@ async function mountOnce(container, { plugin, page = "index.html", slot = "page"
         method, credentials: "same-origin", body,
         headers: req?.type && body !== undefined ? { "Content-Type": String(req.type) } : undefined,
       });
+      checkOn(res.status);
       const type = res.headers.get("content-type");
       return { status: res.status, statusText: res.statusText, headers: type ? { "content-type": type } : {}, body: await res.text() };
     },
@@ -321,13 +364,14 @@ async function mountOnce(container, { plugin, page = "index.html", slot = "page"
         headers: send ? { "Content-Type": "application/json" } : undefined,
         body: send ? JSON.stringify(body) : undefined,
       });
+      checkOn(res.status);
       if (!res.ok) throw new Error(await why(res));
       const text = await res.text();
       return text ? JSON.parse(text) : null;
     },
-    "store.get": async (key) => (await apiJson("GET", `plugin-store/${enc(plugin)}/${storeKey(key)}`)).value,
-    "store.set": async (key, value) => { await apiJson("PUT", `plugin-store/${enc(plugin)}/${storeKey(key)}`, { value: value ?? null }); },
-    "shared.get": async (key) => (await apiJson("GET", `plugin-store/${enc(plugin)}/${storeKey(key)}?shared=1`)).value,
+    "store.get": async (key) => (await stored("GET", `plugin-store/${enc(plugin)}/${storeKey(key)}`)).value,
+    "store.set": async (key, value) => { await stored("PUT", `plugin-store/${enc(plugin)}/${storeKey(key)}`, { value: value ?? null }); },
+    "shared.get": async (key) => (await stored("GET", `plugin-store/${enc(plugin)}/${storeKey(key)}?shared=1`)).value,
     nowPlaying: () => adapter?.nowPlaying?.() ?? { song: null, playing: false, position: 0, from: null, device: null },
     async play(ids, opts) {
       if (!adapter?.play) throw new Error("not in this Shelf");
@@ -381,13 +425,7 @@ async function mountOnce(container, { plugin, page = "index.html", slot = "page"
       const kind = what?.album != null ? "album" : what?.song != null ? "song" : null;
       const id = kind && what[kind];
       if (!isId(id)) throw new Error("cover takes {album: id} or {song: id}");
-      if (Date.now() - infoAt > COVER_AGE) { // a panel open for a long time: a new signature first
-        refreshing ??= frameInfo().then((fresh) => {
-          info = { ...info, coverSig: fresh.coverSig };
-          infoAt = Date.now();
-        }).finally(() => { refreshing = null; });
-        await refreshing;
-      }
+      if (Date.now() - infoAt > COVER_AGE) await refreshInfo(); // a panel open for a long time: a new signature first
       const url = new URL(`api/plugin-covers/${kind}/${id}`, document.baseURI);
       url.searchParams.set("plugin", plugin);
       url.searchParams.set("sig", info.coverSig);
@@ -424,6 +462,8 @@ async function mountOnce(container, { plugin, page = "index.html", slot = "page"
       const fn = calls.get(call);
       if (!fn) throw new Error("not in this Shelf");
       const need = GUARDED[call];
+      if (need && Date.now() - infoAt > PERMS_AGE) await refreshInfo(); // turned off or taken back since?
+      if (dead) throw new Error("The page closed");
       if (need && !perms.has(need)) await approval(need);
       const value = await fn(...args);
       toFrame({ shelf: 1, ch, id, ok: true, value: value ?? null });

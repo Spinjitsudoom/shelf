@@ -519,6 +519,25 @@ def test_sealed_pages_in_chromium():
         assert b.in_frame("/links.html", "document.title") == "links"  # answered Cancel: nothing opened, still here
         assert lefts() == before
 
+        # ---- turned off while its page is open: the next guarded call asks again (what the frame
+        # knows is over 30 s old), finds it off, and the page is closed, with nothing reported ----
+        b.pump(1.2)
+        likes = lambda: len([p for m, p, h in server.log.seen if p == "/api/likes"])
+        before_likes = likes()
+        server.host.state.set_person("sealer", 1, on=False)
+        b.eval("window.__now = Date.now; Date.now = () => window.__now() + 31 * 1000")
+        try:
+            b.in_frame("/links.html", "shelf.history.likes().then(() => 'went ahead', (e) => e.message), true")
+            b.wait("the turned-off page to close", lambda: b.eval(
+                "!document.querySelector('.plugin-page iframe') && "
+                "(document.querySelector('.plugin-left')?.textContent || '').includes(\"isn't on for you any more\")"), 10)
+        finally:
+            b.eval("Date.now = window.__now")
+        b.pump(0.5)
+        assert likes() == before_likes, "the guarded call reached Shelf after the plugin was turned off"
+        assert lefts() == before  # nothing reported: the page did nothing wrong
+        server.host.state.set_person("sealer", 1, on=True)
+
         # ---- an overlay that ends itself with shelf.close() ----
         b.send("Page.navigate", {"url": server.base + "/#/albums"}, session=b.page)
         b.wait("the albums page", lambda: b.eval("location.hash === '#/albums' && !document.querySelector('.plugin-page')"))
@@ -701,7 +720,7 @@ def frame_host(b, server):
     assert [c["args"] for c in calls() if c["call"] == "refresh"] == [{"what": "likes"}], calls()
 
     # The app's errors reach the page's promise word for word.
-    for call, js, error in (("play", "shelf.play([1, 2], {start: 1})", "none of those songs are in this library"),
+    for call, js, error in (("play", "shelf.play([1, 2], {start: 1})", "None of those songs are in this library"),
                             ("play", "shelf.play([2])", refusal),
                             ("control", "shelf.pause()", "too many calls")):
         b.pump(1.2)

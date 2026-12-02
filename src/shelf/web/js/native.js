@@ -4,7 +4,7 @@
 // It follows the Connect controller, so when this phone is the remote for another device the
 // notification shows (and controls) what's playing there.
 
-import { nativeApp as android } from "./server.js";
+import { nativeApp as android, nativeMediaState } from "./server.js";
 import { coverUrl } from "./util.js";
 
 export function mountNative(player) {
@@ -49,8 +49,7 @@ export function mountNative(player) {
     // Position moves on its own; only resend when something else changed.
     const key = JSON.stringify(state && { ...state, position: Math.round(state.position) });
     if (key === sent) return;
-    sent = key;
-    android.mediaState(json);
+    if (nativeMediaState(json)) sent = key;
   };
 
   for (const type of ["track", "state", "devices"]) player.addEventListener(type, send);
@@ -61,6 +60,8 @@ export function mountNative(player) {
   });
 
   window.shelfNative = {
+    /** The app has just given this page its token: what's playing again, in case it was dropped. */
+    resend() { sent = ""; send(); },
     command(name, arg) {
       switch (name) {
         case "play": if (!player.playing) player.toggle(); break;
@@ -105,5 +106,5 @@ function showVolume(player) {
 
 /** Signing out: take the notification away. */
 export function clearNative() {
-  android?.mediaState?.("null");
+  nativeMediaState("null");
 }
