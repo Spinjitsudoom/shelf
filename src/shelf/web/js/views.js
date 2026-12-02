@@ -291,6 +291,7 @@ export async function albumView(el, id) {
           </div>
         </div>
       </section>
+      <div class="plugin-panels"></div>
       <div class="tracklist">
         <div class="track-head" aria-hidden="true"><span>#</span><span>Title</span><span></span><span><svg><use href="#i-clock"/></svg></span></div>
         ${rows}
@@ -404,6 +405,7 @@ export async function playlistView(el, id, { find = "" } = {}) {
           </div>
         </div>
       </section>
+      <div class="plugin-panels"></div>
       <div class="tracklist pl-tracks${tempoCls(tracks)}" data-playlist="${p.id}">
         ${tracks.length || gaps.length ? `
           <div class="track-head pl-head" aria-hidden="true"><span>#</span><span>Title</span><span class="pl-bpm">BPM</span><span class="pl-key">Key</span><span class="pl-album">Album</span><span class="pl-added">Date added</span><span></span><span><svg><use href="#i-clock"/></svg></span></div>
@@ -645,6 +647,7 @@ export async function artistView(el, name) {
         </div>
       </header>
       <div class="artist-body">
+        <div class="plugin-panels"></div>
         <div class="album-actions artist-actions">
           <button class="big-play" type="button" data-action="play-list" aria-label="Play ${esc(display)}" title="Play"${popular.length ? "" : " disabled"}><svg><use href="#i-play"/></svg></button>
           <button class="icon-btn artist-shuffle" type="button" data-action="shuffle-artist" data-artist="${esc(display)}" aria-label="Shuffle ${esc(display)}" title="Shuffle"><svg><use href="#i-shuffle"/></svg></button>

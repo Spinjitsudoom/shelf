@@ -513,6 +513,35 @@ def test_sealed_pages_in_chromium():
         b.wait("the close.html overlay", lambda: b.in_frame("/close.html", "document.title"))
         b.wait("shelf.close() to close the overlay", lambda: b.eval("!document.querySelector('.plugin-overlay')"), 10)
 
+        # ---- a panel on an album page, and the sidebar entry ----
+        # a window tall enough for 300 px (panels stop at 60% of the height)
+        b.send("Emulation.setDeviceMetricsOverride", {"width": 1280, "height": 900, "deviceScaleFactor": 1, "mobile": False}, session=b.page)
+        b.send("Page.navigate", {"url": server.base + "/#/album/1"}, session=b.page)
+        b.wait("the panel's box", lambda: b.eval("!!document.querySelector('.album-page .plugin-panels .plugin-panel')"))
+        assert b.eval("document.querySelector('.plugin-panel-head h3').textContent") == "Sealer panel"
+        b.eval("document.querySelector('.plugin-panel').scrollIntoView(), true")  # panels mount once they're in view
+        size = b.wait("the panel's frame at 300 px", lambda: b.eval(
+            "(() => { const f = document.querySelector('.plugin-panels iframe'); "
+            "return f && Math.round(f.getBoundingClientRect().height) === 300 && {h: Math.round(f.getBoundingClientRect().height), "
+            "cls: f.className, sandbox: f.getAttribute('sandbox')}; })()"))
+        assert size == {"h": 300, "cls": "plugin-panel-frame", "sandbox": "allow-scripts"}, size
+        ctx = b.wait("the panel's context", lambda: (lambda t: json.loads(t) if t and t.startswith("{") else None)(
+            b.in_frame("/panel.html", "document.title")))
+        print("panel context:", ctx)
+        assert ctx == {"slot": "panel", "kind": "album", "id": 1}, ctx
+        side = b.eval("[...document.querySelectorAll('#lib-plugins .lib-plugin')].map((a) => [a.getAttribute('href'), a.textContent.trim()])")
+        assert side == [["#/plugin/sealer/probe.html", "Sealer side"]], side
+        b.eval("document.querySelector('[data-panel-menu]').click(), true")  # ⋯, then "Hide on albums"
+        menu = b.wait("the panel's menu", lambda: b.eval("[...document.querySelectorAll('#menu-layer .menu-item')].map((i) => i.textContent.trim())"))
+        assert menu == ["Hide on albums", "Hide on playlists", "Hide on artists", "Hide on Now Playing"], menu
+        b.eval("document.querySelector('#menu-layer .menu-item').click(), true")
+        b.wait("the panel to go", lambda: b.eval("!document.querySelector('.plugin-panels iframe')"))
+        assert server.get("/api/plugin-panels/hidden", token) == [{"plugin": "sealer", "kind": "album"}]
+        server.host.state.hide(1, "sealer", "album", False)
+        b.send("Page.navigate", {"url": server.base + "/#/albums"}, session=b.page)
+        b.wait("the panel's frame to be taken away", lambda: b.eval("!document.querySelector('.plugin-panels iframe')"))
+        b.send("Emulation.clearDeviceMetricsOverride", session=b.page)
+
         # ---- the Flip Side, unchanged ----
         if server.host.get("flip-side"):
             b.send("Page.navigate", {"url": server.base + "/#/plugin/flip-side/index.html"}, session=b.page)

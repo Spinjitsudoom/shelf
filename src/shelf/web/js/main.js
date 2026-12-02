@@ -21,7 +21,7 @@ import { manageKeys } from "./apikeys.js";
 import { maybeShowWhatsNew, showWhatsNew } from "./whatsnew.js";
 import { clearNative, mountNative } from "./native.js";
 import { mountSearchDrop } from "./searchdrop.js";
-import { applyPluginTheme, pluginMenuItems, pluginPageView, pluginScreenOpened, refreshPluginActions, startPluginTheme, storeView } from "./plugins.js";
+import { applyPluginTheme, mountScreenPanels, pluginMenuItems, pluginPageView, pluginScreenOpened, refreshPluginActions, startPluginTheme, storeView } from "./plugins.js";
 import { mountSleep } from "./sleep.js";
 import { mountDJ } from "./dj.js";
 import { follow as followHost } from "./party.js";
@@ -202,6 +202,12 @@ async function drawRoute(route, key) {
       case "wrapped": await wrappedView(view, route.year); break;
       case "liked": await likedView(view); unmountPage = albumStickyHead(); break;
       case "playlist": await playlistView(view, route.id); unmountPage = albumStickyHead(); break;
+    }
+    // Plugin panels on album, playlist and artist pages go when the page does.
+    const offPanels = mountScreenPanels(view, route, player);
+    if (offPanels) {
+      const before = unmountPage;
+      unmountPage = () => { before?.(); offPanels(); };
     }
   } catch (e) {
     if (e.status === 401) return;

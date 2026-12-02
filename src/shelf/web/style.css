@@ -2796,6 +2796,23 @@ input.range.balance::-moz-range-progress { background: transparent; }
 /* Panels (album, playlist, artist, Now Playing): a small header, then the page's frame */
 .plugin-panel-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 6px 2px; font-size: 12px; color: var(--ink-2); }
 .plugin-panel-frame { display: block; width: 100%; height: 160px; max-height: 60vh; border: 0; background: transparent; }
+.plugin-panels { display: grid; gap: 12px; margin: 12px 0; }
+.plugin-panels[hidden] { display: none; }
+.plugin-panel { min-width: 0; border: 1px solid var(--rule); border-radius: 12px; padding: 4px 12px 8px; background: var(--sleeve, transparent); }
+.plugin-panel.empty { display: none; }
+.plugin-panel-head h3 { font-size: 13px; font-weight: 750; margin: 0; color: var(--ink-2); }
+.plugin-panel-head .icon-btn { width: 30px; height: 30px; }
+.plugin-panel-body { max-height: 60vh; }
+.plugin-panel:not(.ready) .plugin-panel-body { min-height: 160px; }
+.npv-panels { flex: none; max-height: 50%; overflow-y: auto; margin: 0; padding: 0 16px 12px; scrollbar-width: thin; }
+.plugin-hidden { display: flex; flex-wrap: wrap; gap: 4px 16px; margin: 6px 0 0; font-size: 13px; color: var(--ink-2); }
+.lib-plugins { flex: none; display: grid; gap: 2px; padding: 4px 8px 10px; border-top: 1px solid var(--rule); }
+.lib-plugins[hidden] { display: none; }
+.lib-plugin { display: flex; align-items: center; gap: 12px; padding: 8px; border-radius: 8px; font-weight: 650; min-width: 0; }
+.lib-plugin span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.lib-plugin svg { width: 20px; height: 20px; flex: none; }
+.lib-plugin:hover { background: var(--rule); }
+.app.lib-collapsed .lib-plugin span { display: none; }
 
 /* Plugin permissions: the approval dialog and the "wants to" row */
 .perm-list { margin: 8px 0 12px; padding-left: 20px; display: grid; gap: 6px; }

@@ -6,7 +6,8 @@ import { api } from "./api.js";
 import { caseHtml, esc, fallbackColor, playlistCover, plural, store, toast } from "./util.js";
 import { albumCard, artistHref, personDisc } from "./views.js";
 import { showOverlay } from "./overlay.js";
-import { mountPluginFrame } from "./bridge.js";
+import { openMenu } from "./menu.js";
+import { mountPluginFrame, webAdapter } from "./bridge.js";
 
 // ---------- what plugins add to Home and search ----------
 
@@ -197,6 +198,11 @@ const pluginRow = (p, title, desc, control) => `
 export async function mountMyPlugins(box, row) {
   if (!box) return;
   let list = await api.plugins().catch(() => []);
+  let hidden = await api.pluginPanelsHidden().catch(() => []);
+  const hiddenRow = (p) => {
+    const mineHidden = hidden.filter((h) => h.plugin === p.id && KIND_WORDS[h.kind]);
+    return mineHidden.length ? `<p class="plugin-hidden">${mineHidden.map((h) => `<span>Hidden on ${esc(KIND_WORDS[h.kind])} <button class="text-btn" type="button" data-panel-show="${esc(h.kind)}">Show again</button></span>`).join("")}</p>` : "";
+  };
   const store = row("Plugin store", list.length ? "Find more plugins, reviewed before they were listed." :
     "You haven’t got any plugins yet. They add new things to Shelf: rows on Home, entries in menus, colour themes and more, on every device.",
     `<a class="btn btn-small btn-primary" href="#/store">Open the plugin store</a>`);
@@ -211,6 +217,7 @@ export async function mountMyPlugins(box, row) {
       <div class="plugin-item" data-plugin="${esc(p.id)}">
         ${pluginRow(p, `${esc(p.name)}`, `${esc(p.summary)}${p.whatItUses ? `<br><span class="plugin-uses">It uses: ${esc(p.whatItUses)}</span>` : ""}${pluginPerms(p) ? `<br>${pluginPerms(p)}` : ""}`, control(p))}
         ${wantsRow(p)}
+        ${hiddenRow(p)}
         ${p.on && p.settings.length ? `<div class="plugin-form">${pluginForm(p.settings, p.values, p.set)}
           <div class="plugin-actions"><button class="btn btn-primary" type="button" data-plugin-save>Save</button></div></div>` : ""}
         ${(p.on && p.pages.length) || (mine(p) && p.theme) ? `<p class="plugin-pages">${mine(p) && p.theme ? `<a class="btn btn-small" href="#/settings?g=display">Pick it in Display</a>` : ""}${p.on ? p.pages.map((pg) => `<a class="btn btn-small" href="#/plugin/${encodeURIComponent(p.id)}/${encodeURIComponent(pg)}">${esc(pg.replace(/\.html$/, "").replace(/^index$/, "Open"))}</a>`).join("") : ""}</p>` : ""}
@@ -223,6 +230,14 @@ export async function mountMyPlugins(box, row) {
     if (!item) return;
     const p = list.find((x) => x.id === item.dataset.plugin);
     try {
+      const show = e.target.closest("[data-panel-show]");
+      if (show) {
+        await api.hidePluginPanel(p.id, show.dataset.panelShow, false);
+        hidden = hidden.filter((h) => !(h.plugin === p.id && h.kind === show.dataset.panelShow));
+        draw();
+        toast("It will show on those screens again");
+        return;
+      }
       if (e.target.closest("[data-plugin-on]")) {
         const got = p.on ? await api.setMyPlugin(p.id, { on: false })
           : await withApproval(p, (approve) => api.setMyPlugin(p.id, approve ? { on: true, approve } : { on: true }));
@@ -591,27 +606,136 @@ export function pluginPageView(el, id, page) {
 const KINDS = ["song", "album", "playlist", "artist"];
 const actions = Object.fromEntries(KINDS.map((k) => [k, []]));
 
+let asking = Promise.resolve();  // the latest refreshPluginActions: a page opened straight after sign-in waits for it
 let screenKinds = new Set();   // pages a plugin wants to hear about when they open (toolkit 1.3)
 
 /** Ask which plugin entries this person's menus have (at sign-in, every minute, and after Settings changes). */
 export async function refreshPluginActions() {
-  await Promise.all([
+  asking = Promise.all([
     ...KINDS.map(async (k) => { actions[k] = await api.pluginActions(k).catch(() => []); }),
     api.pluginScreens().then((r) => { screenKinds = new Set(r?.on ?? []); }, () => { screenKinds = new Set(); }),
+    refreshSidebar(),
   ]);
+  await asking;
 }
+
+let lastScreen = null; // { key, promise }: the answer for the page that just opened
+
+const KIND_WORDS = { album: "albums", playlist: "playlists", artist: "artists", now_playing: "Now Playing" };
 
 /** An album, playlist or artist page just opened: play an overlay a plugin answers with. Shelf
  *  only asks when one of this person's plugins wants that kind of page, and plays it only if the
- *  person is still on that page and Shelf is on screen. */
+ *  person is still on that page and Shelf is on screen. Returns what the answer holds for the page's
+ *  panels, as a promise of the list (empty when none). */
 export function pluginScreenOpened(route) {
-  if (!screenKinds.has(route.name)) return;
   const body = route.name === "artist" ? { name: route.artist } : { id: route.id };
   const at = location.hash;
-  api.pluginScreenOpened(route.name, body).then((r) => {
-    if (!r?.overlay || location.hash !== at || document.visibilityState !== "visible") return;
-    showOverlay({ plugin: r.plugin, page: r.overlay });
-  }, () => {});
+  const promise = asking.then(() => screenKinds.has(route.name) ? api.pluginScreenOpened(route.name, body) : null).then((r) => {
+    if (r?.overlay && location.hash === at && document.visibilityState === "visible") showOverlay({ plugin: r.plugin, page: r.overlay });
+    return r?.panels ?? [];
+  }, () => []);
+  lastScreen = { key: at.split("?")[0], promise };
+  return promise;
+}
+
+/** The panels for the page on screen: from the answer to its opening, or asked for now. */
+export function pluginPanelsFor(route) {
+  const key = location.hash.split("?")[0];
+  if (lastScreen?.key === key) return lastScreen.promise;
+  const body = route.name === "artist" ? { name: route.artist } : { id: route.id };
+  return asking.then(() => screenKinds.has(route.name) ? api.pluginScreenOpened(route.name, body) : null).then((r) => r?.panels ?? [], () => []);
+}
+
+/** The panels for Now Playing. */
+export function nowPlayingPanels() {
+  return asking.then(() => screenKinds.has("now_playing") ? api.pluginScreenOpened("now_playing") : null).then((r) => r?.panels ?? [], () => []);
+}
+
+/** Put a screen's panels (the server's answer, at most three) in `el`. Each is mounted when it is
+ *  scrolled into view. `item` is what the screen is about ({id}, {name}, or the playing song).
+ *  Returns what takes them all away. */
+export function renderPanels(el, panels, { kind, item, player }) {
+  el.innerHTML = "";
+  const live = new Set(); // mounted frames' handles
+  const watchers = [];
+  let gone = false;
+  for (const p of panels.slice(0, 3)) {
+    const box = document.createElement("section");
+    box.className = "plugin-panel";
+    box.dataset.plugin = p.plugin;
+    box.innerHTML = `<header class="plugin-panel-head"><h3>${esc(p.title || p.plugin)}</h3>
+      <button class="icon-btn" type="button" data-panel-menu aria-label="Options for ${esc(p.title || p.plugin)}" aria-haspopup="menu"><svg><use href="#i-more"/></svg></button></header>
+      <div class="plugin-panel-body"></div>`;
+    el.append(box);
+    const body = box.querySelector(".plugin-panel-body");
+    let handle = null;
+    box.querySelector("[data-panel-menu]").addEventListener("click", (e) => {
+      e.stopPropagation();
+      openMenu({ at: e.currentTarget, heading: p.title || p.plugin, items: Object.entries(KIND_WORDS).map(([k, words]) => ({
+        label: `Hide on ${words}`, icon: "i-close",
+        run: async () => {
+          try {
+            await api.hidePluginPanel(p.plugin, k, true);
+            if (k === kind) {
+              if (handle) { handle.destroy(); live.delete(handle); }
+              box.remove();
+              if (!el.children.length) el.hidden = true;
+            }
+            toast(`${p.title || p.plugin} is hidden on ${words}. Settings → Plugins brings it back.`);
+          } catch (err) { toast(err.message); }
+        },
+      })) });
+    });
+    const mount = () => {
+      if (gone) return;
+      box.classList.add("ready");
+      mountPluginFrame(body, { plugin: p.plugin, page: p.page, slot: "panel", item, kind, adapter: webAdapter(player),
+        onResize: (px) => { box.classList.toggle("empty", px === 0); } }).then((m) => {
+        if (gone || !box.isConnected) m.destroy();
+        else { handle = m; live.add(m); }
+      }, (err) => { body.innerHTML = `<p class="plugin-left">${esc(err.message)}</p>`; });
+    };
+    const io = new IntersectionObserver((entries) => {
+      if (entries.some((e) => e.isIntersecting)) { io.disconnect(); mount(); }
+    }, { rootMargin: "120px" });
+    io.observe(box);
+    watchers.push(io);
+  }
+  el.hidden = !el.children.length;
+  return () => {
+    gone = true;
+    watchers.forEach((w) => w.disconnect());
+    live.forEach((m) => m.destroy());
+    live.clear();
+    el.innerHTML = "";
+  };
+}
+
+/** The panels on the album, playlist or artist page just drawn in `view`. Returns what takes them away. */
+export function mountScreenPanels(view, route, player) {
+  const el = view.querySelector(".plugin-panels");
+  if (!el || !["album", "playlist", "artist"].includes(route.name)) return null;
+  let off = null, closed = false;
+  pluginPanelsFor(route).then((panels) => {
+    if (closed || !el.isConnected || !panels.length) return;
+    const item = route.name === "artist" ? { name: route.artist } : { id: route.id };
+    off = renderPanels(el, panels, { kind: route.name, item, player });
+  });
+  return () => { closed = true; off?.(); };
+}
+
+/** The sidebar entries of this person's plugins, under the playlists. */
+export async function refreshSidebar() {
+  const box = document.getElementById("lib-plugins");
+  if (!box) return;
+  const list = await api.pluginSidebar().catch(() => null);
+  if (!list) return;
+  const html = list.map((e) => `<a class="lib-plugin" href="#/plugin/${encodeURIComponent(e.plugin)}/${esc(String(e.page).split("/").map(encodeURIComponent).join("/"))}" title="${esc(e.title)}">
+    <svg><use href="#i-sparkle"/></svg><span>${esc(e.title)}</span></a>`).join("");
+  if (box.dataset.drawn === html) return;
+  box.dataset.drawn = html;
+  box.innerHTML = html;
+  box.hidden = !list.length;
 }
 
 /** The plugin entries for a menu: `target` is {id} (song, album, playlist) or {name} (artist). */
