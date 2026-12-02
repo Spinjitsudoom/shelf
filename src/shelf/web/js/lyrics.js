@@ -105,7 +105,8 @@ export function mountLyrics(root, scroller, player) {
     if (!target) return;
     const sr = scroller.getBoundingClientRect();
     const tr = target.getBoundingClientRect();
-    const top = scroller.scrollTop + (tr.top - sr.top) - sr.height * 0.33 + tr.height / 2;
+    const zoom = scroller.currentCSSZoom || 1; // console mode: boxes in window pixels, scrolling in the page's
+    const top = scroller.scrollTop + ((tr.top - sr.top) - sr.height * 0.33 + tr.height / 2) / zoom;
     programmatic = true;
     const far = Math.abs(i - prev) > 3;
     scroller.scrollTo({ top: Math.max(0, top), behavior: jump || far ? "auto" : "smooth" });

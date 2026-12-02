@@ -2855,6 +2855,9 @@ body.console .tabbar a:hover { background: var(--hover); }
 body.console .tabbar a[aria-current="page"] { color: var(--cobalt); }
 body.console .tabbar a[data-nav="console-settings"] { margin-top: auto; }
 
+/* what opens over the app is as big: menus (menu.js allows for it), dialogs, toasts, full-screen Now Playing */
+body.console .menu-layer, body.console dialog, body.console .toast, body.console .nowplaying { zoom: var(--console-zoom); }
+
 /* track rows keep Favourite and the menu; the rest is in the menu */
 body.console .track-row .row-actions .desk { display: none; }
 

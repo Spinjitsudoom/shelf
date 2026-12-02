@@ -46,8 +46,10 @@ export function openMenu({ items, at, header, heading, note, footer, onMount }) 
       x = at.x;
       y = at.y;
     }
-    menu.style.left = `${Math.max(8, Math.min(x, innerWidth - r.width - 8))}px`;
-    menu.style.top = `${Math.max(8, Math.min(y, innerHeight - r.height - 8))}px`;
+    // Worked out in window pixels; a zoomed menu (console mode) counts its left and top in its own.
+    const zoom = menu.currentCSSZoom || 1;
+    menu.style.left = `${Math.max(8, Math.min(x, innerWidth - r.width - 8)) / zoom}px`;
+    menu.style.top = `${Math.max(8, Math.min(y, innerHeight - r.height - 8)) / zoom}px`;
   }
 
   menu.addEventListener("click", (e) => {

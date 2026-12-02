@@ -28,7 +28,9 @@ export function startRing(canvas, deck, spectrum, color) {
   let levels = new Float32Array(64), frame = 0;
   const draw = () => {
     frame = requestAnimationFrame(draw);
-    const dpr = window.devicePixelRatio || 1;
+    // Console mode zooms Now Playing: the canvas is drawn in its own pixels, the boxes below are in the window's.
+    const zoom = canvas.currentCSSZoom || 1;
+    const dpr = (window.devicePixelRatio || 1) * zoom;
     const w = canvas.clientWidth, h = canvas.clientHeight;
     if (canvas.width !== Math.round(w * dpr)) { canvas.width = Math.round(w * dpr); canvas.height = Math.round(h * dpr); }
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
@@ -37,8 +39,8 @@ export function startRing(canvas, deck, spectrum, color) {
     if (!s) return;
     levels = smooth(levels, bands(s.bins, s.sampleRate));
     const box = canvas.getBoundingClientRect(), d = deck.getBoundingClientRect();
-    const cx = d.left - box.left + d.width / 2, cy = d.top - box.top + d.height / 2;
-    const r = Math.min(d.width, d.height) / 2 * 1.04, len = r * 0.22;
+    const cx = (d.left - box.left + d.width / 2) / zoom, cy = (d.top - box.top + d.height / 2) / zoom;
+    const r = Math.min(d.width, d.height) / 2 * 1.04 / zoom, len = r * 0.22;
     ctx.strokeStyle = color(); ctx.lineCap = "round"; ctx.lineWidth = Math.max(2, r * 0.025);
     for (let i = 0; i < levels.length * 2; i++) { // mirrored: lows at the top, highs at the bottom, on both sides
       const v = levels[i < levels.length ? i : levels.length * 2 - 1 - i];

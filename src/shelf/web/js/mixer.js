@@ -73,9 +73,11 @@ export function mountMixer(root, player) {
 
   function resize() {
     const r = canvas.getBoundingClientRect();
-    const dpr = window.devicePixelRatio || 1;
-    w = r.width; h = r.height;
-    const centres = faders.map((f) => { const b = f.getBoundingClientRect(); return b.left + b.width / 2 - r.left; });
+    // Console mode zooms the page: the boxes are in window pixels, the curve is drawn in the canvas's own.
+    const zoom = canvas.currentCSSZoom || 1;
+    const dpr = (window.devicePixelRatio || 1) * zoom;
+    w = r.width / zoom; h = r.height / zoom;
+    const centres = faders.map((f) => { const b = f.getBoundingClientRect(); return (b.left + b.width / 2 - r.left) / zoom; });
     anchors = centres.every((x, i) => x > (centres[i - 1] ?? 0) && x < w)
       ? [[0, Math.log(F_MIN)], ...EQ_BANDS.map((f, i) => [centres[i], Math.log(f)]), [w, Math.log(F_MAX)]]
       : [[0, Math.log(F_MIN)], [w, Math.log(F_MAX)]];

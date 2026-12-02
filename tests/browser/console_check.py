@@ -183,6 +183,41 @@ def test_console_settings_page(shelf):
     assert stored["padMove"] == "dpad", stored
 
 
+def open_track_menu(b):
+    """Opens the first song's ⋯ menu on the album page; the menu's box and its opener's."""
+    b.eval("import('/js/menu.js').then((m) => m.closeMenu())")
+    b.eval("document.querySelector('.track-row [data-action=\"menu-track\"]').scrollIntoView({ block: 'center' })")
+    b.pump(0.3)  # a scroll closes menus: done before it opens
+    b.eval("document.querySelector('.track-row [data-action=\"menu-track\"]').click()")
+    b.wait("the track menu", lambda: b.eval("!!document.querySelector('#menu-layer .menu')"), 5)
+    b.pump(0.4)  # its opening animation
+    return b.eval("(() => { const box = (el) => { const r = el.getBoundingClientRect(); "
+                  "return { left: r.left, top: r.top, right: r.right, bottom: r.bottom, width: r.width, height: r.height }; }; "
+                  "return { menu: box(document.querySelector('#menu-layer .menu')), "
+                  "opener: box(document.querySelector('.track-row [data-action=\"menu-track\"]')), "
+                  "fontSize: getComputedStyle(document.querySelector('#menu-layer .menu-item')).fontSize, "
+                  "view: [innerWidth, innerHeight] }; })()")
+
+
+def test_track_menu_bigger_in_console(shelf):
+    b = open_app(shelf, "#/album/1")
+    normal = open_track_menu(b)
+    set_console(b, True)
+    big = open_track_menu(b)
+    print("\nmenu, normal:", normal["menu"], "\nmenu, console:", big["menu"])
+    assert big["menu"]["width"] > normal["menu"]["width"] * 1.2, (normal["menu"], big["menu"])
+    assert big["menu"]["height"] > normal["menu"]["height"] * 1.2, (normal["menu"], big["menu"])
+    w, h = big["view"]
+    m, o = big["menu"], big["opener"]
+    assert m["left"] >= 0 and m["top"] >= 0 and m["right"] <= w and m["bottom"] <= h, (m, big["view"])
+    # Lined up with the ⋯ button, in both layouts (menu.js measures the menu as it starts opening, at
+    # 97 %, so it lands up to 3 % of its width past the button's edge).
+    for got in (normal, big):
+        m, o = got["menu"], got["opener"]
+        assert abs(m["right"] - o["right"]) <= 0.035 * m["width"], ("not beside its opener", m, o)
+    b.eval("import('/js/menu.js').then((m) => m.closeMenu())")
+
+
 def test_start_in_console(shelf):
     b = open_app(shelf, settings={"consoleStart": True})
     assert b.eval(IS_ON)
