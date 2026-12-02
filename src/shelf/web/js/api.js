@@ -192,7 +192,8 @@ export const api = {
   editPlaylist: (id, body) => changed(request("PATCH", `playlists/${id}`, body)),
   deletePlaylist: (id) => changed(request("DELETE", `playlists/${id}`)),
   addToPlaylist: (id, trackIds, { suggested = false } = {}) => changed(request("POST", `playlists/${id}/tracks`, { trackIds, suggested })),
-  skipped: (id) => request("POST", `tracks/${id}/skipped`).catch(() => {}),
+  /** `priv`: in a private session (still teaches your suggestions). */
+  skipped: (id, priv) => request("POST", `tracks/${id}/skipped${priv ? "?private=1" : ""}`).catch(() => {}),
   makeShare: (kind, id, days) => request("POST", "shares", { kind, id, days }),
   myShares: () => request("GET", "shares"),
   stopShare: (token) => request("DELETE", `shares/${encodeURIComponent(token)}`),
@@ -290,7 +291,9 @@ export const api = {
   storage: () => request("GET", "storage"),
   clearStorage: () => request("POST", "storage/clear"),
   // Offline listens are kept and sent later, with when they happened.
-  played: (id) => request("POST", `tracks/${id}/played`).catch((e) => { if (e.status === 0) return offline.queuePlay(id); }),
-  playedAt: (id, at) => request("POST", `tracks/${id}/played?at=${at}`),
+  /** `priv`: in a private session: counts for you, hidden from others, not scrobbled. */
+  played: (id, priv) => request("POST", `tracks/${id}/played${priv ? "?private=1" : ""}`)
+    .catch((e) => { if (e.status === 0) return offline.queuePlay(id, priv); }),
+  playedAt: (id, at, priv) => request("POST", `tracks/${id}/played?at=${at}${priv ? "&private=1" : ""}`),
   streamUrl: (id, q) => `api/tracks/${id}/stream?q=${q}`,
 };

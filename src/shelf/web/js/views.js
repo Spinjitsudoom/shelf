@@ -1225,7 +1225,7 @@ export async function settingsView(el, player, { user, version }) {
     ${group("privacy", "Privacy and sharing", `
       ${row("Share what I listen to", "People on this server see what you’re playing in Friend activity and on your profile, and can make a Blend with you. Private sessions are never shown.",
         `<button class="switch" type="button" role="switch" data-action="share-activity" aria-checked="${user?.shareActivity !== false}" aria-label="Share what I listen to"></button>`)}
-      ${row("Private session", "Songs you play on this device aren’t added to your listening history or Home.", sw("privateSession", "Private session"))}
+      ${row("Private session", "Songs you play on this device still count for you (history, Home, your mixes) but nobody else sees them, and they aren’t sent to Last.fm or ListenBrainz.", sw("privateSession", "Private session"))}
       ${row("Listening history", "Clears your Recently played and Most played, on all your devices.", `<button class="btn" type="button" data-action="clear-history">Clear history</button>`)}
       ${user?.shareLinks ? row("Share links", "Links you’ve made to songs, albums and playlists, which anyone with the link can listen to. See them, copy them or stop them.",
         `<button class="btn" type="button" data-action="share-links">Manage links</button>`) : ""}`)}

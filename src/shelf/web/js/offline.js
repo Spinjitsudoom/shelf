@@ -7,7 +7,7 @@
 //                key is "album:12", "playlist:3" or "liked"; data is what the server sent
 //                for that page, so it can be shown offline
 //   covers       { albumId, version, blob }
-//   plays        { trackId, at }                                listens made offline
+//   plays        { trackId, at, private? }                      listens made offline (private: in a private session)
 //
 // A song shared by two downloaded collections is stored once, and goes when neither has it.
 // Downloads carry on after a reload: missing songs of every collection are queued at start.
@@ -308,12 +308,14 @@ export const offline = {
 
   // ---- listens made offline ----
 
-  async queuePlay(trackId) {
+  async queuePlay(trackId, priv = false) {
     await ready;
-    if (db) await tx("plays", "readwrite", (s) => s.add({ trackId, at: Date.now() / 1000 }));
+    const row = { trackId, at: Date.now() / 1000 };
+    if (priv) row.private = true;
+    if (db) await tx("plays", "readwrite", (s) => s.add(row));
   },
 
-  /** Send listens made offline (oldest first) with `send(trackId, at)`. */
+  /** Send listens made offline (oldest first) with `send(trackId, at, private)`. */
   async flushPlays(send) {
     await ready;
     if (!db) return 0;
@@ -322,7 +324,7 @@ export const offline = {
     let sent = 0;
     for (let i = 0; i < keys.length; i++) {
       try {
-        await send(values[i].trackId, values[i].at);
+        await send(values[i].trackId, values[i].at, !!values[i].private);
       } catch (e) {
         if (e.status === 0) break; // offline again: try later
       }

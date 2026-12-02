@@ -220,10 +220,10 @@ export class Player extends EventTarget {
     }
   }
 
-  /** Moving on from a song before 30 seconds of it: suggestions learn from that (not in a private session). */
+  /** Moving on from a song before 30 seconds of it: suggestions learn from that (in a private session too). */
   _noteSkip() {
     const t = this.current;
-    if (t && !this._scrobbled && this._heard < 30 && (t.duration ?? 0) > 30 && !settings.get("privateSession")) api.skipped(t.id);
+    if (t && !this._scrobbled && this._heard < 30 && (t.duration ?? 0) > 30) api.skipped(t.id, !!settings.get("privateSession"));
   }
 
   prev() {
@@ -768,7 +768,8 @@ export class Player extends EventTarget {
     this._lastT = c;
     if (!this._scrobbled && this._heard >= Math.min(240, d / 2)) {
       this._scrobbled = true;
-      if (!settings.get("privateSession")) api.played(this.current.id).then(() => this._emit("played"));
+      // A private session's listens count for you too; the server keeps them from everyone else.
+      api.played(this.current.id, !!settings.get("privateSession")).then(() => this._emit("played"));
     }
 
     // Start loading the next song a little way in, so it's ready the moment this one ends.

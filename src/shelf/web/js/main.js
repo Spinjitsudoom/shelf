@@ -2346,7 +2346,7 @@ window.addEventListener("playlists-changed", () => {
 
 /** Back online: send listens made offline, catch downloads up, and show the full app again. */
 async function cameOnline() {
-  const sent = await offline.flushPlays((id, at) => api.playedAt(id, at));
+  const sent = await offline.flushPlays((id, at, priv) => api.playedAt(id, at, priv));
   if (sent) toast(`Added ${plural(sent, "song")} you played offline to your history`);
   for (const c of offline.list()) syncSoon(c.key, 500);
   offline.retry();
