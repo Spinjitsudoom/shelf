@@ -200,3 +200,16 @@ and keyboard users.
 Exact weights for the nearest-item choice, repeat and scroll speeds, the dead zone, the console scale
 factor and spacing, which Home extras to hide, how the rail draws (existing tab bar styles, bigger),
 and how page up/down picks its target.
+
+## Additions after the first build (owner, 2026-12-03)
+
+- **Now Playing fits the TV.** At 1.35× the full-screen Now Playing ran off the screen (cover cut at
+  the top, play button at the bottom). In console mode it's laid out sideways: the cover on the left,
+  as tall as the screen allows; title, artists, seek bar and buttons beside it on the right; nothing
+  scrolls. The normal layout's Now Playing is unchanged.
+- **A console-style keyboard.** As on Xbox/PlayStation: letters in QWERTY rows; **LT** toggles capitals
+  (the letter keys show the case); **RT** swaps the letter page for a symbols page (digits and the
+  punctuation `. - ' & / : @ _ ! ?`) and back; X backspace, Y space, Start done, LB/RB move the
+  cursor, B closes (as before). The separate digit and punctuation rows go, so the keyboard takes much
+  less of the screen.
+
