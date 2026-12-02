@@ -13,6 +13,16 @@ def album_panel(ctx, item):
     return {"page": "panel.html"}
 
 
+@plugin.panel(on="playlist", title="Sealer panel")
+def playlist_panel(ctx, item):
+    return {"page": "panel.html"}
+
+
+@plugin.panel(on="now_playing", title="Sealer panel")
+def now_panel(ctx, item):
+    return {"page": "panel.html"}
+
+
 plugin.sidebar("Sealer side", "probe.html")
 
 

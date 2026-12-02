@@ -2813,6 +2813,8 @@ input.range.balance::-moz-range-progress { background: transparent; }
 .lib-plugin svg { width: 20px; height: 20px; flex: none; }
 .lib-plugin:hover { background: var(--rule); }
 .app.lib-collapsed .lib-plugin span { display: none; }
+.plugin-places { display: none; border-top: 0; padding: 0 0 8px; }
+@media (max-width: 760px) { .plugin-places { display: grid; } .plugin-places[hidden] { display: none; } }
 
 /* Plugin permissions: the approval dialog and the "wants to" row */
 .perm-list { margin: 8px 0 12px; padding-left: 20px; display: grid; gap: 6px; }

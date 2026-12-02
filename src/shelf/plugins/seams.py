@@ -371,7 +371,7 @@ def panel_answers(host: Host, user_id: int, on: str, item: dict, src_for) -> lis
     for (it, h), a in zip(hooks, answers):
         page = _page(a.get("page")) if isinstance(a, dict) else None
         if page:
-            out.append({"plugin": it.id, "name": on, "title": h.options.get("title", ""), "page": page, "src": src_for(it.id, page)})
+            out.append({"plugin": it.id, "pluginName": it.name, "name": on, "title": h.options.get("title", ""), "page": page, "src": src_for(it.id, page)})
     return out[:MAX_PANELS]
 
 

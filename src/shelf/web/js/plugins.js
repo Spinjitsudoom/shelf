@@ -651,6 +651,12 @@ export function nowPlayingPanels() {
   return asking.then(() => screenKinds.has("now_playing") ? api.pluginScreenOpened("now_playing") : null).then((r) => r?.panels ?? [], () => []);
 }
 
+/** "Name · Title": the plugin's name, then the panel's heading when it says something else. */
+const panelName = (p) => {
+  const name = p.pluginName || p.plugin, title = p.title || "";
+  return !title || title === name ? name : p.pluginName ? `${name} · ${title}` : title;
+};
+
 /** Put a screen's panels (the server's answer, at most three) in `el`. Each is mounted when it is
  *  scrolled into view. `item` is what the screen is about ({id}, {name}, or the playing song).
  *  Returns what takes them all away. */
@@ -663,15 +669,15 @@ export function renderPanels(el, panels, { kind, item, player }) {
     const box = document.createElement("section");
     box.className = "plugin-panel";
     box.dataset.plugin = p.plugin;
-    box.innerHTML = `<header class="plugin-panel-head"><h3>${esc(p.title || p.plugin)}</h3>
-      <button class="icon-btn" type="button" data-panel-menu aria-label="Options for ${esc(p.title || p.plugin)}" aria-haspopup="menu"><svg><use href="#i-more"/></svg></button></header>
+    box.innerHTML = `<header class="plugin-panel-head"><h3>${esc(panelName(p))}</h3>
+      <button class="icon-btn" type="button" data-panel-menu aria-label="Options for ${esc(panelName(p))}" aria-haspopup="menu"><svg><use href="#i-more"/></svg></button></header>
       <div class="plugin-panel-body"></div>`;
     el.append(box);
     const body = box.querySelector(".plugin-panel-body");
     let handle = null;
     box.querySelector("[data-panel-menu]").addEventListener("click", (e) => {
       e.stopPropagation();
-      openMenu({ at: e.currentTarget, heading: p.title || p.plugin, items: Object.entries(KIND_WORDS).map(([k, words]) => ({
+      openMenu({ at: e.currentTarget, heading: panelName(p), items: Object.entries(KIND_WORDS).map(([k, words]) => ({
         label: `Hide on ${words}`, icon: "i-close",
         run: async () => {
           try {
@@ -681,7 +687,7 @@ export function renderPanels(el, panels, { kind, item, player }) {
               box.remove();
               if (!el.children.length) el.hidden = true;
             }
-            toast(`${p.title || p.plugin} is hidden on ${words}. Settings → Plugins brings it back.`);
+            toast(`${panelName(p)} is hidden on ${words}. Settings → Plugins brings it back.`);
           } catch (err) { toast(err.message); }
         },
       })) });
@@ -725,17 +731,31 @@ export function mountScreenPanels(view, route, player) {
 }
 
 /** The sidebar entries of this person's plugins, under the playlists. */
+let sidebarHtml = "";
+
+/** Draw the entries into every place that lists them (the library aside, and the phone Library tab). */
+export function fillSidebars() {
+  for (const box of document.querySelectorAll(".lib-plugins")) {
+    box.innerHTML = sidebarHtml;
+    box.hidden = !sidebarHtml;
+  }
+}
+
+/** Forget this person's plugin entries (signing out, or another person signing in). */
+export function clearPluginEntries() {
+  sidebarHtml = "";
+  screenKinds = new Set();
+  for (const k of KINDS) actions[k] = [];
+  lastScreen = null;
+  fillSidebars();
+}
+
 export async function refreshSidebar() {
-  const box = document.getElementById("lib-plugins");
-  if (!box) return;
   const list = await api.pluginSidebar().catch(() => null);
   if (!list) return;
-  const html = list.map((e) => `<a class="lib-plugin" href="#/plugin/${encodeURIComponent(e.plugin)}/${esc(String(e.page).split("/").map(encodeURIComponent).join("/"))}" title="${esc(e.title)}">
+  sidebarHtml = list.map((e) => `<a class="lib-plugin" href="#/plugin/${encodeURIComponent(e.plugin)}/${esc(String(e.page).split("/").map(encodeURIComponent).join("/"))}" title="${esc(e.title)}">
     <svg><use href="#i-sparkle"/></svg><span>${esc(e.title)}</span></a>`).join("");
-  if (box.dataset.drawn === html) return;
-  box.dataset.drawn = html;
-  box.innerHTML = html;
-  box.hidden = !list.length;
+  fillSidebars();
 }
 
 /** The plugin entries for a menu: `target` is {id} (song, album, playlist) or {name} (artist). */

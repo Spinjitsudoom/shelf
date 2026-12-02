@@ -74,6 +74,7 @@ def test_album_panel_in_screen_answer(client):
     (panel,) = got["panels"]
     assert panel["plugin"] == "pan" and panel["name"] == "album" and panel["title"] == "Notes"
     assert panel["page"] == "notes.html" and panel["src"].startswith("/plugins/")
+    assert panel["pluginName"] == "pan"  # the manifest name, for the panel header
 
 
 def test_now_playing_panel(client):

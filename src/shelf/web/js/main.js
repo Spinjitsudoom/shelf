@@ -21,7 +21,7 @@ import { manageKeys } from "./apikeys.js";
 import { maybeShowWhatsNew, showWhatsNew } from "./whatsnew.js";
 import { clearNative, mountNative } from "./native.js";
 import { mountSearchDrop } from "./searchdrop.js";
-import { applyPluginTheme, mountScreenPanels, pluginMenuItems, pluginPageView, pluginScreenOpened, refreshPluginActions, startPluginTheme, storeView } from "./plugins.js";
+import { applyPluginTheme, clearPluginEntries, fillSidebars, mountScreenPanels, pluginMenuItems, pluginPageView, pluginScreenOpened, refreshPluginActions, startPluginTheme, storeView } from "./plugins.js";
 import { mountSleep } from "./sleep.js";
 import { mountDJ } from "./dj.js";
 import { follow as followHost } from "./party.js";
@@ -187,7 +187,7 @@ async function drawRoute(route, key) {
       case "admin": unmountPage = await adminView(view, session, { dialog }); break;
       case "mixer": mixerView(view); unmountPage = mountMixer(view, local); break;
       case "lyrics": unmountPage = lyricsPage(); break;
-      case "playlists": await playlistsView(view); break;
+      case "playlists": await playlistsView(view); fillSidebars(); break;
       case "stats": await statsView(view, route.period); break;
       case "party": {
         await partyView(view, route.host);
@@ -2125,6 +2125,7 @@ function showLogin({ setup = false, editServer = false } = {}) {
   local.pause?.();
   player.stop();
   clearNative();
+  clearPluginEntries();
   session.user = null;
   applyUser();
   loginMode = setup ? "setup" : "signin";

@@ -518,6 +518,7 @@ export async function playlistsView(el) {
   setTracks([], null);
   el.innerHTML = `
     <div class="page">
+      <nav class="lib-plugins plugin-places" aria-label="Plugins" hidden></nav>
       <header class="page-head">
         <div>
           <h1 class="page-title">Playlists</h1>
