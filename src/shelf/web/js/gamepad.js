@@ -1,0 +1,321 @@
+// The controller working the page: reads the game controller every frame while one is there and
+// turns its buttons and sticks into focus moves, clicks, back, menus and the player's buttons.
+// The maths is in spatial.js (where to move) and padmap.js (what was pressed, with repeats).
+
+import { pageTarget, pickNext } from "./spatial.js";
+import { createPadReader } from "./padmap.js";
+import { consoleOn, markPad, setConsole } from "./console.js";
+import { closeMenu, menuOpen } from "./menu.js";
+import { settings } from "./settings.js";
+
+// The on-screen keyboard (osk.js, to come). Until it's here there's none: a text field just takes the focus.
+const keyboard = {
+  keyboardOpen: () => false,
+  keyboardRoot: () => null,
+  openKeyboard: (input) => input.focus(),
+  closeKeyboard: () => {},
+  keyboardMove: () => {},
+  keyboardButton: () => false,
+};
+
+const ITEMS = 'a[href], button, input, select, textarea, [tabindex]:not([tabindex="-1"]), iframe';
+const TEXT = 'input:is([type=text], [type=search], [type=url], [type=email], [type=number], [type=password]), textarea';
+const MENU_BUTTON = '[data-action$="menu"], [data-action="menu-track"]';
+const SCROLL_SPEED = 1200; // px a second with the right stick pushed all the way
+const VOLUME_STEP = 0.05;
+
+const $ = (id) => document.getElementById(id);
+const pageKey = () => location.hash.split("?")[0] || "#/";
+
+let acts = null;          // what mountGamepad was given: transport, player, Now Playing
+let padEl = null;         // an item the focus can't go into (a plugin frame), marked instead
+let grabbed = null;       // the slider A took hold of
+let afterRender = null;   // { key, run }: to do once that page is drawn (Y's search box)
+const opened = new Map(); // page key -> { sel, nth }: the item A activated there, to come back to
+
+/** What takes the focus now: the keyboard, a menu, a dialog, Now Playing, else the page. */
+function topLayer() {
+  if (keyboard.keyboardOpen() && keyboard.keyboardRoot()) return keyboard.keyboardRoot();
+  if (!$("menu-layer").hidden) return $("menu-layer");
+  const dialogs = document.querySelectorAll("dialog[open]");
+  if (dialogs.length) return dialogs[dialogs.length - 1];
+  if (!$("nowplaying").hidden) return $("nowplaying");
+  return $("app");
+}
+
+/** The items in `root` the controller can move to. */
+function itemsIn(root) {
+  return [...root.querySelectorAll(ITEMS)].filter((el) => {
+    if (el.matches(":disabled") || el.closest("[hidden], [inert], .plugin-overlay")) return false;
+    if (!consoleOn() && el.closest(".console-only")) return false;
+    if (!el.checkVisibility({ visibilityProperty: true })) return false;
+    const r = el.getBoundingClientRect();
+    return r.width > 0 && r.height > 0;
+  });
+}
+
+/** The item the controller is on: the focused one, or the frame it marked. */
+function current(items) {
+  const active = document.activeElement;
+  if (items.includes(active)) return active;
+  return padEl && items.includes(padEl) ? padEl : null;
+}
+
+/** Where to start with nothing focused: the page's first item, else the layer's. */
+const firstOf = (items) => items.find((el) => $("view").contains(el)) ?? items[0] ?? null;
+
+function focusItem(el) {
+  if (padEl && padEl !== el) { padEl.classList.remove("pad-focus"); padEl = null; }
+  if (el.localName === "iframe") { // a plugin's frame is passed over, never entered
+    document.activeElement?.blur?.();
+    el.classList.add("pad-focus");
+    padEl = el;
+  } else {
+    el.focus({ preventScroll: true, focusVisible: true });
+  }
+  el.scrollIntoView({ block: "nearest", inline: "nearest" });
+}
+
+// ---------- sliders ----------
+
+function letGo() {
+  grabbed?.classList.remove("pad-grab");
+  grabbed = null;
+}
+
+/** Moves a slider one notch (a fortieth of its range at least), as dragging it would. */
+function nudge(input, sign) {
+  const min = input.min === "" ? 0 : Number(input.min);
+  const max = input.max === "" ? 100 : Number(input.max);
+  const by = Math.max(Number(input.step) || 0, (max - min) / 40);
+  input.value = String(Number(input.value) + sign * by);
+  input.dispatchEvent(new Event("input", { bubbles: true }));
+  input.dispatchEvent(new Event("change", { bubbles: true }));
+}
+
+// ---------- moving ----------
+
+function move(dir) {
+  if (keyboard.keyboardOpen()) { keyboard.keyboardMove(dir); return; }
+  if (grabbed) {
+    const upright = grabbed.classList.contains("vfader");
+    const along = upright ? dir === "up" || dir === "down" : dir === "left" || dir === "right";
+    if (along) { nudge(grabbed, dir === "up" || dir === "right" ? 1 : -1); return; }
+    letGo();
+  }
+  const items = itemsIn(topLayer());
+  const from = current(items);
+  const next = from ? items[pickNext(from.getBoundingClientRect(), items.map((el) => el.getBoundingClientRect()), dir)] : firstOf(items);
+  if (next) focusItem(next);
+}
+
+/** LT / RT: about a screen up or down in the list or grid. */
+function page(dir) {
+  letGo();
+  const items = itemsIn(topLayer());
+  const from = current(items);
+  const next = from ? items[pageTarget(from.getBoundingClientRect(), items.map((el) => el.getBoundingClientRect()), dir, innerHeight)] : firstOf(items);
+  if (next) focusItem(next);
+}
+
+/** The nearest box around `el` that scrolls along this axis, else the page. */
+function scroller(el, axis) {
+  for (let n = el; n && n !== document.body; n = n.parentElement) {
+    const overflow = getComputedStyle(n)[axis === "y" ? "overflowY" : "overflowX"];
+    const room = axis === "y" ? n.scrollHeight > n.clientHeight : n.scrollWidth > n.clientWidth;
+    if (room && (overflow === "auto" || overflow === "scroll")) return n;
+  }
+  return $("view");
+}
+
+/** The right stick: scroll what's around the focus, by how far it's pushed. */
+function scroll(x, y, seconds) {
+  // Every frame while it's pushed, so no list of items: just where the focus is.
+  const active = document.activeElement;
+  const from = active && active !== document.body && topLayer().contains(active) ? active
+    : padEl?.isConnected ? padEl : $("view");
+  for (const [axis, v] of [["x", x], ["y", y]]) {
+    if (!v) continue;
+    const box = scroller(from, axis);
+    const by = (v * SCROLL_SPEED * seconds) / (box.currentCSSZoom || 1); // a zoomed box scrolls in its own pixels
+    box.scrollBy({ [axis === "x" ? "left" : "top"]: by, behavior: "instant" });
+  }
+}
+
+// ---------- buttons ----------
+
+/** The item's ident for coming back to it: its link, else its id and data-* attributes. */
+function ident(el) {
+  const attrs = el.hasAttribute("href") ? [["href", el.getAttribute("href")]]
+    : [...el.attributes].filter((a) => a.name === "id" || a.name.startsWith("data-")).map((a) => [a.name, a.value]);
+  return attrs.length ? el.localName + attrs.map(([n, v]) => `[${n}="${CSS.escape(v)}"]`).join("") : null;
+}
+
+/** A: let go of a slider, take hold of one, type in a field, or click. */
+function activate() {
+  if (grabbed) { letGo(); return; }
+  const el = current(itemsIn(topLayer()));
+  if (!el || el.localName === "iframe") return;
+  if (el.matches("input[type=range]")) {
+    grabbed = el;
+    el.classList.add("pad-grab");
+    return;
+  }
+  if (el.matches(TEXT)) {
+    if (consoleOn()) keyboard.openKeyboard(el);
+    else el.focus();
+    return;
+  }
+  const sel = $("view").contains(el) && ident(el);
+  if (sel) opened.set(pageKey(), { sel, nth: itemsIn($("view")).filter((i) => i.matches(sel)).indexOf(el) });
+  el.click();
+}
+
+/** B: let go, or close the top thing, or go back (not from Home). */
+function back() {
+  if (grabbed) { letGo(); return; }
+  if (keyboard.keyboardOpen()) { keyboard.closeKeyboard(); return; }
+  if (menuOpen()) { closeMenu(true); return; }
+  const dialogs = document.querySelectorAll("dialog[open]");
+  if (dialogs.length) {
+    const d = dialogs[dialogs.length - 1];
+    if (d.requestClose) d.requestClose();
+    else d.close();
+    return;
+  }
+  if (acts.nowPlayingOpen()) { acts.closeNowPlaying(); return; }
+  if (location.hash !== "" && location.hash !== "#/") history.back();
+}
+
+/** X: the focused item's own menu (its ⋯ button, or the one a right-click opens). */
+function itemMenu() {
+  if (menuOpen()) return;
+  const el = current(itemsIn(topLayer()));
+  if (!el) return;
+  const button = el.matches(MENU_BUTTON) ? el : el.querySelector(MENU_BUTTON) ?? el.closest(".track-row")?.querySelector(MENU_BUTTON);
+  if (button) { button.click(); return; }
+  const r = el.getBoundingClientRect();
+  el.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, button: 2,
+    clientX: (r.left + r.right) / 2, clientY: (r.top + r.bottom) / 2 }));
+}
+
+/** Y: the Search page, typing in its box. */
+function search() {
+  const type = () => {
+    const input = $("search-input");
+    if (!input) return;
+    if (consoleOn()) keyboard.openKeyboard(input);
+    else input.focus();
+  };
+  if (pageKey() === "#/search") { type(); return; }
+  afterRender = { key: "#/search", run: type };
+  location.hash = "#/search";
+}
+
+function button(name) {
+  if (keyboard.keyboardOpen() && ["x", "y", "start", "lb", "rb"].includes(name) && keyboard.keyboardButton(name)) return;
+  const { transport } = acts;
+  if (name === "a") activate();
+  else if (name === "b") back();
+  else if (name === "x") itemMenu();
+  else if (name === "y") search();
+  else if (name === "start") transport.toggle();
+  else if (name === "select") (acts.nowPlayingOpen() ? acts.closeNowPlaying() : acts.openNowPlaying());
+  else if (name === "lb") transport.prev();
+  else if (name === "rb") transport.next();
+  else if (name === "lt") page("up");
+  else if (name === "rt") page("down");
+}
+
+function act(action, seconds) {
+  const { transport, player } = acts;
+  if (action.type === "move") move(action.dir);
+  else if (action.type === "button") button(action.name);
+  else if (action.type === "scroll") scroll(action.x, action.y, seconds);
+  else if (action.type === "seek") transport.seek(transport.position + action.dir * (Number(settings.get("seekStep")) || 10));
+  else if (action.type === "volume") {
+    const v = Math.min(1, Math.max(0, player.volume + action.dir * VOLUME_STEP));
+    player.setVolume(Math.round(v * 100) / 100);
+    acts.syncVolume();
+  }
+}
+
+// ---------- a page drawn ----------
+
+let lastKey = null;
+function rendered(e) {
+  letGo();
+  const key = e.detail?.key;
+  const redraw = key === lastKey;
+  lastKey = key;
+  if (afterRender) {
+    const { key: want, run } = afterRender;
+    if (key === want) { afterRender = null; run(); return; }
+    if (pageKey() !== want) afterRender = null; // gone somewhere else meanwhile
+  }
+  if (!consoleOn() || keyboard.keyboardOpen()) return;
+  // The same page drawn again (a song changed on Home): the focus stays where it is outside it.
+  const active = document.activeElement;
+  if (redraw && active && active !== document.body && !$("view").contains(active)) return;
+  const items = itemsIn($("view"));
+  const back = opened.get(key);
+  const matches = back ? items.filter((el) => el.matches(back.sel)) : [];
+  const el = matches[back?.nth] ?? matches[0] ?? items[0];
+  if (el) focusItem(el);
+}
+
+// ---------- polling ----------
+
+/** Start reading the controller. Returns a function that stops it. */
+export function mountGamepad(actions) {
+  acts = actions;
+  let reader = createPadReader();
+  let raf = 0;
+  let last = 0;
+
+  const pad = () => {
+    for (const p of navigator.getGamepads?.() ?? []) if (p) return p;
+    return null;
+  };
+
+  function frame(now) {
+    raf = 0;
+    const p = pad();
+    if (!p || document.visibilityState !== "visible") return; // stops; a connect or the page showing again restarts it
+    raf = requestAnimationFrame(frame); // first, so an action that throws doesn't stop the controller
+    const seconds = last ? Math.min(0.1, (now - last) / 1000) : 0;
+    last = now;
+    const dpadMoves = keyboard.keyboardOpen() || menuOpen() || !!document.querySelector("dialog[open]");
+    const { actions: todo, used } = reader.step(p, now, { moveWith: settings.get("padMove"), dpadMoves });
+    if (used) { markPad(now); setConsole(true); }
+    for (const action of todo) act(action, seconds);
+  }
+
+  function start() {
+    if (raf || document.visibilityState !== "visible" || !pad()) return;
+    last = 0;
+    raf = requestAnimationFrame(frame);
+  }
+  const disconnected = () => { reader = createPadReader(); }; // a fresh one: nothing held
+  // Something else took the focus (the mouse, the app): the frame mark goes.
+  const focused = (e) => {
+    if (padEl && e.target !== padEl) { padEl.classList.remove("pad-focus"); padEl = null; }
+  };
+
+  addEventListener("gamepadconnected", start);
+  addEventListener("gamepaddisconnected", disconnected);
+  document.addEventListener("visibilitychange", start);
+  addEventListener("shelf:rendered", rendered);
+  document.addEventListener("focusin", focused);
+  start();
+  return () => {
+    removeEventListener("gamepadconnected", start);
+    removeEventListener("gamepaddisconnected", disconnected);
+    document.removeEventListener("visibilitychange", start);
+    removeEventListener("shelf:rendered", rendered);
+    document.removeEventListener("focusin", focused);
+    cancelAnimationFrame(raf);
+    raf = 0;
+    letGo();
+  };
+}

@@ -2861,5 +2861,8 @@ body.console .menu-layer, body.console dialog, body.console .toast, body.console
 /* track rows keep Favourite and the menu; the rest is in the menu */
 body.console .track-row .row-actions .desk { display: none; }
 
+/* the top bar and its search are hidden: the Search page shows its own box (Y goes there) */
+body.console .search-page .search-box { display: block; }
+
 /* where the controller is: the usual ring, thicker (.pad-focus marks a plugin's frame) */
 body.console :focus-visible:not(.view), body.console .pad-focus { outline: 3px solid var(--cobalt); outline-offset: 2px; }

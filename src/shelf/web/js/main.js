@@ -41,6 +41,7 @@ import { podcastsView, podcastView, yourEpisodesView } from "./podcasts.js";
 import { offline } from "./offline.js";
 import { claimHandoff, moveToSecure } from "./secure.js";
 import { consoleSettingsView, mountConsole } from "./console.js";
+import { mountGamepad } from "./gamepad.js";
 
 const $ = (id) => document.getElementById(id);
 const view = $("view");
@@ -1707,6 +1708,13 @@ document.addEventListener("keydown", (e) => {
     if ($("top-search").offsetParent) $("top-search").focus();
     else location.hash = "#/search";
   }
+});
+
+// A game controller works the page and the player (gamepad.js).
+mountGamepad({
+  transport, player, syncVolume, openNowPlaying,
+  closeNowPlaying: () => closeNowPlaying(),
+  nowPlayingOpen: () => !$("nowplaying").hidden,
 });
 
 matchMedia("(prefers-color-scheme: dark)").addEventListener("change", () => { syncPlayer(); render(); });

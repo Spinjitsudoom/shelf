@@ -1,5 +1,6 @@
 """Console mode in a real browser (headless Chromium): the class and its rail, when it switches
-on and off, the Controller settings page. A stand-in controller is put in every page before it
+on and off, the Controller settings page, and the controller working the page (moving the focus,
+A/B/X/Y, the player buttons, sliders). A stand-in controller is put in every page before it
 loads (navigator.getGamepads gives window.__pad; __press, __release and __stick work it).
 
 Run it by name (it isn't part of the normal suite):
@@ -33,7 +34,8 @@ PAD_STUB = """(() => {
     id: "Test pad (STANDARD GAMEPAD)", index: 0, connected: true, mapping: "standard", timestamp: 0,
     buttons: Array.from({ length: 17 }, button), axes: [0, 0, 0, 0],
   };
-  Object.defineProperty(navigator, "getGamepads", { value: () => [window.__pad], configurable: true });
+  window.__polls = 0; // how often the app has read it
+  Object.defineProperty(navigator, "getGamepads", { value: () => { window.__polls++; return [window.__pad]; }, configurable: true });
   let announced = false;
   const touched = () => {
     pad.timestamp = performance.now();
@@ -51,6 +53,15 @@ PAD_STUB = """(() => {
 # Each drawn page says so: the checks wait for it.
 RENDERED = """addEventListener("shelf:rendered", (e) => { window.__rendered = e.detail.key; });"""
 
+# Script errors the page didn't catch.
+ERRORS = """window.__errors = [];
+addEventListener("error", (e) => { window.__errors.push(String(e.message)); });
+addEventListener("unhandledrejection", (e) => { window.__errors.push(String(e.reason)); });"""
+
+# The stand-in controller's buttons (standard mapping) and stick axes.
+A, B, X, Y, LB, RB, LT, RT, SELECT, START, UP, DOWN, LEFT, RIGHT = 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 12, 13, 14, 15
+LEFT_X, LEFT_Y = 0, 1
+
 CONSOLE = "import('/js/console.js')"
 IS_ON = "document.body.classList.contains('console')"
 
@@ -66,6 +77,7 @@ def shelf():
         b.send("Network.setCookie", {"name": "shelf_session", "value": token, "url": server.base + "/"}, session=b.page)
         b.send("Page.addScriptToEvaluateOnNewDocument", {"source": PAD_STUB}, session=b.page)
         b.send("Page.addScriptToEvaluateOnNewDocument", {"source": RENDERED}, session=b.page)
+        b.send("Page.addScriptToEvaluateOnNewDocument", {"source": ERRORS}, session=b.page)
         yield server, b
     finally:
         if browser:
@@ -166,8 +178,10 @@ def test_doubled_click_ignored(shelf):
 
 def test_untouched_pad_stays_normal(shelf):
     b = open_app(shelf)
-    assert b.eval("navigator.getGamepads()[0].connected")
+    assert b.eval("window.__pad.connected")
+    polls = b.eval("window.__polls")
     b.pump(1)
+    assert b.eval("window.__polls") > polls + 10, "the app isn't reading the controller"
     assert not b.eval(IS_ON)
 
 
@@ -221,6 +235,185 @@ def test_track_menu_bigger_in_console(shelf):
 def test_start_in_console(shelf):
     b = open_app(shelf, settings={"consoleStart": True})
     assert b.eval(IS_ON)
+
+
+# ---------- the controller working the page (gamepad.js) ----------
+
+def tap(b, button):
+    """Press and let go of a controller button, a few frames each."""
+    b.eval(f"__press({button})")
+    b.pump(0.12)
+    b.eval(f"__release({button})")
+    b.pump(0.12)
+
+
+def push(b, axis, value):
+    """Push a stick past its dead zone for a moment (one move: the first repeat is 400 ms later)."""
+    b.eval(f"__stick({axis}, {value})")
+    b.pump(0.12)
+    b.eval(f"__stick({axis}, 0)")
+    b.pump(0.12)
+
+
+def go(b, hash):
+    """Move to `hash` inside the app (so there's a page to go back to) and wait for it to draw."""
+    b.eval(f"location.hash = {json.dumps(hash)}")
+    b.wait(f"{hash} drawn", lambda: b.eval(f"window.__rendered === {json.dumps(hash)}"))
+
+
+def focus(b, selector):
+    b.eval(f"document.querySelector({json.dumps(selector)}).focus()")
+    assert b.eval(f"document.activeElement === document.querySelector({json.dumps(selector)})"), selector
+
+
+def active_box(b):
+    return b.eval("(() => { const r = document.activeElement.getBoundingClientRect(); "
+                  "return { x: (r.left + r.right) / 2, y: (r.top + r.bottom) / 2 }; })()")
+
+
+def load_song(b):
+    """A song becomes the current one without playing (a script's click can't start sound). An
+    earlier check's song may stay the current one: any will do."""
+    b.eval("document.querySelector('#view .track-row').click()")
+    b.wait("a current song", lambda: b.eval("document.getElementById('player-title').textContent !== 'Nothing playing'"))
+
+
+def quiet(b):
+    b.eval("document.querySelectorAll('audio, video').forEach((m) => m.pause()), true")
+
+
+ACTIVE_IS = "document.activeElement === document.querySelector({})"
+CARD = "#view .card-art a[href='#/album/1']"
+ROW = "#view .track-row"
+
+
+def test_press_turns_console_on(shelf):
+    b = open_app(shelf)
+    assert not b.eval(IS_ON)
+    b.eval(f"__press({A})")
+    b.wait("console mode on after a press", lambda: b.eval(IS_ON), 3)
+    b.eval(f"__release({A})")
+
+
+def test_stick_moves_focus(shelf):
+    b = open_app(shelf)
+    set_console(b, True)
+    focus(b, CARD)
+    before = active_box(b)
+    push(b, LEFT_X, 1)
+    b.wait("the focus to move", lambda: not b.eval(ACTIVE_IS.format(json.dumps(CARD))), 3)
+    after = active_box(b)
+    print("\nfocus moved right:", before, "->", after, b.eval("document.activeElement.outerHTML.slice(0, 80)"))
+    assert after["x"] > before["x"], (before, after)
+
+
+def test_a_opens_album(shelf):
+    b = open_app(shelf)
+    set_console(b, True)
+    focus(b, CARD)
+    tap(b, A)
+    b.wait("the album page", lambda: b.eval("window.__rendered === '#/album/1'"), 5)
+    assert b.eval("location.hash") == "#/album/1"
+    tap(b, B)
+    b.wait("back on Home", lambda: b.eval("window.__rendered === '#/'"), 5)
+    b.wait("the same card focused", lambda: b.eval(ACTIVE_IS.format(json.dumps(CARD))), 3)
+
+
+def test_b_closes_layers(shelf):
+    b = open_app(shelf, "#/album/1")
+    load_song(b)
+    set_console(b, True)
+    focus(b, ROW)
+    tap(b, X)
+    b.wait("the song's menu", lambda: visible(b, "#menu-layer .menu"), 3)
+    tap(b, B)
+    b.wait("the menu closed", lambda: b.eval("document.getElementById('menu-layer').hidden"), 3)
+    assert b.eval(ACTIVE_IS.format(json.dumps(ROW))), "the focus didn't go back to the row"
+    tap(b, SELECT)
+    b.wait("Now Playing open", lambda: b.eval("!document.getElementById('nowplaying').hidden"), 3)
+    b.pump(0.5)  # its opening animation
+    tap(b, B)
+    b.wait("Now Playing closed", lambda: b.eval("document.getElementById('nowplaying').hidden"), 3)
+    assert b.eval("location.hash") == "#/album/1", "B went back instead of closing Now Playing"
+
+
+def test_player_buttons(shelf):
+    b = open_app(shelf, "#/album/1")
+    b.eval("(() => { const v = document.getElementById('volume'); v.value = '0.5'; "
+           "v.dispatchEvent(new Event('input', { bubbles: true })); })()")
+    # A real click plays the first song (sound needs one); the controller takes it from there.
+    box = b.eval("(() => { const r = document.querySelector('#view .track-row .t-main').getBoundingClientRect(); "
+                 "return [r.left + 10, r.top + r.height / 2]; })()")
+    click(b, *box)
+    label = "document.getElementById('btn-play').getAttribute('aria-label')"
+    title = "document.getElementById('player-title').textContent"
+    b.wait("the first song playing", lambda: b.eval(f"{label} === 'Pause'"), 5)
+    try:
+        tap(b, START)
+        b.wait("paused by Start", lambda: b.eval(f"{label} === 'Play'"), 3)
+        assert b.eval(title) == "Opening"
+        tap(b, RB)
+        b.wait("the next song", lambda: b.eval(f"{title} === 'Closer'"), 3)
+        tap(b, UP)
+        b.wait("the volume up 5 %", lambda: b.eval("document.getElementById('volume').value === '0.55'"), 3)
+    finally:
+        quiet(b)
+
+
+def test_y_goes_to_search(shelf):
+    b = open_app(shelf)
+    tap(b, Y)
+    b.wait("the Search page", lambda: b.eval("window.__rendered === '#/search'"), 5)
+    assert b.eval(IS_ON)
+    assert visible(b, "#search-input"), "no search box to type in (the top bar's is hidden in console mode)"
+
+
+def test_grab_released_on_b(shelf):
+    b = open_app(shelf)
+    go(b, "#/mixer")
+    set_console(b, True)
+    focus(b, "#view .vfader")
+    start = b.eval("Number(document.querySelector('#view .vfader').value)")
+    tap(b, A)
+    assert b.eval("document.querySelector('#view .vfader').classList.contains('pad-grab')"), "A didn't grab the fader"
+    push(b, LEFT_Y, -1)  # up
+    raised = b.eval("Number(document.querySelector('#view .vfader').value)")
+    assert raised > start, (start, raised)
+    tap(b, B)
+    assert not b.eval("!!document.querySelector('.pad-grab')"), "B didn't let go"
+    b.pump(0.5)
+    assert b.eval("location.hash") == "#/mixer", "B went back instead of letting go"
+    assert b.eval("Number(document.querySelector('#view .vfader').value)") == raised
+
+
+def test_empty_page_b_goes_back(shelf):
+    b = open_app(shelf)
+    go(b, "#/downloads")
+    set_console(b, True)
+    for axis, value in ((LEFT_X, 1), (LEFT_X, -1), (LEFT_Y, 1), (LEFT_Y, -1)):
+        push(b, axis, value)
+    tap(b, B)
+    b.wait("back on Home", lambda: b.eval("location.hash") == "#/", 3)
+    assert b.eval("window.__errors") == []
+
+
+def test_swap_roles(shelf):
+    b = open_app(shelf, "#/album/1", settings={"padMove": "dpad"})
+    load_song(b)
+    # Every seek the player makes, by the value it sets.
+    b.eval("(() => { const d = Object.getOwnPropertyDescriptor(HTMLMediaElement.prototype, 'currentTime'); window.__seeks = []; "
+           "Object.defineProperty(HTMLMediaElement.prototype, 'currentTime', { configurable: true, get: d.get, "
+           "set(v) { window.__seeks.push(v); d.set.call(this, v); } }); })()")
+    set_console(b, True)
+    focus(b, ROW)
+    tap(b, RIGHT)
+    b.wait("the D-pad to move the focus", lambda: not b.eval(ACTIVE_IS.format(json.dumps(ROW))), 3)
+    assert b.eval("window.__seeks") == [], "the D-pad seeked"
+    moved_to = b.eval("document.activeElement.outerHTML.slice(0, 80)")
+    push(b, LEFT_X, 1)
+    b.wait("the stick to seek", lambda: b.eval("window.__seeks.some((v) => v >= 1)"), 3)
+    assert b.eval("document.activeElement.outerHTML.slice(0, 80)") == moved_to, "the stick moved the focus too"
+    quiet(b)
 
 
 if __name__ == "__main__":
