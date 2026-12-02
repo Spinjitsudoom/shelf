@@ -13,7 +13,9 @@ A play in a private session:
 - **counts for the listener:** play counts (artist pages, albums), their Recently played / history,
   Home, Your listening and Wrapped, mixes and recommendations (skips in a private session count for
   suggestions too);
-- **is hidden from everyone else:** Friend activity, the listener's profile (top songs/artists),
+- **adds to anonymous totals everyone sees:** artist and album play counts are everyone's plays
+  added up, and private plays are in them (owner, 2026-12-03); nothing there says who played;
+- **is hidden from everyone else as yours:** Friend activity, the listener's profile (top songs/artists),
   Blends with other people, and any other place one person sees another's listening;
 - **doesn't leave the server:** not sent to Last.fm / ListenBrainz, not sent to webhooks, not passed
   to plugins' `played` events that could publish it.
