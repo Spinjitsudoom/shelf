@@ -63,7 +63,10 @@ const q = new URLSearchParams(location.search);
 const plugin = q.get("plugin") || "";
 const page = q.get("page") || "index.html";
 const slot = ["page", "overlay", "panel"].includes(q.get("slot")) ? q.get("slot") : "page";
-const kind = q.get("kind") || null; // a panel's kind, when the app says it
+const kind = q.get("kind"); // a panel's kind, when the app says it
+const KINDS = ["album", "playlist", "artist", "now_playing"];
+const ID = /^[a-z0-9][a-z0-9-]{0,62}$/; // a plugin id (shelf.plugins.manifest.ID)
+const fits = ID.test(plugin) && (kind === null || (slot === "panel" && KINDS.includes(kind)));
 let item = null;
 try {
   const v = JSON.parse(q.get("item") || "null");
@@ -91,7 +94,7 @@ function paint(theme) {
   }
 }
 
-if (!window.ShelfHost || !plugin) {
+if (!window.ShelfHost || !fits) {
   document.body.dataset.slot = "page";
   note("Open this in the Shelf app: it's where Shelf shows a plugin's page.");
 } else {
@@ -104,7 +107,10 @@ if (!window.ShelfHost || !plugin) {
       if (mounted && e.source && e.source === mounted.frame?.contentWindow && e.data === "shelf:overlay-done") close();
     });
   }
-  mountPluginFrame(box, { plugin, page, slot, item, kind, adapter, onClose: slot === "overlay" ? close : null })
+  // An overlay takes no taps (they go to the app underneath), so it gets no approval bar: a call it
+  // lacks the permission for is refused at once.
+  mountPluginFrame(box, { plugin, page, slot, item, kind, adapter, ask: slot !== "overlay",
+                          onClose: slot === "overlay" ? close : null })
     .then((m) => { mounted = m; }, (err) => { if (slot === "overlay") close(); else note(err.message); });
 }
 </script>

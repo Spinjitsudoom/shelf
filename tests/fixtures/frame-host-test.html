@@ -14,6 +14,8 @@
   const stub = window.__stub = {
     calls: [],
     fail: {},
+    // what the app answers today; anything else gets "not in this Shelf", as from the app
+    known: ["play", "queue", "control", "open", "message", "close", "resize", "openLink", "nowPlaying"],
     theme: { dark: false, colors: { tray: "#f4f1ea", sleeve: "#ffffff", ink: "#1b1b1b", ink2: "#5f5f5f",
                                     rule: "#dddddd", accent: "#2b50d8", accent_ink: "#ffffff" } },
     now: { song: null, playing: false, position: 0, from: null, device: "Test phone" },
@@ -27,6 +29,7 @@
       const m = JSON.parse(text);
       stub.calls.push(m);
       if (m.call === "hello") { stub.send({ id: m.id, ok: true, value: null }); stub.emit("theme", stub.theme); return; }
+      if (!stub.known.includes(m.call)) { stub.send({ id: m.id, ok: false, error: "not in this Shelf" }); return; }
       if (stub.fail[m.call]) { stub.send({ id: m.id, ok: false, error: stub.fail[m.call] }); return; }
       stub.send({ id: m.id, ok: true, value: m.call === "nowPlaying" ? stub.now : null });
     },

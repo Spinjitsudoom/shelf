@@ -143,7 +143,8 @@ const REMOUNTS = 2; // a full page that keeps leaving is shown again at most thi
  * Show one of a plugin's pages, sealed, in `container`, and answer its bridge calls.
  * slot: "page" (a full page), "overlay" (over the app) or "panel" (on an album, playlist, artist or
  * Now Playing; `item` is what it's on and `kind` its kind). `onClose` runs on shelf.close() (and when
- * an overlay's page leaves Shelf); `onResize(px)` after a panel's height changes.
+ * an overlay's page leaves Shelf); `onResize(px)` after a panel's height changes. `ask: false` shows
+ * no approval bar (somewhere the person can't tap it): a call it lacks the permission for is refused.
  * Resolves to {frame, destroy}; `frame` is the one showing now. Rejects when the plugin isn't on for
  * the person (or the page doesn't exist).
  *
@@ -181,7 +182,7 @@ export async function mountPluginFrame(container, options = {}) {
 }
 
 async function mountOnce(container, { plugin, page = "index.html", slot = "page", item = null, kind = null,
-                                      adapter = defaultAdapter, onClose = null, onResize = null } = {}, gone, stable) {
+                                      adapter = defaultAdapter, onClose = null, onResize = null, ask = true } = {}, gone, stable) {
   const frameInfo = () => apiJson("GET", `plugin-frames/${enc(plugin)}?page=${enc(page)}`);
   // The person's name and the app's colours, asked for alongside the frame's own details.
   const base = Promise.resolve().then(() => adapter?.context?.()).then((b) => b || {}, () => ({}));
@@ -289,7 +290,7 @@ async function mountOnce(container, { plugin, page = "index.html", slot = "page"
   }
 
   function approval(name) {
-    if (declined.has(name) || !missing.some((m) => m.name === name)) return Promise.reject(new Error(refusal(plugin, name)));
+    if (!ask || declined.has(name) || !missing.some((m) => m.name === name)) return Promise.reject(new Error(refusal(plugin, name)));
     return new Promise((resolve, reject) => {
       if (!pending.has(name)) pending.set(name, []);
       pending.get(name).push({ resolve, reject });
@@ -676,6 +677,7 @@ function askAllow(plugin, needs) {
 export function androidAdapter(host = window.ShelfHost) {
   if (!host || typeof host.postMessage !== "function") throw new Error("This page is for the Shelf app");
   let nextId = 1, closed = false, me = null, theme = null, gotTheme;
+  const CLOSE_RETRY = 1000; // ms before asking the app to close again, once, when it didn't take
   const firstTheme = new Promise((r) => { gotTheme = r; });
   const waiting = new Map(); // id -> {resolve, reject, timer}
   const listeners = new Set();
@@ -716,6 +718,17 @@ export function androidAdapter(host = window.ShelfHost) {
 
   quietly(ask("hello", undefined, 0)); // first, so the app can answer and send events (it sends theme next)
 
+  // Once, however it's asked for; when the app refuses, once more a moment later, and after that a
+  // later close may try again.
+  function close(retry = true) {
+    if (closed) return;
+    closed = true;
+    ask("close").catch(() => {
+      closed = false;
+      if (retry) setTimeout(() => close(false), CLOSE_RETRY);
+    });
+  }
+
   return {
     play: (ids, { start = 0, shuffle = false } = {}) => ask("play", { ids, start, shuffle }),
     queue: (ids, { next = false } = {}) => ask("queue", { ids, next }),
@@ -723,15 +736,13 @@ export function androidAdapter(host = window.ShelfHost) {
     nowPlaying: () => ask("nowPlaying"),
     open: (t) => ask("open", t.page != null ? { page: t.page } : t),
     message(text) { if (String(text).trim()) quietly(ask("message", { text: String(text) })); },
-    close() { // once: the app takes the page away
-      if (closed) return;
-      closed = true;
-      quietly(ask("close"));
-    },
+    close: () => close(),
     resize(px) { quietly(ask("resize", { px })); },
     // The app asks the person ("Open <host>?") and opens it; it doesn't say what they answered.
     openLink: (url) => ask("openLink", { url }).then(() => true),
     confirm: askAllow,
+    // The app's own likes or playlists changed under it (an app without this call answers "not in this Shelf").
+    refresh(what) { if (what === "likes" || what === "playlists") quietly(ask("refresh", { what })); },
     async context() {
       me ??= apiJson("GET", "session").then((s) => (s?.user ? { name: s.user.username } : null), () => null);
       const t = theme ?? await Promise.race([firstTheme, new Promise((r) => setTimeout(() => r(null), 1000))]);

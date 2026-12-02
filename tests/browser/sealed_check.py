@@ -21,6 +21,7 @@ import subprocess
 import tempfile
 import threading
 import time
+import urllib.parse
 import urllib.request
 from pathlib import Path
 
@@ -623,8 +624,10 @@ def frame_host(b, server):
     calls = lambda: b.eval("__stub.calls")
     stub = lambda what: b.eval(f"__stub.{what}")
 
-    def host(page, slot="page"):
-        b.send("Page.navigate", {"url": f"{server.base}/frame-host-test.html?plugin=sealer&page={page}&slot={slot}"}, session=b.page)
+    closes = lambda: [c for c in calls() if c["call"] == "close"]
+
+    def host(page, slot="page", extra=""):
+        b.send("Page.navigate", {"url": f"{server.base}/frame-host-test.html?plugin=sealer&page={page}&slot={slot}{extra}"}, session=b.page)
         b.wait("the frame host page", lambda: b.eval("!!window.__stub && document.readyState === 'complete' && !!document.querySelector('iframe')"))
 
     # In a browser, with no app around it, it only says where it belongs.
@@ -632,6 +635,16 @@ def frame_host(b, server):
     b.wait("plugin-frame.html's note for browsers", lambda: b.eval(
         "document.readyState === 'complete' && document.body.textContent.includes('Open this in the Shelf app') "
         "&& !document.querySelector('iframe')"))
+
+    # With the app around it, but an address that isn't one: a plugin id that isn't one, or a kind
+    # that isn't a panel's. Only the note, no frame, and not a word to the app.
+    for query in ("plugin=..%2Fsealer&page=probe.html&slot=page", "plugin=Sealer&page=probe.html&slot=page",
+                  "plugin=sealer&page=probe.html&slot=page&kind=album", "plugin=sealer&page=probe.html&slot=panel&kind=home"):
+        b.send("Page.navigate", {"url": f"{server.base}/frame-host-test.html?{query}"}, session=b.page)
+        b.wait(f"the note for {query}", lambda: b.eval(
+            "!!window.__stub && document.body.textContent.includes('Open this in the Shelf app')"))
+        b.pump(0.3)
+        assert b.eval("!document.querySelector('iframe') && __stub.calls.length === 0"), query
 
     # Without playback: bridge.js refuses play before it reaches the app. Everything else works,
     # the page's own routes, store and covers through the host page's own requests, as on the web.
@@ -679,6 +692,9 @@ def frame_host(b, server):
         json.loads(b.in_frame("/plugins/sealer/", "document.title") or "{}")))
     assert liked["like"]["ok"] and liked["likeAfter"] is True, liked
     assert server.log.grants[grants:] == [{"approve": ["my_music"]}], server.log.grants
+    # The app hears its likes changed (an app without that call says "not in this Shelf", unnoticed).
+    b.wait("refresh to reach the app", lambda: [c for c in calls() if c["call"] == "refresh"])
+    assert [c["args"] for c in calls() if c["call"] == "refresh"] == [{"what": "likes"}], calls()
 
     # The app's errors reach the page's promise word for word.
     for call, js, error in (("play", "shelf.play([1, 2], {start: 1})", "none of those songs are in this library"),
@@ -710,8 +726,41 @@ def frame_host(b, server):
     assert len([c for c in calls() if c["call"] == "close"]) == 1, calls()
     host("other.html", "overlay")
     b.wait("other.html", lambda: (b.in_frame("/other.html", "document.title") or "").startswith("other:"))
-    b.in_frame("/other.html", "parent.postMessage('shelf:overlay-done', '*'), true")
-    b.wait("overlay-done to reach the app as close", lambda: [c for c in calls() if c["call"] == "close"])
+    done = lambda: b.in_frame("/other.html", "parent.postMessage('shelf:overlay-done', '*'), true")
+    b.eval("__stub.fail.close = 'failed'")  # the app refuses: asked once more a second later, then left
+    done()
+    b.wait("close to be asked again", lambda: len(closes()) == 2, 5)
+    b.pump(1.5)
+    assert len(closes()) == 2, closes()
+    b.eval("delete __stub.fail.close")
+    done()  # a later close tries again, and once it's taken, no more
+    b.wait("overlay-done to reach the app as close", lambda: len(closes()) == 3, 5)
+    done()
+    b.pump(0.5)
+    assert len(closes()) == 3, closes()
+
+    # An overlay has no approval bar (the person can't tap it there): a call it lacks the
+    # permission for is refused at once, with the usual words.
+    server.host.state.grant("sealer", 1, ["history", "playback"])
+    grants = len(server.log.grants)
+    b.pump(1.2)
+    host("probe.html", "overlay")
+    probe_results(b)
+    r = b.wait("like() refused in the overlay", lambda: (lambda r: r if "like" in r else None)(
+        json.loads(b.in_frame("/plugins/sealer/", "document.title") or "{}")), 10)
+    assert r["like"] == {"ok": False, "error": 'sealer needs the "my_music" permission: add it to plugin.toml', "type": "Error"}, r["like"]
+    assert r["likeAfter"] is False and r["play"] == {"ok": True, "value": None}, r
+    assert b.eval("!document.querySelector('.plugin-approve')")
+    assert len(server.log.grants) == grants
+
+    # A panel: its kind and item reach the page, and its height goes to the app.
+    b.pump(1.2)
+    host("probe.html", "panel", "&kind=album&item=" + urllib.parse.quote('{"id":1}'))
+    r = probe_results(b)
+    ctx = r["context"]["value"]
+    assert (ctx["slot"], ctx["kind"], ctx["item"]) == ("panel", "album", {"id": 1}), ctx
+    sizes = b.wait("the panel's height to reach the app", lambda: [c["args"] for c in calls() if c["call"] == "resize"])
+    assert all(set(a) == {"px"} and a["px"] > 0 for a in sizes), sizes
 
 
 def raw_call(b, url_part, call, id):
