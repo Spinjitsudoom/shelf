@@ -1,0 +1,92 @@
+// Turns controller snapshots into actions, with hold-to-repeat.
+// Pure: no DOM, no Gamepad polling; tested by tests/js/padmap.test.mjs.
+
+// Standard Gamepad API mapping. Left stick is axes 0/1, right stick 2/3.
+export const BUTTON = { A: 0, B: 1, X: 2, Y: 3, LB: 4, RB: 5, LT: 6, RT: 7, SELECT: 8, START: 9, UP: 12, DOWN: 13, LEFT: 14, RIGHT: 15 };
+
+const NAMED = ["A", "B", "X", "Y", "LB", "RB", "LT", "RT", "START", "SELECT"];
+
+const isDown = (b) => !!b && (b.pressed || b.value > 0.5);
+
+// The direction a stick points (its dominant axis past the dead zone), or null.
+function stickDir(x, y, deadZone) {
+  if (Math.max(Math.abs(x), Math.abs(y)) <= deadZone) return null;
+  if (Math.abs(x) >= Math.abs(y)) return x > 0 ? "right" : "left";
+  return y > 0 ? "down" : "up";
+}
+
+// Seek and volume actions for a direction (up is louder).
+function seekOrVolume(dir) {
+  if (dir === "left" || dir === "right") return { type: "seek", dir: dir === "right" ? 1 : -1 };
+  return { type: "volume", dir: dir === "up" ? 1 : -1 };
+}
+
+const moveAction = (dir) => ({ type: "move", dir });
+
+export function createPadReader({ deadZone = 0.5, scrollDeadZone = 0.2, firstRepeat = 400, repeat = 120 } = {}) {
+  let down = new Set();      // buttons held last step
+  let holds = new Map();     // repeating action key -> { action, next } (next = when it fires again)
+
+  function step(pad, now, { moveWith = "stick", dpadMoves = false } = {}) {
+    const buttons = pad.buttons || [];
+    const axes = pad.axes || [];
+    const actions = [];
+    let used = false;
+
+    // Plain buttons: press edge only.
+    const nowDown = new Set();
+    buttons.forEach((b, i) => { if (isDown(b)) nowDown.add(i); });
+    for (const name of NAMED) {
+      const i = BUTTON[name];
+      if (nowDown.has(i) && !down.has(i)) {
+        actions.push({ type: "button", name: name.toLowerCase() });
+        used = true;
+      }
+    }
+    for (const i of [BUTTON.UP, BUTTON.DOWN, BUTTON.LEFT, BUTTON.RIGHT]) {
+      if (nowDown.has(i) && !down.has(i)) used = true;
+    }
+    down = nowDown;
+
+    // Repeating actions wanted this step, keyed so a held one keeps its timer.
+    const wanted = new Map();
+    const want = (action) => wanted.set(JSON.stringify(action), action);
+    const padDir = nowDown.has(BUTTON.UP) ? "up" : nowDown.has(BUTTON.DOWN) ? "down"
+      : nowDown.has(BUTTON.LEFT) ? "left" : nowDown.has(BUTTON.RIGHT) ? "right" : null;
+    const leftDir = stickDir(axes[0] || 0, axes[1] || 0, deadZone);
+    const stickMoves = dpadMoves || moveWith === "stick";
+    const padMoves = dpadMoves || moveWith === "dpad";
+    if (leftDir) {
+      used = true;
+      want(stickMoves ? moveAction(leftDir) : seekOrVolume(leftDir));
+    }
+    if (padDir) want(padMoves ? moveAction(padDir) : seekOrVolume(padDir));
+
+    const rightDir = stickDir(axes[2] || 0, axes[3] || 0, deadZone);
+    if (rightDir) used = true;
+
+    const next = new Map();
+    for (const [key, action] of wanted) {
+      const held = holds.get(key);
+      if (!held) {
+        actions.push(action);
+        next.set(key, { next: now + firstRepeat });
+      } else if (now >= held.next) {
+        actions.push(action);
+        next.set(key, { next: held.next + repeat > now ? held.next + repeat : now + repeat });
+      } else {
+        next.set(key, held);
+      }
+    }
+    holds = next;
+
+    // Right stick scrolls on every step while it is out of its small dead zone.
+    const sx = Math.abs(axes[2] || 0) < scrollDeadZone ? 0 : axes[2];
+    const sy = Math.abs(axes[3] || 0) < scrollDeadZone ? 0 : axes[3];
+    if (sx || sy) actions.push({ type: "scroll", x: sx, y: sy });
+
+    return { actions, used };
+  }
+
+  return { step };
+}
