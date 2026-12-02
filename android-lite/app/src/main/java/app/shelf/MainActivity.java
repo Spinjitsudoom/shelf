@@ -61,9 +61,9 @@ public class MainActivity extends Activity {
      * afresh for each page load and handed to the main frame alone (evaluateJavascript runs there;
      * a sealed, opaque-origin frame can't read the main frame's window).
      */
-    private static String token = "";
+    private static volatile String token = "";
     /** A server from before the token (no shelf-android-token meta tag): its pages use the old calls. */
-    private static boolean oldServer = false;
+    private static volatile boolean oldServer = false;
 
     private FrameLayout root;
     private View fullscreen;
@@ -448,10 +448,11 @@ public class MainActivity extends Activity {
             token = t;
             view.evaluateJavascript("(function () { window.shelfAndroidToken = " + JSONObject.quote(t) + ";"
                 + " var knows = !!document.querySelector('meta[name=\"shelf-android-token\"]');"
-                + " if (knows && window.shelfNative && window.shelfNative.resend) window.shelfNative.resend();"
+                + " try { if (knows && window.shelfNative && window.shelfNative.resend) window.shelfNative.resend(); } catch (e) { }"
                 + " return knows; })()", new android.webkit.ValueCallback<String>() {
                     public void onReceiveValue(String knows) {
-                        if (t.equals(token)) oldServer = !"true".equals(knows);
+                        // Only a plain "false" (no meta tag) is an older server; anything unexpected counts as new.
+                        if (t.equals(token)) oldServer = "false".equals(knows);
                     }
                 });
         }

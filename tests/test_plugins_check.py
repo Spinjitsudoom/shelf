@@ -204,7 +204,7 @@ def test_page_navigation_fails(tmp_path):
            'location.assign("https://x.example")', "document.location.replace(u)", 'window.open("https://x.example")',
            "top.location.href = u", "parent.location = u", "location.search = '?leak=1'",
            "document.location = u", "globalThis.location.href = u", "self.location += '?x'", 'window["location"] = u',
-           "window['location'].href = u", "location.href=u", "x = 1; location = u"]
+           "window['location'].href = u", "location.href=u", "x = 1; location = u", "var location = 'https://x'"]
     for i, line in enumerate(bad):
         r = check.check(paged(tmp_path, {"app.js": f"const a = 1;\n{line};\n"}, id=f"nav-{i}"), run_tests=False)
         assert any("`pages/app.js:2`" in f and "shelf.open" in f for f in r.failures), (line, r.markdown())

@@ -197,7 +197,7 @@ _NAVIGATION = [
     (re.compile(r"<meta\b[^>]*\bhttp-equiv\s*=\s*[\"']?refresh", re.I), '<meta http-equiv="refresh">'),
 ]
 _TAG = re.compile(r"""<(a|area|form|button|input)\b((?:[^>"']|"[^"]*"|'[^']*')*)>""", re.I)   # a ">" in a quoted value doesn't end it
-_DECLARED = re.compile(r"\b(?:let|const|var)\s+$")   # `let location = …` is the page's own variable
+_DECLARED = re.compile(r"\b(?:let|const)\s+$")   # `let location = …` is the page's own variable (a top-level `var location =` navigates)
 _ATTR = re.compile(r"""([\w:-]+)\s*=\s*("[^"]*"|'[^']*'|[^\s>]+)""")
 _OUTSIDE = re.compile(r"\s*(?:https?:|[/\\]{2})", re.I)
 _API = re.compile(r"(?<![\w.-])/(?:api|rest)(?![\w.-])[^\s\"'`<>()\\]*")

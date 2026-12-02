@@ -8,7 +8,7 @@
 
 **Themes can't load anything from outside.** A theme's extra styling may use only its own pictures and fonts.
 
-**Update the Android app together with the server.** Older Android apps open plugin pages sealed but without the new calls, so pages that use their plugin's own features (the Flip Side's, for one) don't work there until the app is updated.
+**Update the Android app together with the server.** Older Android apps open plugin pages sealed but without the new calls, so pages that use their plugin's own features (the Flip Side's, for one) don't work there until the app is updated. **Update Shelf Lite too:** its part of sealing plugin pages ships in the Lite app itself, so a Lite that hasn't been updated loses some of the plugin pages' protections until it is.
 
 **For plugin writers (toolkit 1.4):** plugins you already have keep working. Without a `permissions` list a plugin keeps everything it could do before, and a page that calls its own routes with `fetch("/api/plugins/<id>/…")` still works. A page that called any other part of Shelf's API directly stops working: use the bridge instead (`shelf.call`, `shelf.play`, `shelf.store` and the rest). A page can't change its own address any more: link between your pages or use `shelf.open`, and open outside sites with `shelf.openLink`. `localStorage` doesn't last in a sealed page, so keep things with `shelf.store`. `python -m shelf.plugins.check` now fails a plugin that uses the network without asking, and a page that would leave Shelf. See "Permissions", "Sealed pages and the bridge" and "Panels and the sidebar" in the [plugin guide](https://github.com/Spinjitsudoom/shelf/blob/main/docs/plugins/guide.md).
 
