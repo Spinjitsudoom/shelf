@@ -62,10 +62,10 @@ and keyboard users.
   suits the anti-goal above.
 - Button map (standard mapping; the same everywhere, since using the controller means console mode):
 
-  | Control | Does |
-  |---|---|
   (Console settings can swap the left stick and D-pad roles; the table is the default.)
 
+  | Control | Does |
+  |---|---|
   | Left stick | move the focus to the nearest item in that direction; holding repeats (first after ~400 ms, then ~120 ms) |
   | Right stick | scroll the scrollable area under the focus, speed by how far it's pushed |
   | D-pad left / right | seek back / forward 10 s |
