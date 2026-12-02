@@ -31,9 +31,11 @@ interface ShelfHostActions {
     /** One of {"album": id}, {"playlist": id}, {"artist": name} or {"page": "other.html"} (the plugin's own). */
     fun open(target: JsonObject)
     fun message(text: String)
+    /** Reload what the app keeps of the person's "likes" or "playlists" (a page changed them). */
+    fun refresh(what: String)
     fun close()
-    /** An http(s) address: ask the person, then open it in the browser. */
-    fun openLink(url: String)
+    /** An http(s) address: ask the person, then open it in the browser. False when a question is already showing (this one is dropped). */
+    fun openLink(url: String): Boolean
     /** {song, playing, position, from, device}: see [nowPlayingJson]. */
     fun nowPlaying(): JsonObject
 }
@@ -47,13 +49,14 @@ class ForwardingHost(private val get: () -> ShelfHostActions) : ShelfHostActions
     override fun message(text: String) = get().message(text)
     override fun close() = get().close()
     override fun openLink(url: String) = get().openLink(url)
+    override fun refresh(what: String) = get().refresh(what)
     override fun nowPlaying(): JsonObject = get().nowPlaying()
 }
 
 private const val MAX_IDS = 500
 private const val MAX_MESSAGE = 500
 private const val CALLS_PER_SECOND = 20
-private const val PLAY_EVERY_MS = 1000L
+private const val PLAY_EVERY_MS = 800L
 private val CONTROLS = setOf("pause", "resume", "next", "previous", "seek")
 
 /**
@@ -83,6 +86,7 @@ private val CONTROLS = setOf("pause", "resume", "next", "previous", "seek")
  *     | `close` | – | null |
  *     | `resize` | `{"px": 300}` (CSS px; panels) | null |
  *     | `openLink` | `{"url": "https://…"}` (the app asks "Open <host>?") | null |
+ *     | `refresh` | `{"what": "likes"\|"playlists"}` (the app reloads them; the host page sends it without waiting for the answer) | null |
  *     | `nowPlaying` | – | `{song, playing, position, from, device}` ([nowPlayingJson]) |
  *
  * - App → page, through the reply proxy of the first message (hello):
@@ -95,7 +99,7 @@ private val CONTROLS = setOf("pause", "resume", "next", "previous", "seek")
  * Play, queue and control are answered once the app has checked again that the plugin may control
  * playback (bridge.js checks first) and has the songs; every other call is answered at once. As defence
  * in depth this keeps the same rate limits as the page side, per frame: 20 calls a second, and `play` at
- * most once a second. Messages arrive on the main thread, where [handle] runs the actions.
+ * most once every 800 ms (the page side's 1/s is the real limit; the slack absorbs timing jitter). Messages arrive on the main thread, where [handle] runs the actions.
  */
 class ShelfHostBridge(
     private val actions: ShelfHostActions,
@@ -164,7 +168,9 @@ class ShelfHostBridge(
             "resize" -> (args["px"] as? JsonPrimitive)?.takeIf { !it.isString }?.doubleOrNull?.takeIf { it.isFinite() }
                 ?.let { px -> fun(): JsonElement? { onResize(px.toInt().coerceIn(0, 10_000)); return JsonNull } }
             "openLink" -> webAddress((args["url"] as? JsonPrimitive)?.takeIf { it.isString }?.content)
-                ?.let { u -> fun(): JsonElement? { actions.openLink(u); return JsonNull } }
+                ?.let { u -> fun(): JsonElement? { if (!actions.openLink(u)) throw IllegalStateException("a link is already asked"); return JsonNull } }
+            "refresh" -> (args["what"] as? JsonPrimitive)?.takeIf { it.isString }?.content?.takeIf { it in REFRESHES }
+                ?.let { w -> fun(): JsonElement? { actions.refresh(w); return JsonNull } }
             else -> fun(): JsonElement? = actions.nowPlaying()  // nowPlaying
         }
         if (run == null) return no("bad arguments")
@@ -175,7 +181,8 @@ class ShelfHostBridge(
 
     private companion object {
         val json = Json { ignoreUnknownKeys = true }
-        val CALLS = setOf("play", "queue", "control", "open", "message", "close", "resize", "openLink", "nowPlaying")
+        val CALLS = setOf("play", "queue", "control", "open", "message", "close", "resize", "openLink", "refresh", "nowPlaying")
+        val REFRESHES = setOf("likes", "playlists")
 
         fun parseObject(text: String?): JsonObject? =
             text?.takeIf { it.length <= 100_000 }?.let { runCatching { json.parseToJsonElement(it) as? JsonObject }.getOrNull() }

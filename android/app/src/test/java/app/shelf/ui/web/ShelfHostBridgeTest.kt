@@ -30,7 +30,9 @@ private class Recorder : ShelfHostActions {
     override fun open(target: JsonObject) { calls += "open $target" }
     override fun message(text: String) { calls += "message $text" }
     override fun close() { calls += "close" }
-    override fun openLink(url: String) { calls += "openLink $url" }
+    var linkShowing = false
+    override fun openLink(url: String): Boolean { if (linkShowing) return false; calls += "openLink $url"; return true }
+    override fun refresh(what: String) { calls += "refresh $what" }
     override fun nowPlaying(): JsonObject = buildJsonObject { put("playing", true) }
 }
 
@@ -81,7 +83,7 @@ class ShelfHostBridgeTest {
         send("play", """{"ids":[1]}""")
         now += 400
         assertEquals(refused(9, "too many calls"), send("play", """{"ids":[2]}""", id = 9))
-        now += 700
+        now += 450
         send("play", """{"ids":[3]}""")
         assertEquals(listOf("play [1] 0 false", "play [3] 0 false"), host.calls)
     }
@@ -207,6 +209,28 @@ class ShelfHostBridgeTest {
         assertEquals(refused(4, "bad arguments"), send("message", """{"text":"   "}""", id = 4))
         send("message", """{"text":"${"x".repeat(900)}"}""")
         assertEquals(listOf("message Saved", "message " + "x".repeat(500)), host.calls)
+    }
+
+    @Test fun aSecondOpenLinkWhileOneIsAskedIsRefused() {
+        host.linkShowing = true
+        assertEquals(refused(1, "failed"), send("openLink", """{"url":"https://example.com"}""", id = 1))
+        assertEquals(emptyList<String>(), host.calls)
+    }
+
+    @Test fun refreshTakesLikesOrPlaylists() {
+        assertEquals(ok(1), send("refresh", """{"what":"likes"}""", id = 1))
+        assertEquals(ok(2), send("refresh", """{"what":"playlists"}""", id = 2))
+        assertEquals(refused(3, "bad arguments"), send("refresh", """{"what":"songs"}""", id = 3))
+        assertEquals(refused(4, "bad arguments"), send("refresh", null, id = 4))
+        assertEquals(listOf("refresh likes", "refresh playlists"), host.calls)
+    }
+
+    @Test fun panelHeadersNameThePlugin() {
+        fun p(name: String, title: String) = app.shelf.data.PluginPanel("x", "", title, "p.html", pluginName = name)
+        assertEquals("Flip Side · Credits", panelHeader(p("Flip Side", "Credits")))
+        assertEquals("Flip Side", panelHeader(p("Flip Side", "")))
+        assertEquals("Flip Side", panelHeader(p("Flip Side", "Flip Side")))
+        assertEquals("Credits", panelHeader(p("", "Credits")))
     }
 
     @Test fun openLinkOnlyTakesWebAddresses() {
