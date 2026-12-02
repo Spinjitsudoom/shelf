@@ -498,7 +498,7 @@ def open_keyboard(shelf):
 def keys(b, text):
     """Types `text` by clicking the keyboard's keys (as A on each would)."""
     for ch in text:
-        b.eval(f"document.querySelector('#osk [data-key={json.dumps(ch)}]').click()")
+        b.eval(f"document.querySelector({json.dumps(f'#osk [data-key={json.dumps(ch)}]')}).click()")
 
 
 def test_y_opens_search_keyboard(shelf):
@@ -516,8 +516,8 @@ def test_y_opens_search_keyboard(shelf):
     text = b.eval("document.getElementById('osk').textContent")
     for label in ("Space", "Clear", "Search"):
         assert label in text, label
-    for ch in "1234567890qwertyuiopasdfghjklzxcvbnm":
-        assert b.eval(f"!!document.querySelector('#osk button[data-key={json.dumps(ch)}]')"), ch
+    for ch in "1234567890qwertyuiopasdfghjklzxcvbnm.-'&/:@_!?":
+        assert b.eval(f"!!document.querySelector({json.dumps(f'#osk button[data-key={json.dumps(ch)}]')})"), ch
 
 
 def test_typing_searches(shelf):
@@ -529,6 +529,9 @@ def test_typing_searches(shelf):
     assert b.eval(f"{FIELD}.value") == "open"
     b.wait("a result", lambda: "Opening" in b.eval("document.getElementById('search-results').textContent"), 5)
     assert b.eval(ON_KEY), "typing lost the keyboard's focus"
+    b.eval("document.querySelector('#osk [data-osk=clear]').click()")
+    keys(b, "ac/dc guns n' roses p!nk mr. jay-z & co: a@b_c?")  # what names and addresses need
+    assert b.eval(f"{FIELD}.value") == "ac/dc guns n' roses p!nk mr. jay-z & co: a@b_c?"
     assert b.eval("window.__errors") == []
 
 
@@ -605,6 +608,73 @@ def test_keyboard_closes_on_page_change(shelf):
     b = open_keyboard(shelf)
     go(b, "#/album/1")
     assert not b.eval("!!document.getElementById('osk')"), "the keyboard stayed open on another page"
+
+
+
+def a_on(b, selector):
+    """The controller on `selector` (a field), then A: the keyboard opens on it."""
+    set_console(b, True)
+    push(b, LEFT_Y, 1)  # the controller in use
+    focus(b, selector)
+    tap(b, A)
+    b.wait("the keyboard", lambda: visible(b, "#osk"), 3)
+
+
+def above_keyboard(b, selector):
+    return b.eval(f"(() => {{ const f = document.querySelector({json.dumps(selector)}).getBoundingClientRect(); "
+                  "const k = document.getElementById('osk').getBoundingClientRect(); "
+                  "return { field: f.bottom, keyboard: k.top, fieldTop: f.top }; })()")
+
+
+def test_keyboard_uncovers_low_field(shelf):
+    """A field at the very bottom of a short page is lifted above the keys."""
+    b = open_app(shelf, "#/downloads")
+    b.eval("(() => { const i = document.createElement('input'); i.id = 'low-field'; "
+           "document.querySelector('#view .page').append(i); document.getElementById('view').scrollTop = 1e6; })()")
+    a_on(b, "#low-field")
+    box = above_keyboard(b, "#low-field")
+    print("\nlow field:", box)
+    assert box["field"] <= box["keyboard"] and box["fieldTop"] >= 0, box
+    tap(b, B)
+    b.wait("the keyboard closed", lambda: not b.eval("!!document.getElementById('osk')"), 3)
+    assert b.eval("document.getElementById('view').style.paddingBottom") == "", "the room for the keys stayed"
+
+
+def test_keyboard_uncovers_dialog_field(shelf):
+    """A field low in a dialog: the dialog is lifted above the keys."""
+    b = open_app(shelf)
+    b.eval("(() => { const d = document.createElement('dialog'); d.className = 'dialog'; d.id = 'test-dialog'; "
+           "d.innerHTML = '<form method=dialog><h2>Name it</h2><p style=\"height: 260px\">Words.</p>"
+           "<label class=field>Name<input id=dialog-field></label></form>'; "
+           "document.body.append(d); d.showModal(); })()")
+    try:
+        a_on(b, "#dialog-field")
+        box = above_keyboard(b, "#dialog-field")
+        print("\ndialog field:", box)
+        assert box["field"] <= box["keyboard"] and box["fieldTop"] >= 0, box
+        keys(b, "ab")
+        assert b.eval("document.getElementById('dialog-field').value") == "ab"
+        tap(b, B)
+        b.wait("the keyboard closed", lambda: not b.eval("!!document.getElementById('osk')"), 3)
+        assert b.eval("document.getElementById('test-dialog').style.marginBottom") == "", "the dialog stayed lifted"
+    finally:
+        b.eval("document.getElementById('test-dialog')?.remove()")
+
+
+def test_keyboard_number_field(shelf):
+    """In a number field the keys that would make it no number do nothing (rather than empty it)."""
+    b = open_app(shelf, "#/downloads")
+    b.eval("(() => { const i = document.createElement('input'); i.type = 'number'; i.id = 'num-field'; "
+           "document.querySelector('#view .page').prepend(i); })()")
+    a_on(b, "#num-field")
+    keys(b, "1.a5-x")
+    assert b.eval("document.getElementById('num-field').value") == "1.5"
+    tap(b, Y)  # a space: no
+    assert b.eval("document.getElementById('num-field').value") == "1.5"
+    b.eval("document.querySelector('#osk [data-osk=clear]').click()")
+    keys(b, "-2")
+    assert b.eval("document.getElementById('num-field').value") == "-2"
+    tap(b, B)
 
 
 if __name__ == "__main__":

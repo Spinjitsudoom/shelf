@@ -4,13 +4,17 @@
 // isn't focused meanwhile, so no system keyboard shows. gamepad.js moves it and sends it buttons.
 
 import { consoleOn } from "./console.js";
+import { esc } from "./util.js";
 
-const ROWS = ["1234567890", "qwertyuiop", "asdfghjkl", "zxcvbnm"];
+// The last row is for names and addresses: AC/DC, Guns N' Roses, P!nk, Mr. Brightside, Jay-Z, a@b.c
+const ROWS = ["1234567890", "qwertyuiop", "asdfghjkl", "zxcvbnm", ".-'&/:@_!?"];
 
 let root = null;  // #osk while it's open
 let field = null; // the field it types into
 let caret = 0;    // where the next letter goes in it
+let draft = null; // in a field without a text cursor (number, email), the text typed so far
 let page = "";    // the page it opened on
+let room = null;  // { box, saved }: the styles changed to keep the field in sight above the keys
 
 const pageKey = () => location.hash.split("?")[0] || "#/";
 
@@ -19,24 +23,32 @@ export const keyboardRoot = () => root;
 
 // ---------- typing ----------
 
-/** Puts `text` in place of the field's characters from `start` to `end`, as typing would. */
-function edit(text, start, end) {
-  const value = field.value;
-  try {
-    field.setRangeText(text, start, end, "end");
-  } catch { // a field without a text cursor (number, email): the text is put together by hand
-    field.value = value.slice(0, start) + text + value.slice(end);
+const text = () => draft ?? field.value;
+const NUMBER_SO_FAR = /^-?\d*\.?\d*$/; // a number, or the start of one
+
+/** Puts `insert` in place of the text from `start` to `end`, as typing would. */
+function edit(insert, start, end) {
+  const now = text();
+  const next = now.slice(0, start) + insert + now.slice(end);
+  if (field.type === "number" && !NUMBER_SO_FAR.test(next)) return; // a key that would make it no number
+  if (draft === null) {
+    field.setRangeText(insert, start, end, "end");
+  } else { // no text cursor: the field takes the text when it's a value it can hold ("1." isn't yet)
+    draft = next;
+    const was = field.value;
+    field.value = next;
+    if (field.value !== next) field.value = was;
   }
-  caret = Math.min(start + text.length, field.value.length);
+  caret = start + insert.length;
   field.dispatchEvent(new Event("input", { bubbles: true }));
   show();
 }
 
-const at = () => Math.min(caret, field.value.length);
-const type = (text) => edit(text, at(), at());
+const at = () => Math.min(caret, text().length);
+const type = (insert) => edit(insert, at(), at());
 const backspace = () => { if (at() > 0) edit("", at() - 1, at()); };
-const clear = () => edit("", 0, field.value.length);
-const moveCaret = (by) => { caret = Math.max(0, Math.min(field.value.length, at() + by)); show(); };
+const clear = () => edit("", 0, text().length);
+const moveCaret = (by) => { caret = Math.max(0, Math.min(text().length, at() + by)); show(); };
 
 /** Done (Search on a search box): what Enter does in the field, then closed. */
 function done() {
@@ -47,7 +59,7 @@ function done() {
 /** The typed text over the keys, with where the cursor is (the field above shows no cursor). */
 function show() {
   if (!root) return;
-  const value = field.type === "password" ? "•".repeat(field.value.length) : field.value;
+  const value = field.type === "password" ? "•".repeat(text().length) : text();
   const [before, after] = root.querySelectorAll(".osk-text span");
   before.textContent = value.slice(0, at());
   after.textContent = value.slice(at());
@@ -55,7 +67,7 @@ function show() {
 
 // ---------- the keys ----------
 
-const key = (ch) => `<button class="btn osk-key" type="button" data-key="${ch}">${ch}</button>`;
+const key = (ch) => `<button class="btn osk-key" type="button" data-key="${esc(ch)}">${esc(ch)}</button>`;
 
 function draw() {
   const search = field.type === "search";
@@ -86,6 +98,45 @@ function draw() {
   show();
 }
 
+// ---------- the field in sight ----------
+
+/** The box that scrolls `el` up and down. */
+function scroller(el) {
+  for (let n = el.parentElement; n && n !== document.body; n = n.parentElement) {
+    if (/auto|scroll/.test(getComputedStyle(n).overflowY)) return n;
+  }
+  return document.scrollingElement;
+}
+
+/** Keeps the field above the keys: a dialog is lifted clear of them, a page gets room below its
+ *  end; then the field is scrolled up into what's left. Undone by unmakeRoom. */
+function makeRoom() {
+  const keys = root.getBoundingClientRect().height;
+  const dialog = field.closest("dialog[open]");
+  const box = dialog ?? scroller(field);
+  const zoom = box.currentCSSZoom || 1; // its own pixels are this many of the screen's
+  const saved = dialog ? { marginBottom: box.style.marginBottom, maxHeight: box.style.maxHeight }
+    : { paddingBottom: box.style.paddingBottom };
+  room = { box, saved };
+  if (dialog) {
+    box.style.marginBottom = `${keys / zoom}px`;
+    box.style.maxHeight = `${(innerHeight - keys) / zoom - 16}px`;
+  } else {
+    box.style.paddingBottom = `${parseFloat(getComputedStyle(box).paddingBottom) + keys / zoom}px`;
+  }
+  const under = field.getBoundingClientRect().bottom - root.getBoundingClientRect().top + 12;
+  if (under > 0) {
+    const s = scroller(field);
+    s.scrollBy({ top: under / (s.currentCSSZoom || 1), behavior: "instant" });
+  }
+}
+
+function unmakeRoom() {
+  if (!room) return;
+  Object.assign(room.box.style, room.saved);
+  room = null;
+}
+
 // ---------- open and close ----------
 
 const consoleChanged = (e) => { if (!e.detail?.on) closeKeyboard(); };
@@ -97,13 +148,13 @@ export function openKeyboard(input) {
   if (!root) {
     field = input;
     caret = input.value.length;
+    draft = input.selectionStart === null ? input.value : null; // null: it has a text cursor
     page = pageKey();
     draw();
+    makeRoom();
     addEventListener("shelf:console", consoleChanged);
     addEventListener("hashchange", pageChanged);
   }
-  // The field stays in sight above the keys.
-  if (field.getBoundingClientRect().bottom > root.getBoundingClientRect().top) field.scrollIntoView({ block: "center" });
   root.querySelector('[data-key="q"]').focus({ preventScroll: true, focusVisible: true });
 }
 
@@ -114,6 +165,7 @@ export function closeKeyboard() {
   removeEventListener("hashchange", pageChanged);
   root.remove();
   root = null;
+  unmakeRoom();
   const was = field;
   field = null;
   if (!consoleOn() && was.isConnected) was.focus({ preventScroll: true });
