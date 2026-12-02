@@ -30,7 +30,8 @@ and keyboard users.
 - No console layout in the native Android app in this project (possible later, if the owner wants it on
   a TV box).
 - Heavy pages aren't offered in console mode: Admin, the plugin store, Requests, Your listening/Wrapped,
-  the Mixer, Settings, playlist editing, imports. They stay a mouse away.
+  the full Settings, playlist editing, imports. (Console mode has its own small settings page and the
+  Mixer instead, below.) They stay a mouse away.
 
 ## Anti-goals (a failure even if it works)
 
@@ -63,6 +64,8 @@ and keyboard users.
 
   | Control | Does |
   |---|---|
+  (Console settings can swap the left stick and D-pad roles; the table is the default.)
+
   | Left stick | move the focus to the nearest item in that direction; holding repeats (first after ~400 ms, then ~120 ms) |
   | Right stick | scroll the scrollable area under the focus, speed by how far it's pushed |
   | D-pad left / right | seek back / forward 10 s |
@@ -110,8 +113,8 @@ and keyboard users.
 
 - **On** when a controller button is pressed or a stick moves past the dead zone (~0.5). **Off** on a
   mouse click, a touch, or a non-modifier key from a physical keyboard. Mouse movement alone doesn't
-  switch (a bumped mouse in bed shouldn't). Not remembered across reloads: the app starts normal and
-  the first controller press switches it. Switching keeps the page you're on.
+  switch (a bumped mouse in bed shouldn't). Not remembered across reloads unless console settings' "Start in
+  console mode" is on: by default the app starts normal and the first controller press switches it. Switching keeps the page you're on.
 - Applies to the shell, all in CSS under `body.console` plus small JS hooks where needed:
   - **Rail:** the existing `.tabbar` (Home, Albums, Artists, Search, Playlists) becomes a vertical
     rail on the left, with Podcasts added (console only). The top bar, Your Library sidebar,
@@ -139,6 +142,24 @@ and keyboard users.
   (the phone breakpoint). Narrower (a phone with a controller), the controller still moves the
   focus and works the player, but the layout stays the phone one.
 
+### Console settings (owner's ask) and the Mixer
+
+- A small settings page for console mode, `#/console-settings`, at the bottom of the rail (gear icon,
+  existing styles). Stored per device (localStorage, like Display's device-only settings). Options:
+  - **Move with:** Left stick (D-pad seeks and changes volume) / D-pad (left stick seeks and changes
+    volume). Swaps the two roles everywhere, including the keyboard and menus. Default: left stick.
+  - **Start in console mode** when Shelf opens (off by default; when on, the app opens in console mode
+    and still leaves it on a mouse click / touch / key).
+  - **Seek step:** 10 s / 30 s (default 10 s). *(Builder may drop this one if it complicates things;
+    the owner asked for "different options such as" the swap and the Mixer.)*
+  - **Mixer:** a row that opens the existing Mixer page (`#/mixer`), so the EQ, balance and crossfade
+    can be set from bed.
+- **Sliders with the controller** (needed by the Mixer, also the seek/volume bars): a focused slider is
+  passed over by the move control like any item. **A grabs it:** then the move control along its axis
+  changes its value (vertical faders up/down, horizontal sliders left/right) and the outline shows it's
+  grabbed (existing focus ring, a second ring or thicker; no new look); A or B lets go. Nothing traps:
+  B always lets go.
+
 ### On-screen keyboard: `src/shelf/web/js/osk.js`
 
 - In console mode, A on a text field (or Y) opens it docked at the bottom of the screen, leaving the
@@ -157,6 +178,7 @@ and keyboard users.
 
 - Compose already moves focus with a D-pad and system Back is B; that stays as is (Android's D-pad
   focus isn't replaced by volume/seek: Compose relies on it to move).
+- (The console settings page is web-only, part of console mode.)
 - Add the player buttons in new key handling in `MainActivity` (it has none today): Start play/pause, L1/R1 previous/next,
   Select Now Playing, Y search. Make sure the focused item shows a visible highlight in the screens a
   controller reaches (only when a controller/D-pad is used; no change for touch).
