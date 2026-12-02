@@ -470,9 +470,9 @@ own storage and files, `ctx.actions.message`, and its own routes.
 - `edit_library`, `import` and `outside_links` are reserved names. They're accepted and grant
   nothing yet.
 
-Pages run sealed, with no way out to the internet, so `network` is about plugin code on the
-server. Python can't be sealed the same way, so Shelf doesn't stop a server part from opening a
-connection. The store's review does: `python -m shelf.plugins.check` fails a plugin that imports
+Pages run sealed: without `network` they have no way out to the internet, and with it they may
+use https (see "Sealed pages and the bridge"). Python can't be sealed the same way, so Shelf
+doesn't stop a server part from opening a connection. The store's review does: `python -m shelf.plugins.check` fails a plugin that imports
 `urllib.request`, `http.client`, `socket`, `requests` or `ssl`, or uses `ctx.http`, without
 `network`, and the owner reads the code before it's listed. It also fails unknown permission
 names and hooks or events this toolkit doesn't have.
