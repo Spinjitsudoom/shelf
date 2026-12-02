@@ -80,6 +80,18 @@ class PluginSettingsTest {
         assertEquals(Triple("discord", true as Boolean?, listOf("network")), approved)
     }
 
+    /** Like the web's rows: what it may do, under its name (the legacy note instead, for one made before permissions). */
+    @Test fun itCanListsItsPermissions() {
+        val perms = listOf(app.shelf.data.PluginPermission("history", "See what you've played"),
+            app.shelf.data.PluginPermission("network", "Talk to services on the internet"))
+        rule.setContent {
+            ShelfTheme { PluginSettings(load = { listOf(discord.copy(permissions = perms)) }, save = { _, _, _ -> error("no") },
+                approve = { _, _, _ -> error("no") }, onPage = { _, _ -> }) }
+        }
+        rule.waitUntil(3000) { rule.onAllNodes(hasText("Post to my Discord channel")).fetchSemanticsNodes().isNotEmpty() }
+        rule.onNodeWithText("It can: See what you've played · Talk to services on the internet").assertExists()
+    }
+
     @Test fun wantsRowAndLegacyNote() {
         val p = discord.copy(on = true, legacy = true, wants = listOf(app.shelf.data.PluginPermission("playback", "Control playback.")))
         var approved: List<String>? = null

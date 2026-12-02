@@ -177,8 +177,10 @@ private fun PluginEntry(p: PluginInfo, address: (String) -> String, onSwitch: (B
         }
         if (p.legacy) Text("Made before permissions: it can do everything plugins could before Shelf 1.4.", style = MaterialTheme.typography.bodySmall,
             color = Shelf.colors.ink2, modifier = Modifier.padding(top = 6.dp).testTag("plugin-legacy-${p.id}"))
+        else if (p.permissions.isNotEmpty()) Text("It can: ${p.permissions.joinToString(" · ") { it.text }}", style = MaterialTheme.typography.bodySmall,
+            color = Shelf.colors.ink2, modifier = Modifier.padding(top = 6.dp).testTag("plugin-perms-${p.id}"))
         if (p.on && p.wants.isNotEmpty()) Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = 6.dp)) {
-            Text("${p.name} wants to: ${p.wants.joinToString(" ") { it.text }}", style = MaterialTheme.typography.bodySmall, color = Shelf.colors.ink,
+            Text("${p.name} wants to: ${p.wants.joinToString(" · ") { it.text }}", style = MaterialTheme.typography.bodySmall, color = Shelf.colors.ink,
                 modifier = Modifier.weight(1f).testTag("plugin-wants-${p.id}"))
             Spacer(Modifier.width(8.dp))
             OutlinedButton(onClick = onAllow, modifier = Modifier.testTag("plugin-allow-more-${p.id}")) { Text("Allow", color = Shelf.colors.ink) }

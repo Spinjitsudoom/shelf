@@ -209,9 +209,7 @@ fun AppNav(container: AppContainer, signedOut: SignedOutHandler, player: PlayerC
                 ?.also { say("Couldn’t find those songs") }
         }
         override fun queue(ids: List<Long>, next: Boolean, done: (String?) -> Unit) = playback(done) { p ->
-            val songs = songsFor(ids)
-            if (songs.isNotEmpty()) { if (next) p.playNext(songs) else p.addToQueue(songs) }
-            null
+            app.shelf.ui.web.queueFromPage(ids, ::songsFor) { songs -> if (next) p.playNext(songs) else p.addToQueue(songs) }
         }
         override fun control(name: String, arg: Double?, done: (String?) -> Unit) = playback(done) { p ->
             val playingNow = p.state.value.playing

@@ -143,7 +143,7 @@ class ShelfHostBridgeTest {
         var played: Pair<List<Int>, Int>? = null
         val play = { songs: List<Track>, at: Int -> played = songs.map { it.id } to at }
         assertEquals(NO_SONGS, playFromPage(listOf(1, 2), 0, false, { emptyList() }, play))
-        assertEquals("none of those songs are in this library", NO_SONGS)
+        assertEquals("None of those songs are in this library", NO_SONGS)  // bridge.js's webAdapter says the same
         assertNull(played)
         // found: from the song asked to start at (the ones not found left out)
         val found = listOf(Track(1, "A", "X", albumId = 1), Track(3, "C", "X", albumId = 1))
@@ -152,6 +152,16 @@ class ShelfHostBridgeTest {
         assertNull(playFromPage(listOf(1, 2, 3), 2, true, { found }, play))
         assertEquals(0, played!!.second)
         assertEquals(setOf(1, 3), played!!.first.toSet())
+    }
+
+    @Test fun queueingSongsNoneOfWhichAreHereIsAnError() = kotlinx.coroutines.test.runTest {
+        var queued: List<Int>? = null
+        val queue = { songs: List<Track> -> queued = songs.map { it.id } }
+        assertEquals(NO_SONGS, queueFromPage(listOf(1, 2), { emptyList() }, queue))
+        assertNull(queued)
+        val found = listOf(Track(1, "A", "X", albumId = 1), Track(3, "C", "X", albumId = 1))
+        assertNull(queueFromPage(listOf(1, 2, 3), { found }, queue))
+        assertEquals(listOf(1, 3), queued)
     }
 
     @Test fun moreThan500IdsAreRefused() {

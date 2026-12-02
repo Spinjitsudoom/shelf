@@ -131,6 +131,26 @@ fun framesSupported(): Boolean = runCatching { WebViewFeature.isFeatureSupported
 
 /** Shown instead of a plugin's frame on a WebView too old to keep the page sealed. */
 const val UPDATE_WEBVIEW = "Update Android System WebView to see this plugin"
+/** Shown instead of a plugin's frame when the server has no frame host page (older than toolkit 1.4). */
+const val NEEDS_NEWER_SERVER = "This needs a newer Shelf server"
+/** Shown instead of a plugin's frame when its host page couldn't be loaded at all. */
+const val FRAME_FAILED = "Couldn’t open this plugin’s page"
+
+/**
+ * What a failed load means for a plugin's frame: the note to show instead of it, or null to carry on.
+ * Only the frame host page itself (the main frame) counts: a plugin page inside it, or one of its files,
+ * is bridge.js's to handle. A 404 for the host page is a server from before it existed.
+ */
+fun frameFailure(mainFrame: Boolean, status: Int?): String? = when {
+    !mainFrame -> null
+    status == 404 -> NEEDS_NEWER_SERVER
+    status != null && status < 400 -> null
+    else -> FRAME_FAILED
+}
+
+/** The app's sign-in for a WebView on the server, with the attributes the server gives it itself. */
+fun sessionCookie(server: String, token: String): String =
+    "shelf_session=$token; path=/; SameSite=Lax; HttpOnly" + if (server.trim().startsWith("https://", ignoreCase = true)) "; Secure" else ""
 
 /**
  * A frame host page's line to the app: [ShelfHostBridge] answers its messages, and events go back
@@ -157,14 +177,15 @@ internal class FrameLink(private val bridge: ShelfHostBridge) : WebViewCompat.We
  * ([framesSupported]) or the server's address makes no origin rule.
  */
 @SuppressLint("SetJavaScriptEnabled", "RequiresFeature")
-internal fun sealFrame(web: WebView, server: String, token: String?, plugin: String, bridge: ShelfHostBridge): FrameLink? {
+internal fun sealFrame(web: WebView, server: String, token: String?, plugin: String, bridge: ShelfHostBridge,
+                       onFailed: (note: String) -> Unit = {}): FrameLink? {
     if (!framesSupported()) return null
     val origin = originRule(server) ?: return null
     val link = FrameLink(bridge)
     try { WebViewCompat.addWebMessageListener(web, "ShelfHost", setOf(origin), link) }
     catch (e: IllegalArgumentException) { android.util.Log.w("ShelfPlugin", "No ShelfHost for $origin: ${e.message}"); return null }
     if (token != null) {
-        CookieManager.getInstance().setCookie(server, "shelf_session=$token; path=/")
+        CookieManager.getInstance().setCookie(server, sessionCookie(server, token))
         CookieManager.getInstance().flush()
     }
     // Inspectable from a computer (chrome://inspect) in debug builds only.
@@ -179,6 +200,13 @@ internal fun sealFrame(web: WebView, server: String, token: String?, plugin: Str
     web.webViewClient = object : WebViewClient() {
         override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean =
             !mayLoad(server, plugin, request.url.toString(), request.isForMainFrame)
+        // The host page itself didn't load (an older server has none: "Not Found"): say why instead.
+        override fun onReceivedHttpError(view: WebView, request: WebResourceRequest, response: android.webkit.WebResourceResponse) {
+            frameFailure(request.isForMainFrame, response.statusCode)?.let(onFailed)
+        }
+        override fun onReceivedError(view: WebView, request: WebResourceRequest, error: android.webkit.WebResourceError) {
+            frameFailure(request.isForMainFrame, null)?.let(onFailed)
+        }
     }
     web.webChromeClient = object : android.webkit.WebChromeClient() {
         override fun onConsoleMessage(m: android.webkit.ConsoleMessage): Boolean {
@@ -214,7 +242,14 @@ fun PluginFrame(server: String, token: String?, plugin: String, page: String, sl
     }
     var link by remember { mutableStateOf<FrameLink?>(null) }
     var hello by remember { mutableIntStateOf(0) }
+    var failed by remember { mutableStateOf<String?>(null) }
     val url = remember(server, plugin, page, slot, item, kind) { frameUrl(server, plugin, page, slot, item, kind) }
+    failed?.let { note ->
+        Text(note, style = MaterialTheme.typography.bodySmall, color = Shelf.colors.ink2,
+            modifier = Modifier.padding(16.dp).testTag("plugin-frame-failed"))
+        LaunchedEffect(note) { height(56) }
+        return
+    }
     key(url) {
         AndroidView(
             modifier = modifier,
@@ -223,7 +258,8 @@ fun PluginFrame(server: String, token: String?, plugin: String, page: String, sl
                     // Without this the WebView is "wrap content" and gives the page a 0 px tall window.
                     layoutParams = ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
                     val l = sealFrame(this, server, token, plugin,
-                        ShelfHostBridge(ForwardingHost { current }, onResize = { height(it) }, onHello = { hello++ }))
+                        ShelfHostBridge(ForwardingHost { current }, onResize = { height(it) }, onHello = { hello++ }),
+                        onFailed = { note -> if (failed == null) failed = note })
                     if (l != null) { tag = l; link = l; loadUrl(url) }
                 }
             },

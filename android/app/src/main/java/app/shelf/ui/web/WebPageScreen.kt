@@ -30,7 +30,7 @@ fun WebPageScreen(server: String, token: String?, path: String, onClose: () -> U
         modifier = Modifier.fillMaxSize().background(Shelf.colors.tray).statusBarsPadding(),
         factory = { ctx ->
             if (token != null) {
-                CookieManager.getInstance().setCookie(server, "shelf_session=$token; path=/")
+                CookieManager.getInstance().setCookie(server, sessionCookie(server, token))
                 CookieManager.getInstance().flush()
             }
             // Like Shelf Lite: in debug builds the page can be inspected from a computer (chrome://inspect).

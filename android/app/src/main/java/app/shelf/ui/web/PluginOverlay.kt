@@ -91,7 +91,8 @@ private class OverlayLayer(ctx: Context, server: String, token: String?, plugin:
             override fun dispatchTouchEvent(ev: MotionEvent) = false
         }.apply {
             isFocusable = false
-            link = sealFrame(this, server, token, plugin, bridge)
+            // An overlay whose host page can't load (an older server) just closes, without a word.
+            link = sealFrame(this, server, token, plugin, bridge, onFailed = { if (!gone) onDone() })
             if (link != null) loadUrl(frameUrl(server, plugin, page, "overlay", null))
         }
         addView(web, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))

@@ -45,6 +45,22 @@ class PluginOverlayTest {
         assertEquals(null, originRule("not a server"))
     }
 
+    /** A server from before the frame host page answers 404 for it: say so, rather than show "Not Found". */
+    @Test fun aMissingHostPageMeansAnOlderServer() {
+        assertEquals(NEEDS_NEWER_SERVER, frameFailure(mainFrame = true, status = 404))
+        assertEquals(FRAME_FAILED, frameFailure(mainFrame = true, status = 500))
+        assertEquals(FRAME_FAILED, frameFailure(mainFrame = true, status = null))  // couldn't connect at all
+        // the plugin's own page inside (or a file of it) is bridge.js's to handle
+        assertEquals(null, frameFailure(mainFrame = false, status = 404))
+        assertEquals(null, frameFailure(mainFrame = false, status = null))
+    }
+
+    /** The app's sign-in carries the attributes the server gives it: never readable by a page's script. */
+    @Test fun theSessionCookieMatchesTheServers() {
+        assertEquals("shelf_session=t0k; path=/; SameSite=Lax; HttpOnly", sessionCookie("http://192.168.1.20:4533", "t0k"))
+        assertEquals("shelf_session=t0k; path=/; SameSite=Lax; HttpOnly; Secure", sessionCookie("https://shelf.example/music/", "t0k"))
+    }
+
     @Test fun theFrameNeverNavigatesAway() {
         val s = "http://192.168.1.20:4533"
         // the host page itself, and the plugin's own signed pages inside it

@@ -251,8 +251,8 @@ suspend fun playbackAnswer(allowed: suspend () -> String?, block: suspend () -> 
     catch (e: kotlinx.coroutines.CancellationException) { throw e }
     catch (e: Exception) { "failed" }
 
-/** The answer to a page asking to play songs of which none are in the library. */
-const val NO_SONGS = "none of those songs are in this library"
+/** The answer to a page asking to play or queue songs of which none are in the library (the web's words too). */
+const val NO_SONGS = "None of those songs are in this library"
 
 /**
  * A page's `play`: the songs found (by [find], in the order asked, unknown ones left out) go to [play]
@@ -264,6 +264,14 @@ suspend fun playFromPage(ids: List<Long>, start: Int, shuffle: Boolean, find: su
     if (songs.isEmpty()) return NO_SONGS
     if (shuffle) play(songs.shuffled(), 0)
     else play(songs, songs.indexOfFirst { it.id.toLong() == ids.getOrNull(start) }.coerceAtLeast(0))
+    return null
+}
+
+/** A page's `queue`: the songs found (in the order asked) go to [queue]. [NO_SONGS] when none are found. */
+suspend fun queueFromPage(ids: List<Long>, find: suspend (List<Long>) -> List<Track>, queue: (songs: List<Track>) -> Unit): String? {
+    val songs = find(ids)
+    if (songs.isEmpty()) return NO_SONGS
+    queue(songs)
     return null
 }
 
