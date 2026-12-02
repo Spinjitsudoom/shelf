@@ -44,7 +44,7 @@
 | `my_music` | "Make and change your playlists and likes" |
 | `playback` | "Control what's playing" |
 | `overlay` | "Show effects over the app" |
-| `network` | "Talk to services on the internet. Pages are kept off the internet; plugin code that runs on the server is checked when it's reviewed for the store." |
+| `network` | "Talk to services on the internet, from its pages and from its code on the server. Server code is checked when it's reviewed for the store." |
 
 - Reserved names: `edit_library`, `import`, `outside_links`. They're accepted but grant nothing.
 - No `permissions` key means a legacy plugin, which gets all five. Label: "Made before permissions: it can do everything plugins could before Shelf 1.4."

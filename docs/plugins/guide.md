@@ -453,7 +453,7 @@ permissions = ["history", "network"]
 | `my_music` | Make and change your playlists and likes |
 | `playback` | Control what's playing |
 | `overlay` | Show effects over the app |
-| `network` | Talk to services on the internet. Pages are kept off the internet; plugin code that runs on the server is checked when it's reviewed for the store. |
+| `network` | Talk to services on the internet, from its pages and from its code on the server. Server code is checked when it's reviewed for the store. |
 
 Always allowed, with no permission: reading the library (songs, albums, artists), the plugin's
 own storage and files, `ctx.actions.message`, and its own routes.
@@ -470,10 +470,13 @@ own storage and files, `ctx.actions.message`, and its own routes.
 - `edit_library`, `import` and `outside_links` are reserved names. They're accepted and grant
   nothing yet.
 
-Pages run sealed: without `network` they have no way out to the internet, and with it they may
-use https (see "Sealed pages and the bridge"). Python can't be sealed the same way, so Shelf
+Pages run sealed: without `network` they can't fetch or load anything from the internet, and with
+it they may use https (see "Sealed pages and the bridge"). A page that sends itself elsewhere is
+noticed, closed and logged, and the store review checks for it. Python can't be sealed the same way, so Shelf
 doesn't stop a server part from opening a connection. The store's review does: `python -m shelf.plugins.check` fails a plugin that imports
-`urllib.request`, `http.client`, `socket`, `requests` or `ssl`, or uses `ctx.http`, without
+a network module (`urllib.request`, `http.client`, `socket`, `ssl`, `smtplib`, `ftplib`,
+`imaplib`, `poplib`, `xmlrpc.client`, `socketserver`, `telnetlib`, `requests`, `urllib3`, `httpx`,
+`aiohttp`, `websocket`, `websockets`), opens connections with asyncio, or uses `ctx.http`, without
 `network`, and the owner reads the code before it's listed. It also fails unknown permission
 names and hooks or events this toolkit doesn't have.
 
@@ -482,7 +485,9 @@ names and hooks or events this toolkit doesn't have.
 Every page a plugin shows (a full page, an overlay, a panel or a sidebar page) runs **sealed**:
 in a sandboxed frame with an address of its own and no cookie. It can't read Shelf's pages, its
 storage or the person's sign-in, and can't open popups. Without the `network` permission it can't
-reach the internet at all; with it, it may fetch and load pictures, sound and fonts over https.
+fetch or load anything from the internet; with it, it may fetch and load pictures, sound and fonts
+over https. A page that sends itself elsewhere is noticed, closed and logged, and the store review
+checks for it.
 
 The page's files load from its own `pages/` folder through a link Shelf signs for one person and
 one hour. Shelf puts one script, `/js/shelf-page.js`, at the very start of every HTML page it

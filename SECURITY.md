@@ -40,9 +40,10 @@ For using Shelf away from home, Tailscale (see the README) or HTTPS through a re
   before turning the plugin on. Asking for something it didn't declare is refused.
 - Plugin pages are sealed. They run in a sandboxed frame with no cookie and no way into Shelf's
   pages or storage, and they load only their own files: without the `network` permission they
-  can't reach the internet at all. They reach Shelf only through the bridge, which checks the
-  plugin's permissions and limits how often it's called. A page that sends itself to another
-  address is closed, and the admin sees it in the plugin's log.
+  can't fetch or load anything from the internet. A page that sends itself elsewhere is noticed,
+  closed and logged (the admin sees it in the plugin's log), and the store review checks for it.
+  They reach Shelf only through the bridge, which checks the plugin's permissions and limits how
+  often it's called.
 - A theme's CSS can load only the theme's own files.
 - **Signing in through a reverse proxy? Keep browsers up to date.** Shelf doesn't take the
   proxy's word for requests made by a sealed page or by another website, which it recognises by

@@ -237,8 +237,9 @@ fact. The guide says so: if you need 1.3 servers, raise your lower bound or guar
     pointing outside.
   - Store review.
 
-  The `network` permission's description says it honestly: "Pages are kept off the internet.
-  Plugin code that runs on the server is checked when it's reviewed for the store."
+  The `network` permission's description says it honestly: "Talk to services on the internet,
+  from its pages and from its code on the server. Server code is checked when it's reviewed for
+  the store."
 - **Signed links.** The frame's `src` is `/plugins/<id>/~<sig>/<path>`. `sig` is an HMAC over
   (person, plugin, expiry) with a server secret, and expiry is about 1 hour (my call).
   - The plugin-page endpoint accepts either the cookie (old address form, which now just

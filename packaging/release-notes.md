@@ -2,7 +2,7 @@
 
 **Plugins now ask before they do things.** Each plugin lists what it needs: seeing what you've played and liked, changing your playlists and likes, controlling what's playing, showing effects over the app, or talking to services on the internet. You see that list in plain words, and say yes, before it turns on. If an update asks for more, the plugin keeps running with what you allowed, and Settings → Plugins shows what it wants, with an Allow button. Plugins made before this keep working, marked "Made before permissions".
 
-**Plugin pages are sealed.** A plugin's pages, effects and panels now run closed off from the rest of Shelf. They can't see your sign-in, Shelf's other pages or its storage, and they can't reach the internet unless the plugin asked to. They reach Shelf only through a small set of calls that check the plugin's permissions. A page that tries to go somewhere else is closed, and the admin sees it in the plugin's log.
+**Plugin pages are sealed.** A plugin's pages, effects and panels now run closed off from the rest of Shelf. They can't see your sign-in, Shelf's other pages or its storage, and unless the plugin asked to they can't fetch or load anything from the internet. They reach Shelf only through a small set of calls that check the plugin's permissions. A page that sends itself elsewhere is noticed, closed and logged (the admin sees it in the plugin's log), and the store review checks for it.
 
 **Plugin panels and sidebar entries.** A plugin can now add a panel to album, playlist and artist pages and to Now Playing (liner notes, say), and an entry in the sidebar (in the Android app, in the Library list). A panel's menu hides that plugin's panels on that kind of page, and Settings → Plugins shows them again.
 

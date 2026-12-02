@@ -4,7 +4,7 @@
     "date": "2026-12-01",
     "new": [
       {"title": "Plugins ask first", "text": "Each plugin now lists what it needs, like seeing what you’ve played or controlling what’s playing, and you approve that before it turns on. If an update wants more, Settings → Plugins asks you."},
-      {"title": "Sealed plugin pages", "text": "A plugin’s pages, effects and panels now run closed off from the rest of Shelf. They can’t see your sign-in or reach the internet unless the plugin asked to, and a page that tries to go somewhere else is closed."},
+      {"title": "Sealed plugin pages", "text": "A plugin’s pages, effects and panels now run closed off from the rest of Shelf. They can’t see your sign-in, and unless the plugin asked to they can’t fetch or load anything from the internet. A page that sends itself elsewhere is noticed, closed and logged."},
       {"title": "Plugin panels and sidebar entries", "text": "Plugins can add a panel to album, playlist and artist pages and to Now Playing, and an entry in the sidebar. A panel’s menu hides it, and Settings → Plugins shows it again."},
       {"title": "Plugin effects when you open a page", "text": "A plugin can now play its moment the instant you open an album, playlist or artist, with nothing to press. The Flip Side uses this: open a playlist you gave its own effect, and the storm plays over it. You choose in its settings whether that happens when you open it, when it starts playing, or both."}
     ],
