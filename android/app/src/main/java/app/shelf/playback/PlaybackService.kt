@@ -78,20 +78,21 @@ class PlaybackService : MediaLibraryService() {
     }
     private val counter = PlayCounter { id ->
         val a = api ?: return@PlayCounter
-        if (private) return@PlayCounter // a private session leaves no history (as on the web)
+        // A private session's listens count for you too; the server keeps them from everyone else (as on the web).
+        val priv = private
         val at = System.currentTimeMillis() / 1000.0
         scope.launch(Dispatchers.IO) {
             try {
-                a.played(id)
+                a.played(id, private = priv)
                 sendKeptPlays()
             } catch (e: app.shelf.data.ShelfError) {
                 // No connection or trouble on the way: keep it, with when it was. Refused for good: nothing to keep.
                 val keep = keepForLater(e)
                 android.util.Log.w("Shelf", "Listen of $id not sent (${if (keep) "kept for later" else "dropped"}): ${describe(e)}")
-                if (keep) outbox.add(id, at)
+                if (keep) outbox.add(id, at, priv)
             } catch (e: Exception) {
                 android.util.Log.w("Shelf", "Listen of $id not sent (kept for later): $e")
-                outbox.add(id, at) // anything unexpected: keep it rather than lose the listen
+                outbox.add(id, at, priv) // anything unexpected: keep it rather than lose the listen
             }
         }
     }
@@ -108,7 +109,7 @@ class PlaybackService : MediaLibraryService() {
         if (outbox.all().isEmpty() || !sendingKept.compareAndSet(false, true)) return
         scope.launch(Dispatchers.IO) {
             try {
-                runCatching { outbox.flush { id, at -> a.played(id, at) } }
+                runCatching { outbox.flush { id, at, priv -> a.played(id, at, priv) } }
                     .onSuccess { n -> if (n > 0) android.util.Log.i("Shelf", "Sent $n kept listens") }
             } finally { sendingKept.set(false) }
         }
@@ -177,8 +178,9 @@ class PlaybackService : MediaLibraryService() {
         decks.addListener(object : Player.Listener {
             override fun onMediaItemTransition(item: MediaItem?, reason: Int) {
                 // Skipped to another song (next, previous, a tap in the queue) early on: a skip.
-                if (reason == Player.MEDIA_ITEM_TRANSITION_REASON_SEEK && !private) counter.skipped()?.let { id ->
-                    api?.let { a -> scope.launch(Dispatchers.IO) { runCatching { a.skipped(id) } } }
+                if (reason == Player.MEDIA_ITEM_TRANSITION_REASON_SEEK) counter.skipped()?.let { id ->
+                    val priv = private // skips in a private session still teach your suggestions
+                    api?.let { a -> scope.launch(Dispatchers.IO) { runCatching { a.skipped(id, priv) } } }
                 }
                 autoplayIfLast()
                 places.leftFor(item?.track())

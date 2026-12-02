@@ -7,32 +7,34 @@ import app.shelf.data.ShelfError
  * phone with when they happened and sent once it's back, oldest first, as the web app does
  * (offline.js queuePlay/flushPlays). The server takes them up to 60 days back.
  *
- * Kept as text lines "trackId,at" in the phone's preferences ([load]/[save]).
+ * Kept as text lines "trackId,at" in the phone's preferences ([load]/[save]), with ",1" after a
+ * listen made in a private session (lines kept by older apps have no third field: not private).
  */
 class PlayOutbox(private val load: () -> String, private val save: (String) -> Unit) {
     private val lock = Any()
 
-    fun all(): List<Pair<Int, Double>> = synchronized(lock) {
+    fun all(): List<Kept> = synchronized(lock) {
         load().lineSequence().mapNotNull { line ->
-            val (id, at) = line.split(',').takeIf { it.size == 2 } ?: return@mapNotNull null
-            (id.toIntOrNull() ?: return@mapNotNull null) to (at.toDoubleOrNull() ?: return@mapNotNull null)
+            val parts = line.split(',').takeIf { it.size in 2..3 } ?: return@mapNotNull null
+            Kept(parts[0].toIntOrNull() ?: return@mapNotNull null, parts[1].toDoubleOrNull() ?: return@mapNotNull null,
+                parts.getOrNull(2) == "1")
         }.toList()
     }
 
-    fun add(trackId: Int, at: Double) = synchronized(lock) {
+    fun add(trackId: Int, at: Double, private: Boolean = false) = synchronized(lock) {
         // A few thousand is weeks of offline listening; past that, the oldest go.
-        write((all() + (trackId to at)).takeLast(MAX))
+        write((all() + Kept(trackId, at, private)).takeLast(MAX))
     }
 
     /** Send what's kept with [send], oldest first. Anything [keepForLater] keeps (offline, signed
      * out, trouble on the way) stops and keeps the rest for later; a play the server refuses for
      * good is dropped. Returns how many were sent. */
-    suspend fun flush(send: suspend (trackId: Int, at: Double) -> Unit): Int {
+    suspend fun flush(send: suspend (trackId: Int, at: Double, private: Boolean) -> Unit): Int {
         var sent = 0
         while (true) {
             val next = all().firstOrNull() ?: return sent
             try {
-                send(next.first, next.second)
+                send(next.trackId, next.at, next.private)
                 sent++
             } catch (e: ShelfError) {
                 if (keepForLater(e)) return sent
@@ -42,10 +44,14 @@ class PlayOutbox(private val load: () -> String, private val save: (String) -> U
         }
     }
 
-    private fun write(list: List<Pair<Int, Double>>) = save(list.joinToString("\n") { "${it.first},${it.second}" })
+    private fun write(list: List<Kept>) =
+        save(list.joinToString("\n") { "${it.trackId},${it.at}${if (it.private) ",1" else ""}" })
 
     companion object { const val MAX = 5000 }
 }
+
+/** A listen kept for later: the song, when (seconds since 1970), and whether it was in a private session. */
+data class Kept(val trackId: Int, val at: Double, val private: Boolean = false)
 
 /**
  * Whether a listen that couldn't be sent is kept to send later. Only the server's own "no" for

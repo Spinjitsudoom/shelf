@@ -77,7 +77,7 @@ fun SettingsScreen(container: AppContainer, appVersion: String, onChangeServer: 
         }
         item { Section("Privacy and sharing") }
         item { ShareActivity(container) }
-        item { Toggle("Private session", "Songs you play on this phone aren't added to your listening history, play counts or Home.", s.privateSession) { v -> set { it.copy(privateSession = v) } } }
+        item { Toggle("Private session", "Songs you play on this device still count for you (history, Home, your mixes) but nobody else sees them, and they aren't sent to Last.fm or ListenBrainz.", s.privateSession) { v -> set { it.copy(privateSession = v) } } }
         item { Section("Connected apps") }
         item {
             Row(Modifier.fillMaxWidth().clickable(onClick = onConnectedApps).padding(horizontal = 20.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {

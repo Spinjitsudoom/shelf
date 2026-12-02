@@ -255,8 +255,10 @@ class ShelfApi(private val base: HttpUrl, private val tokenProvider: () -> Strin
         call(url("api/stats").newBuilder().addQueryParameter("period", period).addQueryParameter("tz", tzMinutes.toString()).build(),
             ListeningStats.serializer())
 
-    /** Moved on before 30 seconds of it: suggestions learn from skips. */
-    suspend fun skipped(trackId: Int) { send("POST", "api/tracks/$trackId/skipped") }
+    /** Moved on before 30 seconds of it: suggestions learn from skips ([private]: in a private session). */
+    suspend fun skipped(trackId: Int, private: Boolean = false) {
+        send("POST", "api/tracks/$trackId/skipped${if (private) "?private=1" else ""}")
+    }
 
     /** A link anyone can listen to `kind` ("track", "album" or "playlist") with, for `days` (null: until stopped). */
     suspend fun makeShare(kind: String, id: Int, days: Int?): ShareLink =
@@ -274,9 +276,13 @@ class ShelfApi(private val base: HttpUrl, private val tokenProvider: () -> Strin
         send("PUT", "api/tracks/$trackId/resume", """{"position":${seconds.coerceAtLeast(0.0)}}""")
     }
 
-    /** A listen (for history, mixes and recommendations); [at] (seconds since 1970) for one made offline and sent later. */
-    suspend fun played(trackId: Int, at: Double? = null) {
-        call(url("api/tracks/$trackId/played").newBuilder().apply { if (at != null) addQueryParameter("at", "%.3f".format(java.util.Locale.ROOT, at)) }.build(),
+    /** A listen (for history, mixes and recommendations); [at] (seconds since 1970) for one made offline and sent later.
+     * [private]: in a private session: it counts for you, but others don't see it and it isn't scrobbled. */
+    suspend fun played(trackId: Int, at: Double? = null, private: Boolean = false) {
+        call(url("api/tracks/$trackId/played").newBuilder().apply {
+            if (at != null) addQueryParameter("at", "%.3f".format(java.util.Locale.ROOT, at))
+            if (private) addQueryParameter("private", "1")
+        }.build(),
             JsonObject.serializer(), ByteArray(0).toRequestBody(null))
     }
 
