@@ -594,6 +594,30 @@ def test_x_on_card_opens_menu_with_play(shelf):
     b.wait("the menu closed", lambda: b.eval("document.getElementById('menu-layer').hidden"), 3)
 
 
+def test_x_on_search_card_lists_its_actions(shelf):
+    """A card with no menu of its own (a search card): X lists what's inside it, so its ▶ (and the
+    rest) stay in the controller's reach; Play from that list plays the album."""
+    b = open_app(shelf)
+    set_console(b, True)
+    b.eval("location.hash = '#/search?q=smoke'")
+    b.wait("the search results", lambda: b.eval("!!document.querySelector(\"#view .search-card [data-action='play-album']\")"), 5)
+    push(b, LEFT_Y, 1)  # the controller in use
+    focus(b, "#view .search-card .search-card-art[href^='#/album/']")
+    tap(b, X)
+    b.wait("the card's menu", lambda: visible(b, "#menu-layer .menu"), 3)
+    labels = b.eval("[...document.querySelectorAll('#menu-layer .menu-item')].map((i) => i.textContent.trim())")
+    print("\nsearch card menu:", labels)
+    play = [i for i, label in enumerate(labels) if label.startswith("Play")]
+    assert play, labels
+    assert b.eval("!!document.activeElement.closest('#menu-layer')"), "the menu didn't take the focus"
+    for _ in range(play[0]):
+        tap(b, DOWN)  # the D-pad moves in a menu
+    tap(b, A)
+    b.wait("the album playing", lambda: b.eval("document.getElementById('player-title').textContent.startsWith('Smoke Signals')"), 5)
+    assert b.eval("document.getElementById('menu-layer').hidden")
+    quiet(b)
+
+
 def test_player_bar_never_focused(shelf):
     b = open_app(shelf, "#/album/1")
     load_song(b)

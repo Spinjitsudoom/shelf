@@ -5,7 +5,7 @@
 import { pageTarget, pickNext } from "./spatial.js";
 import { createPadReader } from "./padmap.js";
 import { consoleOn, markPad, setConsole } from "./console.js";
-import { closeMenu, menuOpen } from "./menu.js";
+import { closeMenu, menuOpen, openMenu } from "./menu.js";
 import { settings } from "./settings.js";
 import * as keyboard from "./osk.js";
 
@@ -305,16 +305,39 @@ function back() {
   if (location.hash !== "" && location.hash !== "#/") history.back();
 }
 
-/** X: the focused item's own menu (its ⋯ button, or the one a right-click opens). */
+/** X: the focused item's own menu (its ⋯ button, or the one a right-click opens); a stop without
+ *  one lists what's inside it instead. */
 function itemMenu() {
   if (menuOpen()) return;
   const el = current(candidates(topLayer()));
   if (!el) return;
-  const button = el.matches(MENU_BUTTON) ? el : (el.closest(STOP) ?? el).querySelector(MENU_BUTTON);
+  const stop = el.closest(STOP);
+  const button = el.matches(MENU_BUTTON) ? el : (stop ?? el).querySelector(MENU_BUTTON);
   if (button) { button.click(); return; }
   const r = el.getBoundingClientRect();
-  el.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, button: 2,
+  const unhandled = el.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, button: 2,
     clientX: (r.left + r.right) / 2, clientY: (r.top + r.bottom) / 2 }));
+  if (unhandled && stop && !menuOpen()) insideMenu(stop, el);
+}
+
+/** A menu of what's inside a stop (a card's ▶ and ✕, the hero's Play, a Request button, artist
+ *  links), each doing what clicking it does: nothing in a stop is out of the controller's reach. */
+function insideMenu(stop, el) {
+  const href = el.getAttribute("href");
+  const labels = new Set();
+  const items = [...stop.querySelectorAll(ITEMS)]
+    .filter((i) => i !== el && !i.matches(":disabled") && !i.closest("[hidden], [inert]")
+      && i.checkVisibility({ visibilityProperty: true }) // a ▶ shown only on hover counts
+      && !(href && i.getAttribute("href") === href)) // the title link goes where the stop goes
+    .map((i) => ({
+      label: (i.getAttribute("aria-label") || i.textContent).trim().replace(/\s+/g, " "),
+      icon: i.querySelector("svg use")?.getAttribute("href")?.slice(1) || "i-forward",
+      run: () => i.click(),
+    }))
+    .filter((it) => it.label && !labels.has(it.label) && labels.add(it.label));
+  if (!items.length) return;
+  const title = stop.querySelector(".card-title, .top-card-title, .hero-title")?.textContent.trim() || el.getAttribute("aria-label") || "";
+  openMenu({ at: el, header: { title }, items });
 }
 
 /** Y: the Search page, typing in its box. */
