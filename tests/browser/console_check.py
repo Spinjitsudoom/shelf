@@ -1183,6 +1183,17 @@ def test_rail_fits_720(shelf):
     b.eval("document.querySelector('.tabbar a[data-nav=\"console-settings\"]').focus({ focusVisible: true })")
     assert b.eval("document.querySelector('.tabbar').scrollTop") == 0
     assert box(b, ".tabbar a")[1] >= rail[1], "Home is cut at the top"
+    # the whole ring shows (the rail clips what's outside it): how far it reaches past the item
+    # (outline and light band, before the zoom), and that much room round each end item
+    for sel in (".tabbar a", ".tabbar a[data-nav=\"console-settings\"]"):
+        b.eval(f"document.querySelector({json.dumps(sel)}).focus({{ focusVisible: true }})")
+        ring = b.eval("(() => { const a = document.activeElement, s = getComputedStyle(a); "
+                      "const outline = parseFloat(s.outlineOffset) + parseFloat(s.outlineWidth); "
+                      "const band = s.boxShadow.includes('inset') ? 0 : parseFloat(s.boxShadow.split(') ')[1].split(' ')[3]); "
+                      "return Math.max(0, outline, band) * a.currentCSSZoom; })()")
+        r = box(b, sel)
+        assert (r[0] - ring >= rail[0] - 0.5 and r[1] - ring >= rail[1] - 0.5
+                and r[2] + ring <= rail[2] + 0.5 and r[3] + ring <= rail[3] + 0.5), ("the ring is cut", sel, r, rail)
 
 
 # The text in sight that reads smaller than 20 px on screen (the zoom counted): "text, its size".
@@ -1232,7 +1243,8 @@ def test_text_readable_at_1080(shelf):
 HEAVY = ("[...document.querySelectorAll('a[href^=\"#/stats\"], a[href^=\"#/wrapped\"], a[href^=\"#/requests\"], "
          "a[href^=\"#/admin\"], a[href^=\"#/store\"], [data-action=\"pl-import\"], [data-action=\"pl-new\"], "
          "[data-action=\"pl-make\"], [data-action=\"pl-smart-new\"], [data-action=\"pl-findmore\"], "
-         "[data-action=\"pl-addpanel\"], [data-action=\"pl-add\"]')]"
+         "[data-action=\"pl-addpanel\"], [data-action=\"pl-add\"], [data-action=\"pl-edit\"], "
+         "[data-action=\"pl-missing-remove\"], [data-action=\"request-release\"]')]"
          ".filter((a) => a.checkVisibility() && a.getBoundingClientRect().width > 0).map((a) => a.outerHTML.slice(0, 80))")
 
 
@@ -1247,13 +1259,37 @@ def test_no_heavy_links_in_console(shelf):
     assert b.eval(f"{HEAVY}.length"), "the playlist page has no editing to hide"
     go(b, "#/playlists")
     assert b.eval(f"{HEAVY}.length"), "the Playlists page has no Import to hide"
+    artist = b.eval("(() => { const a = document.querySelector('#view a[href^=\"#/artist/\"]'); return a && a.getAttribute('href'); })()")
+    go(b, "#/albums")
+    artist = artist or b.eval("document.querySelector('#view a[href^=\"#/artist/\"]').getAttribute('href')")
+    # Your artists' releases not on the shelf (MusicBrainz, so made up here): each card has Request
+    b.eval("import('/js/api.js').then(({ api }) => { api.requests = async () => ({ requests: [] }); "
+           "api.releases = async () => ({ checkedAt: Date.now() / 1000, releases: ["
+           "{ mbid: 'm1', title: 'Far Shore', artist: 'Harbour Gulls', date: '2025-01-01', type: 'Album' }, "
+           "{ mbid: 'm2', title: 'Night Ferry', artist: 'Harbour Gulls', date: '2024-05-01', type: 'EP' }] }); return true; })")
+    go(b, "#/releases")
+    assert b.eval(f"{HEAVY}.length") >= 3, b.eval(HEAVY)  # the Requests link and a Request per card
     set_console(b, True)
     found = {}
-    for page in ("#/", "#/albums", "#/album/2", "#/artists", "#/search", "#/playlists", f"#/playlist/{pid}",
-                 "#/podcasts", "#/queue", "#/console-settings"):
+    for page in ("#/", "#/albums", "#/album/2", artist, "#/artists", "#/search", "#/playlists", f"#/playlist/{pid}",
+                 "#/podcasts", "#/queue", "#/console-settings", "#/releases"):
         go(b, page)
         b.pump(0.5)
         found[page] = b.eval(HEAVY)
+    # your own playlist's name: plain text, not the button that edits it
+    go(b, f"#/playlist/{pid}")
+    assert b.eval("document.querySelector('#view .album-title').innerText.trim()") == "Console"
+    # X on a release card still lists what's inside it (its artist), without Request
+    go(b, "#/releases")
+    push(b, LEFT_Y, 0.9)  # the controller in use
+    focus(b, "#view .release-card .card-art > a")
+    tap(b, X)
+    b.wait("the card's menu", lambda: visible(b, "#menu-layer .menu"), 3)
+    labels = b.eval("[...document.querySelectorAll('#menu-layer .menu-item')].map((i) => i.textContent.trim())")
+    print("\nrelease card menu:", labels)
+    assert labels and not any("Request" in x for x in labels), labels
+    tap(b, B)
+    b.wait("the menu closed", lambda: b.eval("document.getElementById('menu-layer').hidden"), 3)
     go(b, "#/search")
     b.eval("(() => { const i = document.getElementById('search-input'); i.value = 'zzzqqq'; i.dispatchEvent(new Event('input', { bubbles: true })); })()")
     b.wait("no results", lambda: b.eval("!!document.querySelector('#view .empty')"), 5)

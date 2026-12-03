@@ -345,7 +345,7 @@ function missingRow(m, canEdit) {
       <span class="pl-key"></span>
       <span class="pl-album">${esc(m.album || "")}</span>
       <span class="pl-added">${fmtAdded(m.addedAt)}</span>
-      <span class="row-actions">${canEdit ? `<button class="icon-btn" type="button" data-action="pl-missing-remove" data-missing="${m.id}" data-title="${esc(m.title)}" aria-label="Remove ${esc(m.title)} from this playlist" title="Remove"><svg><use href="#i-close"/></svg></button>` : ""}</span>
+      <span class="row-actions">${canEdit ? `<button class="icon-btn not-console" type="button" data-action="pl-missing-remove" data-missing="${m.id}" data-title="${esc(m.title)}" aria-label="Remove ${esc(m.title)} from this playlist" title="Remove"><svg><use href="#i-close"/></svg></button>` : ""}</span>
       <span class="dur">${m.duration ? fmtTime(m.duration) : ""}</span>
     </div>`;
 }
@@ -386,7 +386,7 @@ export async function playlistView(el, id, { find = "" } = {}) {
           ${playlistCover(p, { size: 320, cls: "pl-cover-lg" })}
           <div>
             <p class="hero-kind">${p.shared ? `<svg class="kind-icon"><use href="#${p.shared === 2 ? "i-people" : "i-globe"}"/></svg>` : ""}${kind}</p>
-            <h1 class="album-title${titleFit(p.name)}">${p.mine ? `<button class="pl-name" type="button" data-action="pl-edit" title="Edit details">${esc(p.name)}</button>` : esc(p.name)}</h1>
+            <h1 class="album-title${titleFit(p.name)}">${p.mine ? `<button class="pl-name not-console" type="button" data-action="pl-edit" title="Edit details">${esc(p.name)}</button><span class="console-only">${esc(p.name)}</span>` : esc(p.name)}</h1>
             ${p.description ? `<p class="pl-desc">${esc(p.description)}</p>` : ""}
             ${p.smart ? `<p class="pl-desc pl-rules">${esc(p.rulesText)}.</p>` : ""}
             <p class="album-facts">${facts}</p>
@@ -1782,7 +1782,7 @@ function releaseCard(r, asked) {
       <div class="card-title"><a href="${url}" target="_blank" rel="noopener">${esc(r.title)}</a></div>
       <div class="card-sub"><a href="${artistHref(r.artist)}">${esc(r.artist)}</a>, ${year}${r.type !== "Album" ? `, ${RELEASE_TYPE[r.type] ?? r.type}` : ""}</div>
       ${asked ? `<span class="release-ask asked">Requested</span>`
-    : `<button class="release-ask" type="button" data-action="request-release" data-ask="${esc(JSON.stringify(ask))}">Request</button>`}
+    : `<button class="release-ask not-console" type="button" data-action="request-release" data-ask="${esc(JSON.stringify(ask))}">Request</button>`}
     </div>`;
 }
 
@@ -1805,7 +1805,7 @@ export async function releasesView(el, { admin = false } = {}) {
           : r.state?.running ? `Checking MusicBrainz: ${r.state.checked} of ${r.state.total} artists…`
           : when ? `Albums and EPs by your artists that you don’t have yet, from MusicBrainz. Checked ${when}.`
           : "Shelf checks MusicBrainz for your artists’ albums once a day. The first check is on its way."}</p></div>
-        <div class="head-tools"><a class="btn" href="#/requests">Requests</a>${admin && !r.off ? `<button class="btn" type="button" data-action="releases-check" ${r.state?.running ? "disabled" : ""}>Check now</button>` : ""}</div>
+        <div class="head-tools"><a class="btn not-console" href="#/requests">Requests</a>${admin && !r.off ? `<button class="btn" type="button" data-action="releases-check" ${r.state?.running ? "disabled" : ""}>Check now</button>` : ""}</div>
       </header>
       ${[...byArtist].map(([artist, list]) => `
         <section class="row-section">

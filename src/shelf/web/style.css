@@ -2880,6 +2880,8 @@ body.console :focus-visible:not(.view), body.console .pad-focus {
 body.console .pad-grab:focus-visible:not(.view), body.console .pad-grab.pad-grab.pad-grab {
   outline: 9px double var(--cobalt); outline-offset: 3px; box-shadow: 0 0 0 14px var(--ring-light);
 }
+/* the rail's items fill it and it clips what's outside: their ring is drawn inside, the light band at the edge */
+body.console .tabbar a:focus-visible { outline-offset: -6px; box-shadow: inset 0 0 0 2px var(--ring-light); }
 
 /* readable from the sofa: no secondary text under 15 px (20 px on screen at 1080p) */
 body.console :is(.tabbar a, .card-sub, .see-all, .artist-count, .back-link, .chip, .track-row .t-sub, .track-head,
