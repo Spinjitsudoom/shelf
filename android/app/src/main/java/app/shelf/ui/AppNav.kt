@@ -433,9 +433,8 @@ fun AppNav(container: AppContainer, signedOut: SignedOutHandler, player: PlayerC
                     onPlayEpisode = { e -> onPlay(listOf(e.asTrack()), 0, app.shelf.playback.PlayContext(e.album, Routes.podcast(e.podcastId))) },
                     onPodcast = { nav.navigate(Routes.podcast(it)) },
                     onRequest = api?.let { { nav.navigate(Routes.REQUESTS) } },
-                    onRowUsed = api?.let { a -> { row: String ->
-                        if (!container.settings.settings.value.privateSession) scope.launch { runCatching { a.homeUsed(row) } }
-                    } },
+                    // Your own Home's order only, so sent in a private session too.
+                    onRowUsed = api?.let { a -> { row: String -> scope.launch { runCatching { a.homeUsed(row) } } } },
                     pluginRow = { row, used -> app.shelf.ui.common.PluginRow(row, source::coverUrl, pluginLinks, onUsed = used,
                         address = { path -> api?.address(path) ?: path }) })
             }

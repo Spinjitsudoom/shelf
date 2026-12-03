@@ -532,6 +532,42 @@ class ShelfApiTest {
         assertEquals(2, idChunks(big).size)
     }
 
+    /** A private session's listens and skips carry the flag. */
+    @Test fun privatePlaysAndSkipsSayPrivate() = runTest {
+        json("""{"ok":true}""")
+        api.played(7, private = true)
+        assertEquals("/api/tracks/7/played?private=1", server.takeRequest().target)
+        json("""{"ok":true}""")
+        api.played(7, 1700000000.5, private = true)
+        assertEquals("/api/tracks/7/played?at=1700000000.500&private=1", server.takeRequest().target)
+        json("""{"ok":true}""")
+        api.skipped(7, private = true)
+        assertEquals("/api/tracks/7/skipped?private=1", server.takeRequest().target)
+    }
+
+    /** A server that says so keeps private plays private; asked once per server. */
+    @Test fun serverSaysItTakesPrivatePlays() = runTest {
+        json("""{"signedIn":true,"version":"2.1.3","features":{"dj":false,"privatePlays":true}}""")
+        assertTrue(api.takesPrivatePlays())
+        assertTrue(api.takesPrivatePlays())
+        assertEquals(1, server.requestCount)
+    }
+
+    /** An older server doesn't say so (it would store a private play as an ordinary, shared one). */
+    @Test fun anOlderServerDoesntTakePrivatePlays() = runTest {
+        json("""{"signedIn":true,"version":"2.1.2","features":{"dj":false}}""")
+        assertEquals(false, api.takesPrivatePlays())
+        val older = ShelfApi(server.url("/"), { token }, OkHttpClient())
+        json("""{"signedIn":true,"version":"1.0.0"}""")
+        assertEquals(false, older.takesPrivatePlays())
+    }
+
+    /** Offline: not known yet, so the caller keeps the listen for later. */
+    @Test fun notKnowingWhileOfflineThrows() = runTest {
+        server.close()
+        try { api.takesPrivatePlays(); fail("should throw") } catch (e: ShelfError.Offline) { }
+    }
+
     @Test fun anOlderServerHasNoSongsById() = runTest {
         json("""{"detail":"Not Found"}""", 404)
         assertEquals(emptyList<Track>(), api.songs(listOf(1, 2)))

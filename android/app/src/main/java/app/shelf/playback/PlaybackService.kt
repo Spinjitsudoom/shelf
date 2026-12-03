@@ -83,6 +83,7 @@ class PlaybackService : MediaLibraryService() {
         val at = System.currentTimeMillis() / 1000.0
         scope.launch(Dispatchers.IO) {
             try {
+                if (!shouldSend(priv) { a.takesPrivatePlays() }) return@launch // an older server would make it public
                 a.played(id, private = priv)
                 sendKeptPlays()
             } catch (e: app.shelf.data.ShelfError) {
@@ -109,7 +110,7 @@ class PlaybackService : MediaLibraryService() {
         if (outbox.all().isEmpty() || !sendingKept.compareAndSet(false, true)) return
         scope.launch(Dispatchers.IO) {
             try {
-                runCatching { outbox.flush { id, at, priv -> a.played(id, at, priv) } }
+                runCatching { outbox.flush { id, at, priv -> if (shouldSend(priv) { a.takesPrivatePlays() }) a.played(id, at, priv) } }
                     .onSuccess { n -> if (n > 0) android.util.Log.i("Shelf", "Sent $n kept listens") }
             } finally { sendingKept.set(false) }
         }
@@ -180,7 +181,7 @@ class PlaybackService : MediaLibraryService() {
                 // Skipped to another song (next, previous, a tap in the queue) early on: a skip.
                 if (reason == Player.MEDIA_ITEM_TRANSITION_REASON_SEEK) counter.skipped()?.let { id ->
                     val priv = private // skips in a private session still teach your suggestions
-                    api?.let { a -> scope.launch(Dispatchers.IO) { runCatching { a.skipped(id, priv) } } }
+                    api?.let { a -> scope.launch(Dispatchers.IO) { runCatching { if (shouldSend(priv) { a.takesPrivatePlays() }) a.skipped(id, priv) } } }
                 }
                 autoplayIfLast()
                 places.leftFor(item?.track())

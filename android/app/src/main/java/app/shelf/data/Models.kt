@@ -12,7 +12,11 @@ import kotlinx.serialization.Serializable
 @Serializable data class ShareLink(val token: String, val path: String, val title: String = "", val expiresAt: Double? = null)
 
 @Serializable data class Session(val setup: Boolean = false, val signedIn: Boolean = false, val user: User? = null, val version: String = "",
-                                  val secureUrl: String? = null)
+                                  val secureUrl: String? = null, val features: ServerFeatures = ServerFeatures())
+
+/** What this server can do that an older one can't. [privatePlays]: it keeps a private session's
+ * listens to their listener (an older one would store them as ordinary, shared, scrobbled plays). */
+@Serializable data class ServerFeatures(val dj: Boolean = false, val privatePlays: Boolean = false)
 
 @Serializable data class LoginResult(val token: String, val user: User)
 

@@ -71,6 +71,26 @@ class PlayOutboxTest {
         assertEquals(listOf(Kept(7, 1000.0), Kept(8, 1060.0)), box().all())
     }
 
+    /** A listen or skip in a private session goes only to a server that keeps it private; an older
+     * one would make it public, so then it isn't sent (as before). Others always go, without asking. */
+    @Test fun privateOnlyToServersThatKeepItPrivate() = runTest {
+        var asked = 0
+        assertEquals(true, shouldSend(false) { asked++; false })
+        assertEquals(0, asked)
+        assertEquals(true, shouldSend(true) { true })
+        assertEquals(false, shouldSend(true) { false })
+    }
+
+    /** A kept private listen for a server that turns out to be older is dropped, not sent as an ordinary one. */
+    @Test fun keptPrivatePlaysForAnOlderServerAreDropped() = runTest {
+        val b = box()
+        b.add(7, 1000.0, private = true); b.add(8, 1060.0)
+        val sent = mutableListOf<Kept>()
+        b.flush { id, at, private -> if (shouldSend(private) { false }) sent += Kept(id, at, private) }
+        assertEquals(listOf(Kept(8, 1060.0)), sent)
+        assertEquals(emptyList<Kept>(), box().all())
+    }
+
     /** What's kept for later and what's dropped: only a song the server doesn't have (404) or a play it can't take (422) goes. */
     @Test fun whatIsKeptForLater() {
         assertEquals(true, keepForLater(ShelfError.Offline()))

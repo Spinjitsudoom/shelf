@@ -35,6 +35,13 @@ class ShelfApi(private val base: HttpUrl, private val tokenProvider: () -> Strin
 
     suspend fun session(): Session = call("api/session", Session.serializer())
 
+    @Volatile private var privatePlays = false
+
+    /** Whether this server keeps a private session's listens private ([ServerFeatures.privatePlays]).
+     * A yes is kept; a no is asked again next time (the server may have been updated since). Throws
+     * (offline, say) when it can't be asked. */
+    suspend fun takesPrivatePlays(): Boolean = privatePlays || session().features.privatePlays.also { privatePlays = it }
+
     /** Sign in; returns the token to send from now on, and who signed in. */
     suspend fun login(username: String, password: String): Pair<String, User> {
         val body = buildJsonObject { put("username", username); put("password", password) }

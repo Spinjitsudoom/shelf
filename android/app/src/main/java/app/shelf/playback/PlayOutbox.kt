@@ -54,6 +54,13 @@ class PlayOutbox(private val load: () -> String, private val save: (String) -> U
 data class Kept(val trackId: Int, val at: Double, val private: Boolean = false)
 
 /**
+ * Whether to send a listen or skip at all: one from a private session goes only to a server that keeps
+ * it private ([takesPrivate]); an older server would make it public, so then nothing is sent (as
+ * before). Anything else goes without asking.
+ */
+suspend fun shouldSend(private: Boolean, takesPrivate: suspend () -> Boolean): Boolean = !private || takesPrivate()
+
+/**
  * Whether a listen that couldn't be sent is kept to send later. Only the server's own "no" for
  * good goes: the song isn't there any more (404) or the play can't be taken (422). Anything else
  * (no connection, signed out, a server or proxy error: some mobile networks put plain-http
