@@ -567,7 +567,8 @@ plugin.sidebar(title="Flip Side", page="index.html")
 - Shelf waits only a moment for the function, as with `screen_opened`. One that fails or is slow
   means no panel.
 - On Now Playing, Shelf asks once when it opens. The page follows the songs with
-  `shelf.on("song", …)`.
+  `shelf.on("song", …)` (`shelf.context.item` may be null there: always in the Android app, and in a
+  private session, when the page sees nothing playing).
 - A **sidebar entry** opens one of the plugin's pages, full size. It's in the web app's sidebar
   (on phones, the Library tab) and in the Android app's Library list, for people who turned the
   plugin on. `plugin.sidebar` is plain data, not a decorator.
