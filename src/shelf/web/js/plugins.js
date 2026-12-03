@@ -7,7 +7,8 @@ import { caseHtml, esc, fallbackColor, playlistCover, plural, store, toast } fro
 import { albumCard, artistHref, personDisc } from "./views.js";
 import { showOverlay } from "./overlay.js";
 import { openMenu } from "./menu.js";
-import { mountPluginFrame, webAdapter } from "./bridge.js";
+import { mountPluginFrame, privateSessionOf, webAdapter } from "./bridge.js";
+import { settings } from "./settings.js";
 
 // ---------- what plugins add to Home and search ----------
 
@@ -713,7 +714,7 @@ export function renderPanels(el, panels, { kind, item, player }) {
     const mount = () => {
       if (gone) return;
       box.classList.add("ready");
-      mountPluginFrame(body, { plugin: p.plugin, page: p.page, slot: "panel", item, kind, adapter: webAdapter(player),
+      mountPluginFrame(body, { plugin: p.plugin, page: p.page, slot: "panel", item, kind, adapter: webAdapter(player, privateSessionOf(settings)),
         onResize: (px) => { box.classList.toggle("empty", px === 0); } }).then((m) => {
         if (gone || !box.isConnected) m.destroy();
         else { handle = m; live.add(m); }

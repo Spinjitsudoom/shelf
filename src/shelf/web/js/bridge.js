@@ -562,16 +562,30 @@ function fromContext(c) {
 const songOf = (t) => ({ id: t.id, title: t.title ?? "", artist: t.artist ?? "", artists: t.artists ?? null, album: t.album ?? "",
                          albumId: t.albumId ?? null, duration: t.duration ?? null, kind: t.kind || "song" });
 
+/** What a plugin page is told while nothing plays, and in a private session. */
+const NOTHING_PLAYING = () => ({ song: null, playing: false, position: 0, from: null, device: null });
+
+/** A private session, from the app's settings (passed in: this module imports nothing): whether
+ *  it's on, and a way to hear it switched. */
+export const privateSessionOf = (settings) => ({
+  on: () => !!settings.get("privateSession"),
+  onChange: (fn) => settings.onChange((patch) => { if ("privateSession" in patch) fn(); }),
+});
+
 /** The web app's adapter: `player` is the Connect controller, so when another device is playing,
- *  playback goes to it the way the app's own buttons do. */
-export function webAdapter(player) {
+ *  playback goes to it the way the app's own buttons do. `privacy` (privateSessionOf): in a private
+ *  session plugin pages see nothing playing and get no song or state events, so a page that can
+ *  reach the internet can't send out what you play. */
+export function webAdapter(player, privacy = null) {
   let me = null;
+  const hidden = () => !!privacy?.on();
   const songs = async (ids) => {
     const found = await apiJson("GET", `tracks?ids=${ids.join(",")}`);
     if (!found.length) throw new Error("None of those songs are in this library");
     return found;
   };
   const nowPlaying = () => {
+    if (hidden()) return NOTHING_PLAYING();
     const t = player.current;
     const device = player.remoteMode ? player.activeDevice?.name : player.self?.name;
     return { song: t ? songOf(t) : null, playing: !!player.playing, position: Number(player.position) || 0,
@@ -625,21 +639,23 @@ export function webAdapter(player) {
       const state = () => {
         pos = Number(player.position) || 0;
         at = performance.now();
-        emit("state", { playing: !!player.playing, position: pos });
+        if (!hidden()) emit("state", { playing: !!player.playing, position: pos });
       };
       const onTrack = () => {
         const id = player.current?.id ?? null;
         if (id === song) return;
         song = id;
-        emit("song", nowPlaying());
+        if (!hidden()) emit("song", nowPlaying());
       };
       const onTime = () => { // a seek shows as a jump in the time
         const now = performance.now(), p = Number(player.position) || 0;
         const expected = pos + (player.playing ? (now - at) / 1000 : 0);
         pos = p;
         at = now;
-        if (Math.abs(p - expected) > 1.5) emit("state", { playing: !!player.playing, position: p });
+        if (Math.abs(p - expected) > 1.5 && !hidden()) emit("state", { playing: !!player.playing, position: p });
       };
+      // A private session switched on: pages see the music stop; off: what's playing now.
+      const offPrivacy = privacy?.onChange?.(() => emit("song", nowPlaying()));
       const onTheme = () => {
         const t = appTheme(), s = JSON.stringify(t);
         if (s !== theme) { theme = s; emit("theme", t); }
@@ -653,6 +669,7 @@ export function webAdapter(player) {
       const scheme = matchMedia("(prefers-color-scheme: dark)");
       scheme.addEventListener("change", onTheme);
       return () => {
+        offPrivacy?.();
         player.removeEventListener("track", onTrack);
         player.removeEventListener("state", state);
         player.removeEventListener("time", onTime);

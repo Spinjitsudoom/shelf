@@ -3,7 +3,7 @@
 
 import { api, invalidate, isOffline, setUnauthorizedHandler } from "./api.js";
 import { Controller } from "./connect.js";
-import { useAdapter, webAdapter } from "./bridge.js";
+import { privateSessionOf, useAdapter, webAdapter } from "./bridge.js";
 import { mountLibrary } from "./library.js";
 import { likes, refreshAll as refreshHearts } from "./likes.js";
 import { mountTransitionEditor } from "./transition-editor.js";
@@ -49,7 +49,8 @@ const view = $("view");
 // through to `local`, or remote-controls another device when that one is playing.
 const local = new Player($("audio-a"), $("audio-b"));
 const player = new Controller(local);
-useAdapter(webAdapter(player)); // plugin pages control the player through this (js/bridge.js)
+// Plugin pages control the player through this (js/bridge.js); in a private session they don't see it.
+useAdapter(webAdapter(player, privateSessionOf(settings)));
 // A page shown inside another app (the Android app's admin dashboard): just the page, no player,
 // tabs or library, and not one of your devices.
 const embedded = new URLSearchParams(location.search).has("embed");

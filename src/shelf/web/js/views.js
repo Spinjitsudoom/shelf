@@ -176,11 +176,11 @@ export async function homeView(el, player) {
       ${hero}
       ${rows}
     </div>`;
-  // Opening something from a row teaches Home to put that row higher (not in a private session).
+  // Opening something from a row teaches Home to put that row higher (in a private session too: it's only your own Home).
   el.querySelector(".page").addEventListener("click", (e) => {
     if (e.target.closest("[data-plugin-at]")) { pluginClick(e, (at) => home.rows.find((r) => r.key === at), player); return; }
     const row = e.target.closest("[data-row]");
-    if (row && e.target.closest("a, button")) api.homeUsed(row.dataset.row).catch(() => {}); // your own Home only, so a private session too
+    if (row && e.target.closest("a, button")) api.homeUsed(row.dataset.row).catch(() => {});
     const ep = e.target.closest("[data-home-ep]");
     if (ep) {
       const t = home.rows.find((r) => r.key === "podcasts").episodes[Number(ep.dataset.homeEp)];
