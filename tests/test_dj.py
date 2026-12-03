@@ -223,3 +223,20 @@ def test_two_hosts(client, monkeypatch):
     assert seen["schema"]["properties"]["intro"]["type"] == "array" and "two hosts" in seen["prompt"]
     client.patch("/api/dj/settings", json={"cohost": ""})
     assert "duo" not in client.post("/api/dj/next", json={"first": True}).json()
+
+
+def test_favourites_set_takes_versions_from_the_two_chosen(client, monkeypatch):
+    # the two favourites picked are the songs chosen: their kinds of version decide, not a majority vote
+    from shelf import versions
+    monkeypatch.setattr(dj, "write", lambda *a, **k: None)
+    login(client)
+    ids = [t["id"] for t in client.get("/api/tracks/random?limit=10").json()]
+    for tid in ids[:2]:
+        for _ in range(3):
+            client.post(f"/api/tracks/{tid}/played")
+    voted = []
+    real = versions.common_kinds
+    monkeypatch.setattr(versions, "common_kinds", lambda rows: voted.append(len(list(rows))) or real([]))
+    r = client.post("/api/dj/request", json={"text": "play my favourite songs", "hour": 20}).json()
+    assert r["theme"] == "favourites", r
+    assert 2 not in voted, voted

@@ -1823,7 +1823,8 @@ def create_app(cfg: Config, start_scanner: bool = True) -> FastAPI:
                 chosen = best(favs[:16], 2)
                 if not chosen:
                     return None
-                more = _recommend(chosen, [r for r in pool if r["id"] not in {c["id"] for c in chosen}], rng.randrange(1, 10**6), 8)
+                more = _recommend(chosen, [r for r in pool if r["id"] not in {c["id"] for c in chosen}], rng.randrange(1, 10**6), 8,
+                                  fair=chosen)  # their kinds of version are fair game
                 more = sorted(more, key=lambda t: fit(t["id"]) + rng.random() * 0.25)[:3]
                 first = chosen[0]
                 n = recent.get(first["id"], 0)

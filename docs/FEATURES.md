@@ -330,7 +330,8 @@ Redmi 9.
   "Acoustic Soul"); remasters, edits and feat. aren't versions; a word in the song's own name isn't
   ("Live Forever"). Full-width brackets count (NFKC). `base` is the title without its
   version/remaster/feat. parts ("Song (Part 2)" stays its own song), folded in any script (Latin
-  accents dropped, other scripts' marks kept); `song_key` = first credited artist ("&"/"+" read as
+  accents dropped, other scripts' marks kept: Unicode letters, digits and marks stay, so Hindi vowel
+  signs and Thai tone marks count); `song_key` = first credited artist ("&"/"+" read as
   "and") + base; a title with no letters/digits or a generic one ("Intro", "Outro", "Interlude",
   "Skit", "Untitled", "Hidden/Bonus Track", with a number) is never the same song as another.
   `versions.info` works a song's kind and key out once per track id (while title/album/artist stay
@@ -339,7 +340,7 @@ Redmi 9.
   the fence (album versions first) (controller ruling, 2026-12-03: a fitting live song beats a jump
   to another genre); versions keep to the same per-album/per-artist/own-artist caps. Which kinds
   are fair game: `fair=` the songs the person chose (Autoplay: the anchor, else the seed; song
-  radio: the seed, not its padding), else `versions.common_kinds(mine)`, a kind more than half of
+  radio: the seed, not its padding; the DJ's favourites set: its two favourites), else `versions.common_kinds(mine)`, a kind more than half of
   `mine` is (a playlist of live songs; an artist's one live album doesn't count). One version per
   song, none of a song in `mine` or `taken` (Autoplay passes the whole queue and trail). Artist
   radio's own third: album versions first (unless most of theirs are another kind), each song

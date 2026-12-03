@@ -78,14 +78,17 @@ _GENERIC = re.compile(r"^(?:intro|outro|interlude|skit|untitled|hidden track|bon
 
 def _fold(s: str) -> str:
     """Lowercase words in any script, punctuation gone: Latin accents dropped ("Beyoncé" is
-    "beyonce"), every other script's marks kept (Japanese が isn't か)."""
+    "beyonce"), every other script's marks kept (Japanese が isn't か, Hindi की isn't क)."""
     out, prev = [], ""
     for c in unicodedata.normalize("NFKD", s or ""):
         if unicodedata.combining(c) and prev and prev < "ɐ":
             continue
         out.append(c)
         prev = c
-    return re.sub(r"[\W_]+", " ", unicodedata.normalize("NFC", "".join(out)).casefold()).strip()
+    # letters, digits and marks stay (Hindi's vowel signs, Thai's tone marks: "की" isn't "क");
+    # everything else is a space
+    t = unicodedata.normalize("NFC", "".join(out)).casefold()
+    return " ".join("".join(c if unicodedata.category(c)[0] in "LNM" else " " for c in t).split())
 
 
 def _parts(title: str) -> list[str]:

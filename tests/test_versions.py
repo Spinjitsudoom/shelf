@@ -137,3 +137,12 @@ def test_live_only_as_a_performance():
     for album in ["Live on Broadway", "Live On Two Legs", "Live and Dangerous", "Live, 1985", "Acoustic", "Acoustic Sessions",
                   "Greatest Hits Acoustic", "Live After Death"]:
         assert versions.kind("Song", album) is not None, album
+
+
+def test_scripts_with_combining_vowel_signs_stay_distinct():
+    k = lambda t: versions.song_key({"id": 1, "title": t, "artist": "Arijit Singh"})
+    hindi = ["तुम ही हो", "तुम ही हा", "कि", "का", "की"]
+    thai = ["ไม่", "ไม้", "ใจ", "ใจดี"]
+    for titles in (hindi, thai):
+        assert len({k(t) for t in titles}) == len(titles), [k(t) for t in titles]
+    assert k("तुम ही हो") == k("तुम ही हो (Live)") and k("ไม่") == k("ไม่ - Live")
