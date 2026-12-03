@@ -577,8 +577,12 @@ def frame_host(b, server):
     r = probe_results(b)
     ctx = r["context"]["value"]
     assert (ctx["slot"], ctx["kind"], ctx["item"]) == ("panel", "album", {"id": 1}), ctx
-    sizes = b.wait("the panel's height to reach the app", lambda: [c["args"] for c in calls() if c["call"] == "resize"])
-    assert all(set(a) == {"px"} and a["px"] > 0 for a in sizes), sizes
+    # The page may first measure itself before the frame is shown (0), then its real height: wait
+    # for that, and the app must end up with a real height.
+    sizes = b.wait("the panel's height to reach the app",
+                   lambda: (lambda s: s if s and s[-1].get("px", 0) > 0 else None)([c["args"] for c in calls() if c["call"] == "resize"]))
+    print("panel resize calls:", sizes)
+    assert all(set(a) == {"px"} for a in sizes) and sizes[-1]["px"] > 0, sizes
 
 
 def raw_call(b, url_part, call, id):
