@@ -316,11 +316,11 @@ Redmi 9.
   `docs/superpowers/specs/2026-12-03-album-versions-and-anchored-autoplay-design.md`; owner: "I keep
   getting live versions"). `versions.py` reads a song's version from its title's extra parts (a
   bracketed part not at the start, or after a spaced dash) and its album's title: `kind` → live
-  ("(Live …)", "[Live]", "- Live …", "(Recorded Live)"; albums "Live", "Live at/in/from …", "Live: …",
+  ("(Live …)", "[Live]", "- Live …", "(Recorded Live)", "(BBC/Peel Session)"; albums "Live", "Live at/in/from …", "Live: …",
   "Live 1993", "… Live" unless a verb ("Long Live", "Where We Live"), "in Concert"), demo ("Demo",
   "Rough Mix", "Alternate Take", "Outtake", "Rehearsal"; albums "… Demos"), remix ("… Remix", "… Mix"
   except the album-version mixes "Original/Album/Stereo/Mono/Radio/2018 Mix", "Dub", "Extended/Club
-  Version"; albums "Remixes"), acoustic ("Acoustic", "Unplugged", "Stripped"; albums "MTV Unplugged");
+  Version", a DJ mix's "(Mixed)"; albums "Remixes"), acoustic ("Acoustic", "Unplugged", "Stripped"; albums "MTV Unplugged");
   remasters, edits and feat. aren't versions; a word in the song's own name isn't ("Live Forever").
   `base` is the title without its version/remaster/feat. parts ("Song (Part 2)" stays its own song);
   `song_key` = first credited artist + base. `_recommend` (Autoplay, radio, daily mixes, Discover,

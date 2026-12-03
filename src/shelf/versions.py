@@ -22,25 +22,26 @@ from functools import lru_cache
 
 from .videos import fold
 
-KINDS = ("live", "demo", "remix", "acoustic")
-
 # A title's extra parts: bracketed groups (not at the very start) and what follows a spaced dash.
 _BRACKETS = re.compile(r"(?<=\S)\s*[(\[]([^()\[\]]*)[)\]]")
 _DASH = re.compile(r"\s+[-–—]\s+")
 # "Live" as a version: on its own, or followed by where, when or a separator
-# ("Live at Wembley", "Live 1993", "Live / 2009 Remaster"); "Live Forever" isn't one.
+# ("Live at Wembley", "Live 1993", "Live / 2009 Remaster"); "Live Forever" isn't one. A BBC or
+# Peel session is played live in the studio.
 _LIVE = re.compile(r"(?:^|[\s/,;:])(?:recorded\s+)?live(?:$|[\s/,;:!.)\]-]*$|\s*[/,;:–—-]|\s*\d"
-                   r"|\s+(?:at|in|from|on|version|recording|session|sessions|performance|edit|take|track)\b)")
+                   r"|\s+(?:at|in|from|on|version|recording|session|sessions|performance|edit|take|track)\b)"
+                   r"|\b(?:bbc|peel)\s+sessions?\b")
 _DEMO = re.compile(r"\bdemos?\b|\brough\s+(?:mix|version|take|cut)\b|\b(?:alternate|alternative|alt\.?)\s+"
                    r"(?:take|version|mix)\b|\bouttakes?\b|\brehearsal\b|\bearly\s+(?:take|version)\b|\btake\s+\d")
 _ACOUSTIC = re.compile(r"\bacoustic\b|\bunplugged\b|\bstripped\b")
-_REMIX = re.compile(r"\bremix(?:es|ed)?\b|\bdub\b|\b(?:extended|club)\s+(?:version|edit|mix)\b")
+# "(Mixed)" is a DJ mix compilation's track, blended into the next.
+_REMIX = re.compile(r"\bremix(?:es|ed)?\b|^mixed$|\bdub\b|\b(?:extended|club)\s+(?:version|edit|mix)\b")
 _MIX = re.compile(r"\bmix\b")
 # Mixes that are the album version: "(Original Mix)", "(Album Mix)", "(2009 Stereo Mix)", "(2018 Mix)".
 _ALBUM_MIX = re.compile(r"^(?:\d{4}\s+)?(?:(?:original|album|stereo|mono|main|lp|radio|single|remastered|new)\s+)*"
                         r"(?:\d{4}\s+)?mix$")
 # Anything that decorates a title without making it another song, for base().
-_DECORATION = re.compile(r"\b(?:re-?master(?:ed)?|remaster|edit|version|mix|remix(?:es|ed)?|live|demos?|acoustic|"
+_DECORATION = re.compile(r"\b(?:re-?master(?:ed)?|remaster|edit|version|mix|mixed|remix(?:es|ed)?|live|demos?|acoustic|"
                          r"unplugged|stripped|feat|ft|featuring|with|mono|stereo|explicit|clean|bonus|single|"
                          r"takes?|outtakes?|rehearsal|dub|instrumental|deluxe|edition|recorded|sessions?|from)\b")
 _FEAT = re.compile(r"\s+(?:feat\.?|ft\.|featuring)\s+.*$", re.I)

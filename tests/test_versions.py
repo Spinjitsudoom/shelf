@@ -5,7 +5,7 @@ def test_live_from_the_title():
     for title in ["Bohemian Rhapsody (Live at Wembley '86)", "Paranoid [Live]", "Hurt - Live", "Hurt – Live in Paris",
                   "One (Live)", "Creep (Live Version)", "Enter Sandman (Live 1993)", "Song - Live At The BBC",
                   "Song (Live from Brixton Academy)", "Song (2011 Remaster) [Live]", "Song (Recorded Live)",
-                  "Song (Live / 2009 Remaster)", "Song - Live/Remastered 2015", "Song (Live on KEXP)"]:
+                  "Song (Live / 2009 Remaster)", "Song - Live/Remastered 2015", "Song (Live on KEXP)", "Song (BBC Session)", "Song - Peel Session 1979"]:
         assert versions.kind(title, "Greatest Hits") == "live", title
 
 
@@ -38,6 +38,7 @@ def test_demo_remix_acoustic():
     assert versions.kind("Song - Extended Mix", "Album") == "remix"
     assert versions.kind("Song (Extended Version)", "Album") == "remix"
     assert versions.kind("Song (Dub)", "Album") == "remix"
+    assert versions.kind("Song (Mixed)", "DJ-Kicks") == "remix"  # a DJ mix compilation's track
     assert versions.kind("Song", "The Remixes") == "remix"
     assert versions.kind("Song (Acoustic)", "Album") == "acoustic"
     assert versions.kind("Song (Acoustic Version)", "Album") == "acoustic"
@@ -52,7 +53,7 @@ def test_album_versions_arent_versions():
                   "Song (feat. Someone)", "Song [feat. Someone]", "Song feat. Someone", "Song (Original Mix)",
                   "Song (Album Version)", "Song (2009 Stereo Mix)", "Song (Mono)", "Song (2018 Mix)", "Song (Radio Mix)",
                   "Song (Single Version)", "Mix Tape", "Song (Part 2)", "(I Can't Get No) Satisfaction",
-                  "Song (Bonus Track)", "Megamix Medley", "Song - Mixed", "Remix to Ignition"]:
+                  "Song (Bonus Track)", "Megamix Medley", "Remix to Ignition"]:
         assert versions.kind(title, "Album") is None, title
     assert versions.kind(None, None) is None
     assert versions.kind("", "") is None
