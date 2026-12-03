@@ -4,7 +4,7 @@
 // With no connection, requests fail with status 0 and the app switches to offline mode:
 // downloaded albums, playlists and Favourites still open, from what was saved with them.
 
-import { offline } from "./offline.js";
+import { keepForLater, offline } from "./offline.js";
 
 let onUnauthorized = () => {};
 export const setUnauthorizedHandler = (fn) => { onUnauthorized = fn; };
@@ -100,6 +100,9 @@ async function changed(promise) {
   window.dispatchEvent(new CustomEvent("playlists-changed"));
   return r;
 }
+
+/** Send the listens kept for later (the server just took one, so it's taking them again). */
+const sendKeptPlays = () => offline.flushPlays((id, at, priv) => api.playedAt(id, at, priv)).catch(() => {});
 
 export const api = {
   session: () => request("GET", "session"),
@@ -290,10 +293,11 @@ export const api = {
   clearHistory: () => request("DELETE", "history"),
   storage: () => request("GET", "storage"),
   clearStorage: () => request("POST", "storage/clear"),
-  // Offline listens are kept and sent later, with when they happened.
+  // A listen that couldn't be sent (offline, or trouble on the way) is kept and sent later, with
+  // when it happened; only the server's "no" for good (keepForLater) lets it go.
   /** `priv`: in a private session: counts for you, hidden from others, not scrobbled. */
   played: (id, priv) => request("POST", `tracks/${id}/played${priv ? "?private=1" : ""}`)
-    .catch((e) => { if (e.status === 0) return offline.queuePlay(id, priv); }),
+    .then((r) => { sendKeptPlays(); return r; }, (e) => { if (keepForLater(e)) return offline.queuePlay(id, priv); }),
   playedAt: (id, at, priv) => request("POST", `tracks/${id}/played?at=${at}${priv ? "&private=1" : ""}`),
   streamUrl: (id, q) => `api/tracks/${id}/stream?q=${q}`,
 };

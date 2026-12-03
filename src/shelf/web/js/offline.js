@@ -7,7 +7,7 @@
 //                key is "album:12", "playlist:3" or "liked"; data is what the server sent
 //                for that page, so it can be shown offline
 //   covers       { albumId, version, blob }
-//   plays        { trackId, at, private? }                      listens made offline (private: in a private session)
+//   plays        { trackId, at, private? }                      listens not sent yet (private: in a private session)
 //
 // A song shared by two downloaded collections is stored once, and goes when neither has it.
 // Downloads carry on after a reload: missing songs of every collection are queued at start.
@@ -26,6 +26,7 @@ const failed = new Set();
 let pumping = false;
 let current = null; // { id, received, total } while a song downloads
 let qualityOf = () => "veryhigh"; // set by main.js from Settings
+let flushing = false; // sending kept listens
 
 function open() {
   return new Promise((resolve, reject) => {
@@ -205,6 +206,14 @@ function describe(kind, data) {
   return { title: "Favourites", sub: "Playlist" };
 }
 
+/**
+ * Whether a listen that couldn't be sent is kept to send later (as the Android app's PlayOutbox).
+ * Only the server's own "no" for good lets it go: the song isn't there any more (404) or the play
+ * can't be taken (422). Anything else (no connection, signed out, a server or proxy error) keeps it,
+ * so a listen is never lost to a bad moment on the way.
+ */
+export const keepForLater = (e) => !(e?.status === 404 || e?.status === 422);
+
 export const offline = {
   ready,
   /** Where the download quality comes from (Settings). */
@@ -315,23 +324,30 @@ export const offline = {
     if (db) await tx("plays", "readwrite", (s) => s.add(row));
   },
 
-  /** Send listens made offline (oldest first) with `send(trackId, at, private)`. */
+  /** Send kept listens (oldest first) with `send(trackId, at, private)`. One that's still kept
+   *  for later (keepForLater) stops it and keeps the rest; one refused for good goes. */
   async flushPlays(send) {
-    await ready;
-    if (!db) return 0;
-    const rows = await tx("plays", "readonly", (s) => Promise.all([reqP(s.getAllKeys()), reqP(s.getAll())]));
-    const [keys, values] = rows;
-    let sent = 0;
-    for (let i = 0; i < keys.length; i++) {
-      try {
-        await send(values[i].trackId, values[i].at, !!values[i].private);
-      } catch (e) {
-        if (e.status === 0) break; // offline again: try later
+    if (flushing) return 0; // one at a time (a listen sent and coming back online can both ask)
+    flushing = true;
+    try {
+      await ready;
+      if (!db) return 0;
+      const rows = await tx("plays", "readonly", (s) => Promise.all([reqP(s.getAllKeys()), reqP(s.getAll())]));
+      const [keys, values] = rows;
+      let sent = 0;
+      for (let i = 0; i < keys.length; i++) {
+        try {
+          await send(values[i].trackId, values[i].at, !!values[i].private);
+          sent++;
+        } catch (e) {
+          if (keepForLater(e)) break; // offline again, or trouble on the way: try later
+        }
+        await tx("plays", "readwrite", (s) => s.delete(keys[i]));
       }
-      await tx("plays", "readwrite", (s) => s.delete(keys[i]));
-      sent++;
+      return sent;
+    } finally {
+      flushing = false;
     }
-    return sent;
   },
 
   /** Try failed songs again (e.g. when the connection comes back). */
