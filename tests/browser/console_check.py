@@ -7,8 +7,9 @@ Run it by name (it isn't part of the normal suite):
 
     UV_PROJECT_ENVIRONMENT=~/.local/share/shelf/venv UV_LINK_MODE=copy uv run pytest -q -p no:cacheprovider tests/browser/console_check.py -s
 
-It starts its own Shelf on a free port with a temporary data folder and a two-song temporary
-library (never real music folders), drives headless Chromium with --mute-audio in a 1280×800
+It starts its own Shelf on a free port with a temporary data folder and a small generated library
+(Band's two-song "First", then six four-song albums by three artists, so Home and the grids have
+rows of cards; never real music folders), drives headless Chromium with --mute-audio in a 1280×800
 window, and stops both at the end. Skipped when chromium-browser isn't installed.
 """
 
@@ -16,7 +17,9 @@ from __future__ import annotations
 
 import json
 import shutil
+import subprocess
 import tempfile
+import urllib.request
 import time
 from pathlib import Path
 
@@ -67,13 +70,52 @@ CONSOLE = "import('/js/console.js')"
 IS_ON = "document.body.classList.contains('console')"
 
 
+# Six more albums (artist, album, cover colour), four songs each: rows of cards on Home and the grids.
+ALBUMS = [("Northern Lights", "Aurora", "0x2050c0"), ("Northern Lights", "Polar Night", "0x103070"),
+          ("Velvet Ashtray", "Smoke Signals", "0x802020"), ("Velvet Ashtray", "Burnt Orange", "0xd06020"),
+          ("Harbour Gulls", "Low Tide", "0x707070"), ("Harbour Gulls", "High Tide", "0x20a060")]
+
+
+class Library(Server):
+    """The harness's Shelf ("First" stays album 1), with ALBUMS added: generated tones and covers."""
+
+    def prepare(self):
+        music = self.cfg.music_dirs[0]
+        img = music.parent / "img"
+        jobs = []
+        for n, (artist, album, colour) in enumerate(ALBUMS):
+            cover = img / f"{colour}.jpg"
+            subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", f"color=c={colour}:s=300x300",
+                            "-frames:v", "1", str(cover)], check=True)
+            for t in range(1, 5):
+                path = music / artist / f"20{10 + n} - {album}" / f"0{t} {album} {t}.mp3"
+                path.parent.mkdir(parents=True, exist_ok=True)
+                jobs.append(subprocess.Popen(
+                    ["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", f"sine=frequency={300 + 40 * t}:duration=2",
+                     "-i", str(cover), "-map", "0:a", "-map", "1:v", "-c:v", "mjpeg", "-disposition:v", "attached_pic",
+                     "-metadata", f"title={album} {t}", "-metadata", f"artist={artist}", "-metadata", f"album={album}",
+                     "-metadata", f"date={2010 + n}", "-metadata", f"track={t}", "-c:a", "libmp3lame",
+                     "-id3v2_version", "3", str(path)]))
+        for job in jobs:
+            assert job.wait() == 0, job.args
+        self.app.state.scanner.run_once()
+
+    def played(self, token, track_id):
+        """A play of that song (Home's rows of recent and most played albums fill in)."""
+        req = urllib.request.Request(f"{self.base}/api/tracks/{track_id}/played", method="POST",
+                                     headers={"Cookie": f"shelf_session={token}"})
+        urllib.request.urlopen(req).close()
+
+
 @pytest.fixture(scope="module")
 def shelf():
     root = Path(tempfile.mkdtemp(prefix="shelf-console-"))
     server = browser = None
     try:
-        server = Server(root)
+        server = Library(root)
         token = server.login()
+        for track_id in range(3, 27, 3):  # a play on each new album (Home's recent and most played rows)
+            server.played(token, track_id)
         browser = b = Browser(root / "chromium")
         b.send("Network.setCookie", {"name": "shelf_session", "value": token, "url": server.base + "/"}, session=b.page)
         b.send("Page.addScriptToEvaluateOnNewDocument", {"source": PAD_STUB}, session=b.page)
@@ -330,15 +372,17 @@ def test_redraw_keeps_focus(shelf):
     b.wait("the first song current", lambda: b.eval("document.getElementById('player-title').textContent === 'Opening'"))
     go(b, "#/")
     set_console(b, True)
-    title = "#view .card-title a[href='#/album/1']"  # the card's second link (its cover is the first)
+    title = "#view .card-title a[href='#/album/1']"  # inside the card: the card is the one stop
     push(b, LEFT_Y, 1)  # the controller in use
-    focus(b, title)
+    focus(b, title)  # (as the mouse might)
     renders = b.eval("window.__renders")
     tap(b, RB)
     b.wait("Home drawn again", lambda: b.eval(f"window.__renders > {renders} && window.__rendered === '#/'"), 5)
     b.pump(0.2)
     assert b.eval("document.getElementById('player-title').textContent") == "Closer"
-    assert b.eval(ACTIVE_IS.format(json.dumps(title))), b.eval("document.activeElement.outerHTML.slice(0, 100)")
+    # The same card, by its cover (Home's hero links to the album too: the card is the second such stop).
+    assert b.eval(ACTIVE_IS.format(json.dumps(CARD))), b.eval("document.activeElement.outerHTML.slice(0, 100)")
+    assert b.eval("!document.activeElement.closest('.hero')")
     quiet(b)
 
 
@@ -469,7 +513,7 @@ def test_swap_roles(shelf):
            "set(v) { window.__seeks.push(v); d.set.call(this, v); } }); })()")
     set_console(b, True)
     focus(b, ROW)
-    tap(b, RIGHT)
+    tap(b, DOWN)  # (a song row is one stop: down to the next)
     b.wait("the D-pad to move the focus", lambda: not b.eval(ACTIVE_IS.format(json.dumps(ROW))), 3)
     assert b.eval("window.__seeks") == [], "the D-pad seeked"
     moved_to = b.eval("document.activeElement.outerHTML.slice(0, 80)")
@@ -478,6 +522,144 @@ def test_swap_roles(shelf):
     assert b.eval("document.activeElement.outerHTML.slice(0, 80)") == moved_to, "the stick moved the focus too"
     quiet(b)
 
+
+
+# ---------- one stop per card and row, the rail, the player bar ----------
+
+IN_PLAYER = "document.getElementById('player').contains(document.activeElement)"
+IN_RAIL = "!!document.activeElement.closest('.tabbar')"
+DESCRIBE = ("(() => { const a = document.activeElement; const r = a.getBoundingClientRect(); "
+            "return a.outerHTML.slice(0, 90) + ` @${Math.round(r.left)},${Math.round(r.top)}`; })()")
+
+
+def moved(b, axis, value):
+    """One stick move; what has the focus after it."""
+    push(b, axis, value)
+    return b.eval(DESCRIBE)
+
+
+SHELVES = "[...document.querySelectorAll('#view .row-shelf')].filter((s) => s.querySelectorAll('.album-card[data-album]').length >= 2)"
+COVERS = ".album-card[data-album] .card-art > a"
+
+
+def test_album_card_is_one_stop(shelf):
+    b = open_app(shelf)
+    set_console(b, True)
+    assert b.eval(f"{SHELVES}.length") >= 2, "Home needs two rows of album cards"
+    first = f"{SHELVES}[0].querySelector({json.dumps(COVERS)})"
+    push(b, LEFT_Y, 0.9)  # the controller in use
+    b.eval(f"{first}.focus()")
+    start = b.eval(f"{first}.getBoundingClientRect().left")
+    push(b, LEFT_X, 1)  # Right: one press to the next card's cover
+    assert b.eval(f"document.activeElement.matches({json.dumps(COVERS)}) && {SHELVES}[0].contains(document.activeElement)"), \
+        b.eval(DESCRIBE)
+    assert b.eval("document.activeElement.getBoundingClientRect().left") > start
+    b.eval(f"{first}.focus()")
+    push(b, LEFT_Y, 1)  # Down: one press to a card in the row below
+    assert b.eval(f"document.activeElement.matches({json.dumps(COVERS)}) && {SHELVES}[1].contains(document.activeElement)"), \
+        b.eval(DESCRIBE)
+
+
+def test_song_row_is_one_stop(shelf):
+    b = open_app(shelf, "#/album/2")
+    set_console(b, True)
+    b.eval("document.querySelector('#view .track-row .like-btn').click()")  # a liked song's heart stays shown
+    rows = "[...document.querySelectorAll('#view .track-row')]"
+    b.eval(f"{rows}[0].focus()")
+    push(b, LEFT_Y, 0.9)  # the controller in use
+    b.eval(f"{rows}[0].focus()")
+    for axis, value in ((LEFT_X, 1), (LEFT_X, -1)):  # never into the row's heart, ⋯ or links
+        push(b, axis, value)
+        assert b.eval(f"!{rows}.some((r) => r !== document.activeElement && r.contains(document.activeElement))"), b.eval(DESCRIBE)
+        b.eval(f"{rows}[0].focus()")
+    push(b, LEFT_Y, 1)
+    assert b.eval(f"document.activeElement === {rows}[1]"), b.eval(DESCRIBE)
+    push(b, LEFT_Y, 1)
+    assert b.eval(f"document.activeElement === {rows}[2]"), b.eval(DESCRIBE)
+    push(b, LEFT_Y, -1)
+    assert b.eval(f"document.activeElement === {rows}[1]"), b.eval(DESCRIBE)
+
+
+def test_x_on_card_opens_menu_with_play(shelf):
+    b = open_app(shelf, "#/albums")
+    set_console(b, True)
+    push(b, LEFT_Y, 1)  # the controller in use
+    focus(b, "#view .album-card[data-album] .card-art > a")
+    tap(b, X)
+    b.wait("the album's menu", lambda: visible(b, "#menu-layer .menu"), 3)
+    labels = b.eval("[...document.querySelectorAll('#menu-layer .menu-item')].map((i) => i.textContent.trim())")
+    print("\nalbum menu:", labels)
+    assert "Play" in labels, labels
+    tap(b, B)
+    b.wait("the menu closed", lambda: b.eval("document.getElementById('menu-layer').hidden"), 3)
+
+
+def test_player_bar_never_focused(shelf):
+    b = open_app(shelf, "#/album/1")
+    load_song(b)
+    quiet(b)
+    go(b, "#/")
+    set_console(b, True)
+    push(b, LEFT_Y, 1)  # the controller in use
+    b.eval("document.getElementById('view').scrollTop = 0; document.activeElement.blur()")  # from the top
+    seen = []
+    for _ in range(40):
+        push(b, LEFT_Y, 1)
+        seen.append(b.eval(DESCRIBE))
+        assert not b.eval(IN_PLAYER), seen
+        assert not b.eval(IN_RAIL), seen
+    print("\nwalked down:", len(set(seen)), "items, last", seen[-1])
+    assert b.eval("document.getElementById('view').contains(document.activeElement)"), seen[-1]
+
+
+def test_hidden_items_skipped(shelf):
+    b = open_app(shelf, "#/albums")
+    set_console(b, True)
+    focus(b, "#view .card-art a[href='#/album/2']")
+    tap(b, A)
+    b.wait("the album page", lambda: b.eval("window.__rendered === '#/album/2'"), 5)
+    b.wait("an item focused", lambda: b.eval("document.getElementById('view').contains(document.activeElement)"), 3)
+    got = b.eval("(() => { const a = document.activeElement; const r = a.getBoundingClientRect(); "
+                 "let o = 1; for (let n = a; n; n = n.parentElement) o *= Number(getComputedStyle(n).opacity); "
+                 "return { html: a.outerHTML.slice(0, 90), opacity: o, w: r.width, h: r.height, top: r.top, "
+                 "play: a.matches('.album-actions [data-action=\"play-list\"]') }; })()")
+    print("\nfirst focus on the album page:", got)
+    assert got["opacity"] > 0 and got["w"] > 0 and got["h"] > 0 and got["top"] >= 0, got
+    assert got["play"], got
+
+
+def test_rail_only_by_left(shelf):
+    b = open_app(shelf, "#/albums")
+    set_console(b, True)
+    focus(b, "#view .card-art a[href='#/album/2']")
+    tap(b, A)
+    b.wait("the album page", lambda: b.eval("window.__rendered === '#/album/2'"), 5)
+    b.wait("an item focused", lambda: b.eval("document.getElementById('view').contains(document.activeElement)"), 3)
+    seen = []
+    for _ in range(8):
+        seen.append(moved(b, LEFT_Y, 1))
+        assert not b.eval(IN_RAIL), seen
+    for _ in range(3):
+        seen.append(moved(b, LEFT_Y, -1))
+        assert not b.eval(IN_RAIL), seen
+    # On the Albums grid: Left from a card in the first column goes into the rail, Right comes back to it.
+    go(b, "#/albums")
+    left = ("[...document.querySelectorAll('#view .album-card[data-album] .card-art > a')]"
+            ".reduce((m, a) => a.getBoundingClientRect().left < m.getBoundingClientRect().left ? a : m)")
+    b.eval(f"{left}.focus()")
+    card = b.eval("document.activeElement.getAttribute('href')")
+    for _ in range(3):  # sideways from a card that isn't at the edge stays among the cards
+        push(b, LEFT_X, 1)
+    push(b, LEFT_X, -1)
+    assert not b.eval(IN_RAIL), b.eval(DESCRIBE)
+    b.eval(f"{left}.focus()")
+    push(b, LEFT_X, -1)
+    assert b.eval(IN_RAIL), b.eval(DESCRIBE)
+    push(b, LEFT_Y, 1)  # up and down move along the rail
+    assert b.eval(IN_RAIL), b.eval(DESCRIBE)
+    push(b, LEFT_X, 1)
+    assert b.eval("document.activeElement.getAttribute('href')") == card, b.eval(DESCRIBE)
+    assert b.eval("document.getElementById('view').contains(document.activeElement)")
 
 
 # ---------- the on-screen keyboard (osk.js) ----------

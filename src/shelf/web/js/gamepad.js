@@ -12,6 +12,14 @@ import * as keyboard from "./osk.js";
 const ITEMS = 'a[href], button, input, select, textarea, [tabindex]:not([tabindex="-1"]), iframe';
 const TEXT_TYPES = new Set(["text", "search", "url", "email", "number", "password", "tel"]);
 const MENU_BUTTON = '[data-action$="menu"], [data-action="menu-track"]';
+// One stop each for the controller: a card, the Home hero, the search top result, a song row. What's
+// inside (the cover's ▶, the title and artist links, a row's heart and ⋯) isn't a stop: A does the
+// stop's main thing and X opens its menu. (A missing song's row keeps its own buttons: it has no main thing.)
+export const STOP = [".album-card", ".search-card", ".search-top-result", ".hero:not(.hero-welcome)",
+  ".track-row:not(.pl-missing)"].join(", ");
+// The item a stop is reached by when it doesn't take the focus itself: its cover link (or button),
+// else its button (Add on a recommended song); else its first item.
+const PRIMARY = ".card-art > :is(a, button), .hero-art, .top-card-art, button";
 const RECENT_MS = 60_000; // the controller counts as in use this long after its last press
 const SCROLL_SPEED = 1200; // px a second with the right stick pushed all the way
 const VOLUME_STEP = 0.05;
@@ -27,6 +35,7 @@ let afterRender = null;   // { key, run }: to do once that page is drawn (Y's se
 const opened = new Map(); // page key -> { sel, nth }: the item A activated there, to come back to
 let lastFocus = null;     // { key, sel, nth }: the page item focused last, found again when the page redraws
 let lastUsed = -Infinity; // when the controller was last pressed or pushed
+let railFrom = null;      // the page item Left went into the rail from, for Right to come back to (gone with its page)
 
 const padRecent = () => performance.now() - lastUsed < RECENT_MS;
 
@@ -44,26 +53,62 @@ function topLayer() {
   return $("app");
 }
 
-/** The items in `root` the controller can move to. */
+/** The items in `root` the controller can move to: none hidden, see-through (a sticky bar faded
+ *  out, a ▶ shown only on hover) or without a size. */
 function itemsIn(root) {
   return [...root.querySelectorAll(ITEMS)].filter((el) => {
     if (el.matches(":disabled") || el.closest("[hidden], [inert], .plugin-overlay")) return false;
     if (!consoleOn() && el.closest(".console-only")) return false;
-    if (!el.checkVisibility({ visibilityProperty: true })) return false;
+    if (!el.checkVisibility({ visibilityProperty: true, opacityProperty: true })) return false;
     const r = el.getBoundingClientRect();
     return r.width > 0 && r.height > 0;
   });
 }
 
-/** The item the controller is on: the focused one, or the frame it marked. */
+/** What the controller moves among in `root`: one item per stop (in console mode or with the
+ *  controller in use), and in console mode nothing in the player bar (its buttons are on the
+ *  controller; the mouse still has it). */
+function candidates(root) {
+  const items = itemsIn(root);
+  const player = consoleOn() ? $("player") : null;
+  const stops = consoleOn() || padRecent();
+  const inside = new Map(); // stop -> its items
+  const out = [];
+  for (const el of items) {
+    if (player?.contains(el)) continue;
+    const stop = stops && el.closest(STOP);
+    if (!stop || !root.contains(stop)) { out.push(el); continue; }
+    if (!inside.has(stop)) { inside.set(stop, []); out.push(stop); } // in its place below
+    inside.get(stop).push(el);
+  }
+  return out.map((el) => {
+    const its = inside.get(el);
+    return !its || its.includes(el) ? el : its.find((i) => i.matches(PRIMARY)) ?? its[0];
+  });
+}
+
+/** The candidate standing for `el`: itself, or the one item of the stop it's in. */
+function itemFor(el, items) {
+  if (!el || items.includes(el)) return el ?? null;
+  const stop = el.closest?.(STOP);
+  return stop ? items.find((i) => stop.contains(i)) ?? null : null;
+}
+
+/** The item the controller is on: the focused one (or its stop's), or the frame it marked. */
 function current(items) {
-  const active = document.activeElement;
-  if (items.includes(active)) return active;
-  return padEl && items.includes(padEl) ? padEl : null;
+  return itemFor(document.activeElement, items) ?? (padEl && items.includes(padEl) ? padEl : null);
+}
+
+/** Where a page starts: its own main buttons (an album's Play) if it has them, else its first item. */
+function firstOnPage(items) {
+  const page = items.filter((el) => $("view").contains(el));
+  return page.find((el) => el.closest(".album-actions")) ?? page[0] ?? null;
 }
 
 /** Where to start with nothing focused: the page's first item, else the layer's. */
-const firstOf = (items) => items.find((el) => $("view").contains(el)) ?? items[0] ?? null;
+const firstOf = (items) => firstOnPage(items) ?? items[0] ?? null;
+
+const rail = () => document.querySelector(".tabbar");
 
 /** The controller is on `el` without it taking the focus (it shows the focus ring all the same). */
 function mark(el) {
@@ -132,18 +177,48 @@ function move(dir) {
     if (along) { nudge(grabbed, dir === "up" || dir === "right" ? 1 : -1); return; }
     letGo();
   }
-  const items = itemsIn(topLayer());
+  const items = candidates(topLayer());
   const from = current(items);
-  const next = from ? items[pickNext(from.getBoundingClientRect(), items.map((el) => el.getBoundingClientRect()), dir)] : firstOf(items);
+  if (!from) { const first = firstOf(items); if (first) focusItem(first); return; }
+  const next = railMove(from, items, dir) ?? nearest(from, zone(from, items), dir)
+    ?? (dir === "left" ? enterRail(from, items) : null);
   if (next) focusItem(next);
+}
+
+const nearest = (from, items, dir) =>
+  items[pickNext(from.getBoundingClientRect(), items.map((el) => el.getBoundingClientRect()), dir)] ?? null;
+
+/** The items on `from`'s side of the rail: the rail is its own zone. */
+function zone(from, items) {
+  const r = rail();
+  const inRail = !!r?.contains(from);
+  return items.filter((el) => !!r?.contains(el) === inRail);
+}
+
+/** In the rail, Right goes back to the page item it was entered from (else the page's first);
+ *  Left goes nowhere. Up and Down stay in it (zone). */
+function railMove(from, items, dir) {
+  if (!rail()?.contains(from) || (dir !== "left" && dir !== "right")) return null;
+  if (dir === "left") return from;
+  const back = itemFor(railFrom?.isConnected ? railFrom : null, items);
+  return back && !rail().contains(back) ? back : firstOnPage(items) ?? from;
+}
+
+/** Left with nothing more to the left on the page: into the rail, beside where the focus is. */
+function enterRail(from, items) {
+  const next = nearest(from, items.filter((el) => rail()?.contains(el)), "left");
+  if (next) railFrom = from;
+  return next;
 }
 
 /** LT / RT: about a screen up or down in the list or grid. */
 function page(dir) {
   letGo();
-  const items = itemsIn(topLayer());
+  const items = candidates(topLayer());
   const from = current(items);
-  const next = from ? items[pageTarget(from.getBoundingClientRect(), items.map((el) => el.getBoundingClientRect()), dir, innerHeight)] : firstOf(items);
+  if (!from) { const first = firstOf(items); if (first) focusItem(first); return; }
+  const pool = zone(from, items);
+  const next = pool[pageTarget(from.getBoundingClientRect(), pool.map((el) => el.getBoundingClientRect()), dir, innerHeight)];
   if (next) focusItem(next);
 }
 
@@ -182,8 +257,10 @@ function ident(el) {
 
 /** Where a page item is, to find it again after the page is drawn anew: { sel, nth }, or null. */
 function placeOf(el) {
-  const sel = $("view").contains(el) && ident(el);
-  return sel ? { sel, nth: itemsIn($("view")).filter((i) => i.matches(sel)).indexOf(el) } : null;
+  const items = candidates($("view"));
+  const item = itemFor(el, items);
+  const sel = item && $("view").contains(item) && ident(item);
+  return sel ? { sel, nth: items.filter((i) => i.matches(sel)).indexOf(item) } : null;
 }
 
 /** That item on the page now, if it's there. */
@@ -195,7 +272,7 @@ function findPlace(items, place) {
 /** A: let go of a slider, take hold of one, step a list, type in a field, or click. */
 function activate() {
   if (grabbed) { letGo(); return; }
-  const el = current(itemsIn(topLayer()));
+  const el = current(candidates(topLayer()));
   if (!el || el.localName === "iframe") return;
   if (el.matches("input[type=range]")) {
     grabbed = el;
@@ -231,9 +308,9 @@ function back() {
 /** X: the focused item's own menu (its ⋯ button, or the one a right-click opens). */
 function itemMenu() {
   if (menuOpen()) return;
-  const el = current(itemsIn(topLayer()));
+  const el = current(candidates(topLayer()));
   if (!el) return;
-  const button = el.matches(MENU_BUTTON) ? el : el.querySelector(MENU_BUTTON) ?? el.closest(".track-row")?.querySelector(MENU_BUTTON);
+  const button = el.matches(MENU_BUTTON) ? el : (el.closest(STOP) ?? el).querySelector(MENU_BUTTON);
   if (button) { button.click(); return; }
   const r = el.getBoundingClientRect();
   el.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, button: 2,
@@ -304,9 +381,9 @@ function rendered(e) {
   // and goes back to the same item if it was in it.
   const active = document.activeElement;
   if (redraw && active && active !== document.body && !$("view").contains(active)) return;
-  const items = itemsIn($("view"));
+  const items = candidates($("view"));
   const el = (redraw && lastFocus?.key === key ? findPlace(items, lastFocus) : null)
-    ?? findPlace(items, opened.get(key)) ?? items[0];
+    ?? findPlace(items, opened.get(key)) ?? firstOnPage(items);
   if (el) focusItem(el);
 }
 
