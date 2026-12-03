@@ -169,8 +169,8 @@ class Hub:
             return
         was, self._was = self._was, now
         if now[1]:
-            self.on_change("playing", track, dev.name)
-            if self.on_play is not None:
+            self.on_change("playing", track, dev.name)  # on_change reads state["private"] for the plugins
+            if self.on_play is not None and not state.get("private"):  # no plugin cues in a private session
                 try:
                     self.on_play(track, dev.name, state.get("context"))
                 except Exception:

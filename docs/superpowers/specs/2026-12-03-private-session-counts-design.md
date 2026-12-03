@@ -17,8 +17,11 @@ A play in a private session:
   added up, and private plays are in them (owner, 2026-12-03); nothing there says who played;
 - **is hidden from everyone else as yours:** Friend activity, the listener's profile (top songs/artists),
   Blends with other people, and any other place one person sees another's listening;
-- **doesn't leave the server:** not sent to Last.fm / ListenBrainz, not sent to webhooks, not passed
-  to plugins' `played` events that could publish it.
+- **doesn't leave the server, except to the listener's own webhooks:** not sent to Last.fm /
+  ListenBrainz, not passed to plugins (no `played`, `song.started`, `song.paused`, `play.started` or
+  `song.skipped` events, and left out of plugins' history). The listener's own webhooks do get
+  private plays and a private session's Connect playing/paused (owner, 2026-12-03: a webhook is that
+  person's own choice).
 
 "Share what I listen to" (account-wide) is unchanged: off still hides everything from others.
 
@@ -39,7 +42,8 @@ A play in a private session:
 - **Server:** queries that show one person's listening to another person exclude `private = 1`:
   Friend activity, profile pages (`/api/profile/{id}`), Blends, the Connect/now-playing presence if it
   reads plays, Admin's per-person listening if shown to others (an admin seeing counts is fine).
-  `scrobbler.queue`, `_tell_played` (webhooks) and plugin `played` events skip private plays.
+  `scrobbler.queue` and plugin events skip private plays; `_tell_played` sends them to the
+  listener's webhooks only (`Sender.emit(..., plugins=False)`).
   Everything a person sees about their own listening includes them.
 - **Clients:** web player (player.js) and Android (PlaybackService: counter and skips) send plays and
   skips in a private session with `private=1` instead of not sending them. Offline-kept plays carry

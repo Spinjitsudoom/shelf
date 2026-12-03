@@ -38,7 +38,8 @@ class DbLibrary:
             where.append("t.genre LIKE ?")
             args.append(f"%{genre}%")
         if not_played_by is not None:
-            where.append("t.id NOT IN (SELECT track_id FROM plays WHERE user_id = ? AND played_at > ?)")
+            # Private-session plays left out: any plugin may ask this about anyone.
+            where.append("t.id NOT IN (SELECT track_id FROM plays WHERE user_id = ? AND played_at > ? AND private = 0)")
             args += [not_played_by, since or 0]
         sql = f"{self.TRACK_SELECT}{' WHERE ' + ' AND '.join(where) if where else ''} ORDER BY t.id LIMIT ?"
         with self.db() as conn:

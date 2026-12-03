@@ -10,12 +10,12 @@ def login(client):
 
 def test_the_dj_is_off_until_turned_on(client):
     assert client.post("/api/login", json={"password": "hunter2"}).status_code == 200
-    assert client.get("/api/session").json()["features"] == {"dj": False}
+    assert client.get("/api/session").json()["features"]["dj"] is False
     assert client.post("/api/dj/next", json={"first": True}).status_code == 404
     assert client.post("/api/dj/prepare", json={}).status_code == 404
     assert client.get("/api/dj/settings").json()["enabled"] is False  # admins can still see and set it up
     client.patch("/api/dj/settings", json={"enabled": True})
-    assert client.get("/api/session").json()["features"] == {"dj": True}
+    assert client.get("/api/session").json()["features"]["dj"] is True
     assert client.post("/api/dj/next", json={"first": True}).status_code == 200
     client.patch("/api/dj/settings", json={"enabled": False})
     assert client.post("/api/dj/next", json={"first": True}).status_code == 404

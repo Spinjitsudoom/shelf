@@ -164,10 +164,11 @@ class Sender:
         self.listener = None  # also told every event (the plugins, plugins/seams.py)
         threading.Thread(target=self._loop, name="webhooks", daemon=True).start()
 
-    def emit(self, event: str, data: dict, user_id: int | None = None) -> int:
+    def emit(self, event: str, data: dict, user_id: int | None = None, plugins: bool = True) -> int:
         """Queues the message for every hook that wants it: listening events to the user's own
-        hooks only. How many were queued."""
-        if self.listener is not None:
+        hooks only. How many were queued. `plugins`: tell the plugins too (not for a private
+        session: a webhook is that person's own choice, a plugin isn't)."""
+        if plugins and self.listener is not None:
             try:
                 self.listener(event, data, user_id)
             except Exception:

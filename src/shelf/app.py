@@ -655,11 +655,12 @@ def create_app(cfg: Config, start_scanner: bool = True) -> FastAPI:
 
     scanner.on_scanned = _tell_library
 
-    def _tell_played(user_id: int, track_id: int) -> None:
+    def _tell_played(user_id: int, track_id: int, private: bool = False) -> None:
+        """A listen, to this person's webhooks, and to the plugins unless it's from a private session."""
         with session(cfg.db_path) as conn:
             row = conn.execute(f"{TRACK_SELECT} WHERE t.id = ?", (track_id,)).fetchone()
         if row:
-            hooks.emit("played", {"track": webhooks.track_json(row)}, user_id)
+            hooks.emit("played", {"track": webhooks.track_json(row)}, user_id, plugins=not private)
 
     def _watch_dir() -> Path | None:
         with session(cfg.db_path) as conn:
@@ -778,7 +779,8 @@ def create_app(cfg: Config, start_scanner: bool = True) -> FastAPI:
         return {"setup": not auth.has_users(), "signedIn": user is not None,
                 "user": _me_json(user) if user else None, "version": __version__,
                 "secureUrl": app.state.secure_url,
-                "features": {"dj": _dj_on() if user else False}}
+                "features": {"dj": _dj_on() if user else False,
+                             "privatePlays": True}}  # takes ?private=1 (apps check before sending one)
 
     @app.post("/api/session/handoff")
     def session_handoff():
@@ -2523,7 +2525,7 @@ def create_app(cfg: Config, start_scanner: bool = True) -> FastAPI:
     def played(track_id: int, at: float | None = Query(None), private: bool = Query(False)):
         """A listen. `at`: when, for listens made offline and sent later (up to 60 days back).
         `private`: in a private session; it counts for you (history, stats, mixes) but others
-        don't see it, and it isn't scrobbled or sent to webhooks and plugins."""
+        don't see it: it isn't scrobbled or told to plugins (your own webhooks still get it)."""
         if podcasts.is_episode(track_id):
             return {"ok": True}  # episodes keep a place instead; they aren't music plays
         now = time.time()
@@ -2538,7 +2540,7 @@ def create_app(cfg: Config, start_scanner: bool = True) -> FastAPI:
             )
         if not private:
             scrobbler.queue(uid(), track_id, when)
-            _tell_played(uid(), track_id)
+        _tell_played(uid(), track_id, private)
         return {"ok": True}
 
     @app.get("/api/tracks/random")
@@ -2821,14 +2823,16 @@ def create_app(cfg: Config, start_scanner: bool = True) -> FastAPI:
     def artist_page(name: str = Query(..., min_length=1, max_length=200)):
         """Everything on an artist page: releases, their most played songs, albums they
         appear on, and playlists with their songs. Plays are everyone's on this server added up
-        (a total says nothing about who played what); playlists are the viewer's."""
+        (a total says nothing about who played what); playlists are the viewer's. When it was last
+        played leaves out others' private-session plays (it would give them away as they happen)."""
         me_id = uid()
         with db() as conn:
             # Their albums, shared ones too: "Aerosmith & Yungblud" is on both pages.
             albums = [a for a in conn.execute(
-                """SELECT a.*, COUNT(p.id) AS plays, MAX(p.played_at) AS last_played
+                """SELECT a.*, COUNT(p.id) AS plays,
+                          MAX(CASE WHEN p.private = 0 OR p.user_id = ? THEN p.played_at END) AS last_played
                    FROM albums a LEFT JOIN plays p ON p.album_key = a.key
-                   GROUP BY a.id ORDER BY COALESCE(a.year, 9999) DESC, a.title COLLATE NOCASE""",
+                   GROUP BY a.id ORDER BY COALESCE(a.year, 9999) DESC, a.title COLLATE NOCASE""", (me_id,)
             ).fetchall() if credits.credited(a["artist"], name)]
             # Songs credited to the artist, on their own albums or others' (features too).
             keys = [a["key"] for a in albums]
@@ -2836,11 +2840,12 @@ def create_app(cfg: Config, start_scanner: bool = True) -> FastAPI:
             rows = conn.execute(
                 f"""SELECT {T_COLUMNS}, a.id AS album_id, a.title AS album_title, a.artist AS album_artist_name, a.cover_src,
                            (SELECT COUNT(*) FROM plays p WHERE p.track_id = t.id) AS plays,
-                           (SELECT MAX(played_at) FROM plays p WHERE p.track_id = t.id) AS last_played
+                           (SELECT MAX(played_at) FROM plays p WHERE p.track_id = t.id
+                              AND (p.private = 0 OR p.user_id = ?)) AS last_played
                     FROM tracks t JOIN albums a ON a.key = t.album_key
                     WHERE a.key IN ({','.join('?' * len(keys)) or 'NULL'})
                        OR t.artist IN ({','.join('?' * len(credits_with)) or 'NULL'})""",
-                (*keys, *credits_with),
+                (me_id, *keys, *credits_with),
             ).fetchall()
             tracks = list(rows)
             if not albums and not tracks:
@@ -3963,15 +3968,18 @@ def create_app(cfg: Config, start_scanner: bool = True) -> FastAPI:
     plugin_cues = plugin_seams.Cues()
 
     def make_hub(user_id: int) -> Hub:
-        """A person's Connect hub: what plays tells the webhooks, and plugins when something starts."""
+        """A person's Connect hub: what plays tells the webhooks, and plugins when something starts
+        (not in a private session: the person's own webhooks still hear of it, plugins don't)."""
         def on_play(track, device, context):
             started = plugin_cues.playing(user_id, (track or {}).get("id"), context)
             if started is not None:  # looking things up is the database's work: off the event loop
                 asyncio.get_running_loop().run_in_executor(
                     None, plugin_events.play_started, user_id, started, context, track, device)
-        return Hub(on_change=lambda event, track, device: hooks.emit(
-                       event, {"track": webhooks.track_json(track), "device": device}, user_id),
-                   on_play=on_play)
+        hub = Hub(on_change=lambda event, track, device: hooks.emit(
+                      event, {"track": webhooks.track_json(track), "device": device}, user_id,
+                      plugins=not (hub.state or {}).get("private")),
+                  on_play=on_play)
+        return hub
 
     app.state.make_hub = make_hub
 
