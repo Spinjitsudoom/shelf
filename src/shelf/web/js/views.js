@@ -171,7 +171,7 @@ export async function homeView(el, player) {
   el.innerHTML = `
     <div class="page">
       <header class="page-head">
-        <div><h1 class="page-title">Home</h1><p class="page-sub"><a class="home-stats" href="#/stats" title="Your listening">${week}</a></p></div>
+        <div><h1 class="page-title">Home</h1><p class="page-sub not-console"><a class="home-stats" href="#/stats" title="Your listening">${week}</a></p></div>
       </header>
       ${hero}
       ${rows}
@@ -245,7 +245,7 @@ function emptyLibrary() {
   return `
     <div class="empty">
       <strong>Your shelf is empty</strong>
-      <span class="admin-only">Add the folder where your music is in the
+      <span class="admin-only not-console">Add the folder where your music is in the
       <a href="#/admin" style="text-decoration:underline">admin dashboard</a>. New rips are picked up automatically every few minutes.</span>
       <span class="not-admin">Ask the person who runs this server to add the music folders.</span>
     </div>`;
@@ -334,7 +334,7 @@ function playlistRow(t, i) {
 
 /** An imported song the library doesn't have (yet): in its place, never played. */
 function missingRow(m, canEdit) {
-  const asked = m.request === "open" ? `<a class="pl-miss-req" href="#/requests">Asked for</a>`
+  const asked = m.request === "open" ? `<a class="pl-miss-req not-console" href="#/requests">Asked for</a>`
     : m.request === "declined" ? "Request declined" : "";
   return `
     <div class="track-row pl-row pl-missing" data-missing="${m.id}" title="Not in the library yet. It fills in when the music arrives.">
@@ -394,8 +394,8 @@ export async function playlistView(el, id, { find = "" } = {}) {
               ${tracks.length ? `
                 <button class="btn btn-primary" type="button" data-action="play-list"><svg><use href="#i-play"/></svg>Play</button>
                 <button class="btn squeeze" type="button" data-action="shuffle-list"><svg><use href="#i-shuffle"/></svg><span class="btn-text">Shuffle</span></button>` : ""}
-              ${p.canEdit ? `<button class="btn squeeze" type="button" data-action="pl-addpanel"><svg><use href="#i-plus"/></svg><span class="btn-text">Add</span></button>` : ""}
-              ${p.smart && p.mine ? `<button class="btn squeeze" type="button" data-action="pl-rules" title="Edit the rules that pick the songs"><svg><use href="#i-edit"/></svg><span class="btn-text">Edit rules</span></button>` : ""}
+              ${p.canEdit ? `<button class="btn squeeze not-console" type="button" data-action="pl-addpanel"><svg><use href="#i-plus"/></svg><span class="btn-text">Add</span></button>` : ""}
+              ${p.smart && p.mine ? `<button class="btn squeeze not-console" type="button" data-action="pl-rules" title="Edit the rules that pick the songs"><svg><use href="#i-edit"/></svg><span class="btn-text">Edit rules</span></button>` : ""}
               ${p.mine ? "" : `<button class="btn follow-btn" type="button" data-action="pl-follow" aria-pressed="${p.following}">${p.following ? "Following" : "Follow"}</button>`}
               ${tracks.length ? downloadButton("playlist", p.id) : ""}
               ${tracks.length > 1 && p.mine ? `<button class="btn squeeze mix-toggle" type="button" data-action="pl-mix" aria-pressed="${p.mix}"
@@ -411,8 +411,8 @@ export async function playlistView(el, id, { find = "" } = {}) {
           <div class="track-head pl-head" aria-hidden="true"><span>#</span><span>Title</span><span class="pl-bpm">BPM</span><span class="pl-key">Key</span><span class="pl-album">Album</span><span class="pl-added">Date added</span><span></span><span><svg><use href="#i-clock"/></svg></span></div>
           ${gapsAt(0)}${tracks.map((t, i) => playlistRow(t, i) + (p.mix && i < tracks.length - 1 ? transitionPill(t, tracks[i + 1], i) : "") + gapsAt(i + 1)).join("")}` : ""}
       </div>
-      ${tracks.length && p.canEdit ? `<div class="pl-findmore"><button class="text-btn" type="button" data-action="pl-findmore" aria-expanded="${find ? "true" : "false"}">Find more</button></div>` : ""}
-      <section class="pl-find"${(tracks.length && !find) || !p.canEdit ? " hidden" : ""}>
+      ${tracks.length && p.canEdit ? `<div class="pl-findmore not-console"><button class="text-btn" type="button" data-action="pl-findmore" aria-expanded="${find ? "true" : "false"}">Find more</button></div>` : ""}
+      <section class="pl-find not-console"${(tracks.length && !find) || !p.canEdit ? " hidden" : ""}>
         <h2 class="section-title">Let’s find something for your playlist</h2>
         <label class="search-box">
           <span class="sr-only">Search for songs to add</span>
@@ -421,7 +421,7 @@ export async function playlistView(el, id, { find = "" } = {}) {
         </label>
         <div id="pl-find-results"></div>
       </section>
-      ${tracks.length && p.canEdit ? `<section class="pl-recs" id="pl-recs" aria-labelledby="pl-recs-title">
+      ${tracks.length && p.canEdit ? `<section class="pl-recs not-console" id="pl-recs" aria-labelledby="pl-recs-title">
         <h2 class="pl-recs-title" id="pl-recs-title">Recommended</h2>
         <p class="page-sub">Based on what’s in this playlist</p>
         <div id="pl-recs-list"><p class="page-sub">Finding songs…</p></div>
@@ -524,7 +524,7 @@ export async function playlistsView(el) {
           <h1 class="page-title">Playlists</h1>
           <p class="page-sub">${list.length ? plural(list.length, "playlist") : "Make a playlist to mix songs from any album."}</p>
         </div>
-        <div class="head-tools"><button class="btn" type="button" data-action="pl-import"><svg><use href="#i-download"/></svg>Import</button><button class="btn" type="button" data-action="pl-make"><svg><use href="#i-sparkle"/></svg>Make a playlist</button><button class="btn" type="button" data-action="pl-smart-new"><svg><use href="#i-shuffle-smart"/></svg>Smart playlist</button><button class="btn btn-primary" type="button" data-action="pl-new"><svg><use href="#i-plus"/></svg>New playlist</button></div>
+        <div class="head-tools not-console"><button class="btn" type="button" data-action="pl-import"><svg><use href="#i-download"/></svg>Import</button><button class="btn" type="button" data-action="pl-make"><svg><use href="#i-sparkle"/></svg>Make a playlist</button><button class="btn" type="button" data-action="pl-smart-new"><svg><use href="#i-shuffle-smart"/></svg>Smart playlist</button><button class="btn btn-primary" type="button" data-action="pl-new"><svg><use href="#i-plus"/></svg>New playlist</button></div>
       </header>
       ${list.length || likes.count ? `<div class="shelf">
         <a class="pl-card" href="#/liked">
@@ -1042,7 +1042,7 @@ export async function searchView(el, query, player) {
       `<button class="chip" type="button" data-filter="${k}" aria-pressed="${k === filter}">${label}</button>`).join("");
     if (!Object.values(has).some(Boolean) && !(r.pluginSections ?? []).length) {
       setTracks([], null);
-      results.innerHTML = `<div class="empty"><strong>Nothing on your shelf matches “${esc(q)}”</strong>Check the spelling, or try fewer words. Not on the shelf at all? <a href="#/requests?artist=${encodeURIComponent(q)}" style="text-decoration:underline">Request it</a>.</div>`;
+      results.innerHTML = `<div class="empty"><strong>Nothing on your shelf matches “${esc(q)}”</strong>Check the spelling, or try fewer words.<span class="not-console"> Not on the shelf at all? <a href="#/requests?artist=${encodeURIComponent(q)}" style="text-decoration:underline">Request it</a>.</span></div>`;
       return;
     }
     const songs = filter === "all" ? r.tracks.slice(0, 4) : r.tracks;

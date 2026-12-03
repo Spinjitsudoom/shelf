@@ -1086,5 +1086,181 @@ def test_keyboard_number_field(shelf):
     tap(b, B)
 
 
+# ---------- the console look (style.css) ----------
+
+def box(b, selector):
+    """Where `selector` is on screen (screen pixels, after the zoom): [left, top, right, bottom]."""
+    return b.eval(f"(() => {{ const r = document.querySelector({json.dumps(selector)}).getBoundingClientRect(); "
+                  "return [r.left, r.top, r.right, r.bottom]; })()")
+
+
+def open_now_playing(b):
+    tap(b, SELECT)
+    b.wait("Now Playing open", lambda: b.eval("!document.getElementById('nowplaying').hidden"), 3)
+    b.pump(0.5)  # its opening animation
+
+
+@pytest.mark.parametrize("size", [(1920, 1080), (1280, 720)])
+def test_now_playing_fits(shelf, size):
+    """Sideways on a TV: the cover on the left, the rest on the right, nothing off screen, no scrolling;
+    the pad goes from the seek bar down to the buttons and from the bottom row up to them."""
+    width, height = size
+    b = open_app(shelf, "#/album/2")
+    load_song(b)
+    quiet(b)
+    set_console(b, True)
+    window(b, width, height)
+    push(b, LEFT_Y, 0.9)  # the controller in use
+    open_now_playing(b)
+    for sel in ("#np-deck", "#np-close", "#np-title", "#np-seek", "#np-play", "#np-lyrics-btn", "#np-queue"):
+        r = box(b, sel)
+        assert r[0] >= 0 and r[1] >= 0 and r[2] <= width + 0.5 and r[3] <= height + 0.5, (sel, r, size)
+    deck, seek = box(b, "#np-deck"), box(b, "#np-seek")
+    assert deck[2] <= seek[0], ("not side by side", deck, seek)
+    assert deck[3] - deck[1] >= height * 0.6, ("the cover is small", deck, size)
+    assert b.eval("(() => { const n = document.getElementById('nowplaying'); return n.scrollHeight <= n.clientHeight + 1; })()")
+    b.eval("document.getElementById('np-deck').dataset.playing = 'true'")  # the disc out (as while playing)
+    b.pump(1)
+    disc = box(b, "#np-deck .disc")
+    assert disc[0] >= 0 and disc[2] <= seek[0], ("the disc runs into the right side", disc, seek)
+    b.eval("document.getElementById('np-deck').dataset.playing = 'false'")
+    focus(b, "#np-close")  # down the right side: Close, the artist, the seek bar, the buttons
+    push(b, LEFT_Y, 1)
+    assert b.eval("!!document.activeElement.closest('#np-artist')"), b.eval(DESCRIBE)
+    push(b, LEFT_Y, 1)
+    assert b.eval("document.activeElement.id") == "np-seek", b.eval(DESCRIBE)
+    push(b, LEFT_Y, 1)
+    assert b.eval("!!document.activeElement.closest('.np-controls')"), b.eval(DESCRIBE)
+    focus(b, "#np-lyrics-btn")
+    push(b, LEFT_Y, -1)
+    assert b.eval("!!document.activeElement.closest('.np-controls')"), b.eval(DESCRIBE)
+    tap(b, B)
+    b.wait("Now Playing closed", lambda: b.eval("document.getElementById('nowplaying').hidden"), 3)
+
+
+def test_now_playing_normal_unchanged(shelf):
+    b = open_app(shelf, "#/album/2")
+    load_song(b)
+    quiet(b)
+    b.eval("document.getElementById('open-now-art').click()")
+    b.wait("Now Playing open", lambda: b.eval("!document.getElementById('nowplaying').hidden"), 3)
+    assert b.eval("getComputedStyle(document.querySelector('.np-inner')).flexDirection") == "column"
+    assert b.eval("getComputedStyle(document.querySelector('.np-inner')).maxWidth") == "560px"
+    b.eval("document.getElementById('np-close').click()")
+
+
+def test_focus_ring_visible_on_white(shelf):
+    """4 px of cobalt with a light ring around it (seen on white buttons and dark covers alike);
+    a held slider's ring doubled and thicker."""
+    b = open_app(shelf, "#/album/2")
+    set_console(b, True)
+    push(b, LEFT_Y, 0.9)  # the controller in use
+    b.eval("document.querySelector('.album-actions [data-action=\"shuffle-list\"]').focus({ focusVisible: true })")
+    # widths on screen: the computed width is before the zoom, rounded to whole screen pixels
+    # (4 px × 1.35 shows as 5; the old 3 px ring showed as 4)
+    style = b.eval("(() => { const a = document.activeElement, s = getComputedStyle(a); "
+                   "return [s.outlineStyle, parseFloat(s.outlineWidth) * a.currentCSSZoom, s.boxShadow]; })()")
+    print("\nring:", style)
+    assert style[0] == "solid" and style[1] >= 4.9, style
+    assert "255, 255, 255" in style[2], style  # the light outer ring
+    b.eval("document.getElementById('volume').classList.add('pad-grab')")
+    grab = b.eval("(() => { const v = document.getElementById('volume'), s = getComputedStyle(v); "
+                  "return [s.outlineStyle, parseFloat(s.outlineWidth) * v.currentCSSZoom]; })()")
+    b.eval("document.getElementById('volume').classList.remove('pad-grab')")
+    assert grab[0] == "double" and grab[1] >= 11.9, grab  # was 7 px (9 on screen)
+
+
+def test_rail_fits_720(shelf):
+    b = open_app(shelf)
+    set_console(b, True)
+    window(b, 1280, 720)
+    b.pump(0.2)
+    rail = box(b, ".tabbar")
+    links = b.eval("[...document.querySelectorAll('.tabbar a')].filter((a) => a.checkVisibility())"
+                   ".map((a) => { const r = a.getBoundingClientRect(); return [r.top, r.bottom]; })")
+    assert b.eval("(() => { const t = document.querySelector('.tabbar'); return t.scrollHeight <= t.clientHeight; })()"), (rail, links)
+    assert links[0][0] >= rail[1] and links[-1][1] <= rail[3], (rail, links)
+    b.eval("document.querySelector('.tabbar a[data-nav=\"console-settings\"]').focus({ focusVisible: true })")
+    assert b.eval("document.querySelector('.tabbar').scrollTop") == 0
+    assert box(b, ".tabbar a")[1] >= rail[1], "Home is cut at the top"
+
+
+# The text in sight that reads smaller than 20 px on screen (the zoom counted): "text, its size".
+SMALL_TEXT = """(() => {
+  const out = [];
+  const roots = [...document.querySelectorAll('#view, #player, .tabbar, #nowplaying:not([hidden])')];
+  for (const root of roots) for (const el of [root, ...root.querySelectorAll('*')]) {
+    if (!el.checkVisibility({ visibilityProperty: true, opacityProperty: true })) continue;
+    if (el.closest('.sr-only, [aria-hidden="true"], iframe, .np-lyrics, .ly-root')) continue;
+    const text = [...el.childNodes].filter((n) => n.nodeType === 3).map((n) => n.data).join('').trim();
+    if (!text) continue;
+    const r = el.getBoundingClientRect();
+    if (r.width < 1 || r.bottom < 0 || r.top > innerHeight || r.right < 0 || r.left > innerWidth) continue;
+    const px = parseFloat(getComputedStyle(el).fontSize) * el.currentCSSZoom;
+    if (px < 19.5) out.push(`${text.slice(0, 30)} ${px.toFixed(1)}px (${el.className || el.localName})`);
+  }
+  return [...new Set(out)];
+})()"""
+
+
+def test_text_readable_at_1080(shelf):
+    b = open_app(shelf, "#/album/2")
+    load_song(b)
+    quiet(b)
+    set_console(b, True)
+    window(b, 1920, 1080)
+    push(b, LEFT_Y, 0.9)  # the controller in use
+    pid = b.eval("import('/js/api.js').then(async ({ api }) => { const p = await api.createPlaylist({ name: 'Readable' }); "
+                 "await api.addToPlaylist(p.id, [3, 4, 5]); return p.id; })")
+    artist = b.eval("document.querySelector('#view a[href^=\"#/artist/\"]').getAttribute('href')")
+    small = {}
+    for page in ("#/", "#/albums", "#/album/2", artist, "#/artists", "#/playlists",
+                 f"#/playlist/{pid}", "#/queue", "#/podcasts", "#/console-settings", "#/search"):
+        go(b, page)
+        b.pump(0.3)
+        small[page] = b.eval(SMALL_TEXT)
+    b.eval("(() => { const i = document.getElementById('search-input'); i.value = 'tide'; i.dispatchEvent(new Event('input', { bubbles: true })); })()")
+    b.wait("results", lambda: b.eval("!!document.querySelector('#view .track-row')"), 5)
+    small["search results"] = b.eval(SMALL_TEXT)
+    open_now_playing(b)
+    small["now playing"] = b.eval(SMALL_TEXT)
+    tap(b, B)
+    print("\nsmall text:", small)
+    assert not any(small.values()), small
+
+
+HEAVY = ("[...document.querySelectorAll('a[href^=\"#/stats\"], a[href^=\"#/wrapped\"], a[href^=\"#/requests\"], "
+         "a[href^=\"#/admin\"], a[href^=\"#/store\"], [data-action=\"pl-import\"], [data-action=\"pl-new\"], "
+         "[data-action=\"pl-make\"], [data-action=\"pl-smart-new\"], [data-action=\"pl-findmore\"], "
+         "[data-action=\"pl-addpanel\"], [data-action=\"pl-add\"]')]"
+         ".filter((a) => a.checkVisibility() && a.getBoundingClientRect().width > 0).map((a) => a.outerHTML.slice(0, 80))")
+
+
+def test_no_heavy_links_in_console(shelf):
+    """Your listening, Requests, Admin, the plugin store and playlist editing are a mouse away: none
+    of them shows on the console pages (in the normal layout they all do)."""
+    b = open_app(shelf)
+    pid = b.eval("import('/js/api.js').then(async ({ api }) => { const p = await api.createPlaylist({ name: 'Console' }); "
+                 "await api.addToPlaylist(p.id, [3, 4, 5]); return p.id; })")
+    go(b, f"#/playlist/{pid}")
+    b.wait("Recommended", lambda: b.eval("!!document.querySelector('#pl-recs-list [data-action=\"pl-add\"], #pl-recs-list .page-sub:not(:empty)')"), 5)
+    assert b.eval(f"{HEAVY}.length"), "the playlist page has no editing to hide"
+    go(b, "#/playlists")
+    assert b.eval(f"{HEAVY}.length"), "the Playlists page has no Import to hide"
+    set_console(b, True)
+    found = {}
+    for page in ("#/", "#/albums", "#/album/2", "#/artists", "#/search", "#/playlists", f"#/playlist/{pid}",
+                 "#/podcasts", "#/queue", "#/console-settings"):
+        go(b, page)
+        b.pump(0.5)
+        found[page] = b.eval(HEAVY)
+    go(b, "#/search")
+    b.eval("(() => { const i = document.getElementById('search-input'); i.value = 'zzzqqq'; i.dispatchEvent(new Event('input', { bubbles: true })); })()")
+    b.wait("no results", lambda: b.eval("!!document.querySelector('#view .empty')"), 5)
+    found["search, nothing found"] = b.eval(HEAVY)
+    print("\nheavy:", found)
+    assert not any(found.values()), found
+
+
 if __name__ == "__main__":
     raise SystemExit(pytest.main(["-q", "-p", "no:cacheprovider", "-s", __file__]))
