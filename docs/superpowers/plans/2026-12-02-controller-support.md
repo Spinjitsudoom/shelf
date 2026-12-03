@@ -302,3 +302,107 @@ Behaviour (decided here, so the implementer doesn't guess):
   Expected: everything passes.
 - [ ] **Step 3: Commit and push**
   `git commit -m "Docs: controller support and console mode"`, `git push`.
+
+---
+
+## Round 2: from hands-on testing (2026-12-03)
+
+Added after the owner tried console mode and a tester drove it with a simulated controller (report:
+`.superpowers/sdd/console-ux-report.md`, screenshots in the session scratchpad). Spec additions:
+"Additions after the first build" in the design. Calls made by Claude, told to the owner: the player
+bar is off the focus path in console mode (its controls are on buttons; Now Playing has the rest);
+every card and song row is one stop (A opens/plays, X menu); the rail is a zone entered only with Left.
+Task 7 (docs) runs after these.
+
+### Task 8: One stop per card, the rail as its own zone, the player bar off the path
+
+**Files:** Modify `src/shelf/web/js/gamepad.js` (and `spatial.js` only if a pure helper is needed, with
+node tests); Test `tests/browser/console_check.py` (extend the test library to a few albums so grids are
+real: at least 6 albums by 3 artists, 4+ songs each).
+
+**Interfaces:** Consumes Tasks 1–5. Produces in gamepad.js: `STOP` (a selector list of one-stop
+containers) and the rule that inside a stop container nothing else is a candidate.
+
+Decided:
+- **One-stop containers** (console mode or pad in use): album cards, mix cards, playlist/artist/podcast
+  cards, the Home hero, the search top result, recommended rows, and every song row (`.track-row`) on any
+  page. The container (or its primary link) is the one candidate; inner links/buttons aren't. A =
+  its primary action (open the album/playlist/artist; play the song for a song row, as a click on the row
+  does now); X = its menu (the row's/card's existing menu; cards use the contextmenu path).
+- **Player bar off the path** in console mode: nothing in `#player` is a candidate (the mouse still uses
+  it). Down from the last row stays put.
+- **Invisible items aren't candidates:** computed `opacity: 0` (on the element or an ancestor up to the
+  layer), `visibility: hidden`, or zero size. (Fixes the sticky header's hidden Play button being the
+  first focus.)
+- **The rail is a zone:** from the page, only Left can enter the rail (and only from items at the left
+  edge of the view: when no page item lies to the left); Up/Down/Right from the page never pick a rail
+  item. In the rail, Up/Down move within it; Right returns to the item that was focused on the page
+  before entering the rail (else the first page item).
+- **First focus on a page:** the first visible item in reading order in `#view` (an album page's Play
+  button, then Shuffle, then track 1).
+
+Checks (console_check): `album_card_is_one_stop` (Down from a Home album card to the card below is one
+press; Right one press to the next card); `song_row_is_one_stop`; `x_on_card_opens_menu_with_play`;
+`player_bar_never_focused` (walk Down 40 times from Home's top: no focused element inside `#player`);
+`hidden_items_skipped` (album page first focus is visible, has non-zero opacity, is the Play button);
+`rail_only_by_left` (Down from album page's first item never lands in `.tabbar`; Left from a left-edge
+card enters the rail; Right comes back to that card).
+
+### Task 9: Navigation edges
+
+**Files:** Modify `src/shelf/web/js/gamepad.js`, `src/shelf/web/js/spatial.js` (+ `tests/js/spatial.test.mjs`
+for pure rules); Test `tests/browser/console_check.py`.
+
+Decided:
+- **Row ends:** Right at the end of a row with nothing to its right in that row stays put (no jump to the
+  next row or "See all"); the same for Left at the start (unless the rail rule applies).
+- **Uneven last row:** Down with no candidate overlapping the current column picks the nearest item in the
+  next row below (the row whose top is the smallest distance below), not nothing.
+  (`pickNext` gets this as a fallback; node test.)
+- **LT/RT** jump among stop containers only (cards/rows), never links or sliders.
+- **After a right-stick scroll**, if the focused item is outside the view, the next move starts from the
+  stop nearest the middle of what's visible instead of jumping back.
+- **Closing Now Playing** (Select or B) puts the focus back on what was focused before it opened.
+- **B never leaves Shelf:** when there's no in-app page to go back to (opened straight on a page), B goes
+  to Home instead of `history.back()`; on Home it does nothing.
+
+Checks: `row_end_stays`, `uneven_last_row_reachable`, `page_jump_lands_on_cards`,
+`scroll_then_move_from_view`, `now_playing_close_restores_focus`, `b_on_first_page_goes_home`.
+
+### Task 10: Look: Now Playing sideways, a stronger ring, readable text, 720p, fewer heavy links
+
+**Files:** Modify `src/shelf/web/style.css` (console section), `src/shelf/web/index.html` only if Now
+Playing needs a wrapper, `src/shelf/web/js/main.js`/`views.js` only to mark heavy links; Test
+`tests/browser/console_check.py`.
+
+Decided:
+- **Now Playing (console):** two columns: the cover left, sized to the window height minus margins
+  (never cut); title, artists, seek bar, time, buttons on the right, vertically centred; no scrolling at
+  1920×1080 or 1280×720. Lyrics/queue toggles stay reachable. The normal layout's Now Playing unchanged.
+- **Focus ring (console):** 4 px cobalt plus a 2 px light outer ring (so it shows on white buttons and
+  dark covers); `.pad-grab` keeps its doubled look, thicker.
+- **Text:** in console mode no text smaller than ~20 px on screen at 1080p after zoom (rail labels,
+  secondary lines, times).
+- **720p:** the rail fits (smaller icons/labels or two-line spacing reduced at heights < 800 px); Home's
+  first row isn't cut.
+- **Heavy links hidden in console mode:** the Home stats link and the Playlists page's Import/new
+  buttons, and any other link into the non-goal pages found on the console pages.
+
+Checks: `now_playing_fits` at 1920×1080 and 1280×720 (cover, seek, play button rects all inside the
+viewport; no scroll height overflow); `focus_ring_visible_on_white` (computed outline width ≥ 4 px);
+`rail_fits_720`; `no_heavy_links_in_console` (no visible `a[href^="#/stats"]`, `#/requests`, `#/admin`,
+`#/store` in console mode).
+
+### Task 11: Console-style keyboard (caps on LT, symbols on RT)
+
+**Files:** Modify `src/shelf/web/js/osk.js`, `src/shelf/web/style.css`; Test
+`tests/browser/console_check.py`.
+
+Decided (spec "Additions"): letters page = QWERTY rows only (q–p, a–l, z–m) plus Space, ⌫, Clear,
+Done; **LT** toggles capitals (keys show the case; typing follows it; it stays on until toggled, like
+caps lock); **RT** swaps to the symbols page (digits 1–0, then `. - ' & / : @ _ ! ?`) and back, keeping
+focus on the same row/column where possible. The separate digit and punctuation rows on the letters
+page go. X/Y/Start/LB/RB/B as before. The keyboard is shorter (target ≤ 40 % of a 1280×800 window).
+
+Checks: update the existing keyboard checks (typing "ac/dc …" now uses RT for symbols);
+`lt_types_capitals`; `rt_symbols_page`; `keyboard_height` (≤ 40 % of the window).
