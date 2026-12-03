@@ -208,3 +208,15 @@ def of(row) -> str | None:
 def song_key(row) -> tuple:
     """Which song this is, whatever the version: its first artist and base title."""
     return info(row).key
+
+
+def common_kinds(rows) -> set:
+    """The kinds of version that are fair game when these songs are all there is to go on (a
+    playlist, an artist's songs): a kind more than half of them are (a playlist of live songs),
+    and the album version. One live album among an artist's ten doesn't open the door."""
+    rows = list(rows)
+    counts: dict = {}
+    for r in rows:
+        k = of(r)
+        counts[k] = counts.get(k, 0) + 1
+    return {k for k, n in counts.items() if k and n * 2 > len(rows)} | {None}

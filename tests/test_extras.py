@@ -126,6 +126,95 @@ def test_one_version_of_a_song(client, library):
         assert "Hymn (Live at Leeds)" == got[-1], got
 
 
+def live_heavy_library(client, library):
+    """Band: six studio songs on two albums and seven live ones; Other: two jazz songs."""
+    from conftest import make_track
+    studio = ["Anthem", "Ballad Two", "Crowd", "Dawn", "Echo", "Fire"]
+    for i, t in enumerate(studio):
+        make_track(library / "Band" / f"LP{i % 2}" / f"{i:02d} {t}.mp3", title=t, artist="Band", album=f"LP{i % 2}", track=i + 1)
+    for i, t in enumerate([*studio, "Encore"]):
+        make_track(library / "Band" / "Live at Leeds" / f"{i:02d} {t}.mp3", title=t, artist="Band", album="Live at Leeds", track=i + 1)
+    for i, t in enumerate(["Ballad", "Lullaby"]):
+        make_track(library / "Other" / "Quiet" / f"{i:02d} {t}.mp3", title=t, artist="Other", album="Quiet", track=i + 1)
+    client.app.state.scanner.run_once()
+    login(client)
+    out = []
+    for a in client.get("/api/albums").json():
+        out += [t | {"album": a["title"]} for t in client.get(f"/api/albums/{a['id']}").json()["tracks"]]
+    return out
+
+
+def test_song_radio_live_songs_wait_even_when_the_artist_has_many(client, library):
+    # song radio adds a few of the artist's songs to the seed; live ones among them don't make live fair
+    songs = live_heavy_library(client, library)
+    seed = next(t for t in songs if t["title"] == "Anthem" and t["album"] == "LP0")
+    live = {t["id"] for t in songs if t["album"] == "Live at Leeds"}
+    for _ in range(6):
+        got = client.get(f"/api/radio?track={seed['id']}&limit=30").json()["tracks"][1:]
+        kinds = [t["id"] in live for t in got]
+        assert kinds == sorted(kinds), [(t["title"], t["album"]) for t in got]  # every studio song before any live one
+        keys = [t["title"] for t in got]
+        assert len(keys) == len(set(keys)) and "Anthem" not in keys, keys  # a song once, and not the seed again
+
+
+def test_suggest_counts_a_kind_only_when_most_of_the_songs_are(client, library):
+    songs = live_heavy_library(client, library)
+    by = lambda title, album: next(t["id"] for t in songs if t["title"] == title and t["album"] == album)
+    one_live = [by("Anthem", "Live at Leeds"), by("Dawn", "LP1"), by("Fire", "LP1")]
+    mostly_live = [by("Anthem", "Live at Leeds"), by("Crowd", "Live at Leeds"), by("Fire", "LP1")]
+    live = {t["id"] for t in songs if t["album"] == "Live at Leeds"}
+    for seed in range(1, 4):
+        got = client.post("/api/suggest", json={"trackIds": one_live, "seed": seed, "limit": 20}).json()
+        at = [t["id"] in live for t in got]
+        assert at == sorted(at) and any(at), [t["title"] for t in got]  # one live song in three: live waits
+        got = client.post("/api/suggest", json={"trackIds": mostly_live, "seed": seed, "limit": 20}).json()
+        at = [t["id"] in live for t in got]
+        assert at != sorted(at), [t["title"] for t in got]  # a mostly live playlist: live is fair game
+
+
+def test_versions_keep_to_the_variety_caps(client, library):
+    from conftest import make_track
+    login(client)
+    for i in range(6):  # one live album that fits well, another that fits less
+        make_track(library / "Big" / "Live" / f"{i}.mp3", title=f"Big {i} (Live)", artist="Big", album="Big Live", track=i + 1)
+    for i in range(3):
+        make_track(library / "Small" / "Live" / f"{i}.mp3", title=f"Small {i} (Live)", artist="Small", album="Small Live", track=i + 1)
+    make_track(library / "Big" / "Studio" / "0.mp3", title="Big Studio", artist="Big", album="Big Studio", track=1)
+    client.app.state.scanner.run_once()
+    with session(client.app.state.cfg.db_path) as conn:
+        conn.execute("UPDATE tracks SET genre = 'Jazz', bpm = 90")
+        conn.execute("UPDATE tracks SET genre = 'Polka', bpm = 150 WHERE artist IN ('Small', 'Band', 'band')")
+    t = {x["title"]: x["id"] for x in client.get("/api/tracks/random?limit=200").json()}
+    others = [t[x] for x in ("Opening", "Closer", "Late", "Early")]
+    for seed in range(1, 4):
+        got = [x["title"] for x in client.post("/api/suggest", json={"trackIds": [t["Big Studio"]], "exclude": others,
+                                                                     "seed": seed, "limit": 6}).json()]
+        assert sum(x.startswith("Big") for x in got[:4]) == 2 and sum(x.startswith("Small") for x in got[:4]) == 2, got
+
+
+def test_artist_radio_plays_their_album_versions_once(client, library):
+    songs = live_heavy_library(client, library)
+    live = {t["id"] for t in songs if t["album"] == "Live at Leeds"}
+    for _ in range(6):
+        got = client.get("/api/radio?artist=Band&limit=18").json()["tracks"]
+        theirs = [t for t in got if t["artist"].casefold() == "band"]
+        assert len(theirs) == 6 and not [t for t in theirs if t["id"] in live], [(t["title"], t["album"]) for t in got]
+        titles = [t["title"] for t in got]
+        assert len(titles) == len(set(titles)), titles
+
+
+def test_suggest_with_titles_in_any_script(client, library):
+    from conftest import make_track
+    login(client)
+    for i, (artist, title) in enumerate([("宇多田ヒカル", "光"), ("宇多田ヒカル", "誰かの願いが叶うころ"), ("Кино", "Кукушка"),
+                                         ("Кино", "Группа крови"), ("Άλκηστις", "Δρόμος")]):
+        make_track(library / "intl" / f"{i}.mp3", title=title, artist=artist, album=f"{artist} album", track=i + 1)
+    client.app.state.scanner.run_once()
+    t = {x["title"]: x["id"] for x in client.get("/api/tracks/random?limit=200").json()}
+    got = [x["title"] for x in client.post("/api/suggest", json={"trackIds": [t["光"]], "limit": 20}).json()]
+    assert {"誰かの願いが叶うころ", "Кукушка", "Группа крови", "Δρόμος"} <= set(got), got
+
+
 def fake_wikipedia(monkeypatch, pages, redirects=None, search=()):
     """Wikipedia's query API over some pages: titles (with redirects), or a search. Counts the calls."""
     from urllib.parse import parse_qs, urlsplit

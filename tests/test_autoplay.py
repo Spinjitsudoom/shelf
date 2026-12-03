@@ -306,7 +306,7 @@ VERSIONS += [("Buddy", "Buddy", "rock and roll", t) for t in ("Peggy Sue", "That
 VERSIONS += [("Metallica", "Metallica", "thrash metal", t) for t in ("One", "Battery", "Fight Fire")]
 
 
-def test_autoplay_puts_versions_last_and_never_repeats_a_song(tmp_path):
+def test_autoplay_puts_versions_after_the_album_ones_and_never_repeats_a_song(tmp_path):
     for c, songs in build_songs(tmp_path, VERSIONS):
         seed = songs["Jailhouse Rock"]["id"]
         trail = [songs["Blue Suede Shoes"]["id"], seed]
@@ -314,10 +314,31 @@ def test_autoplay_puts_versions_last_and_never_repeats_a_song(tmp_path):
         versions = {"Hound Dog (Live)", "Suspicious Minds"}  # a live song, and a song from a live album
         for _ in range(3):
             got = [x["title"] for x in similar(c, seed, limit=40, anchor=[seed], trail=trail, queued=queued)]
-            # behind every album version, even the metal outside the fence and Buddy's third song
-            assert set(got[-2:]) == versions and len(set(got) - versions) == len(got) - 2, got
-            assert "Metallica" in [songs[t]["artist"] for t in got[:-2]], got
+            # after the four album versions that fit (two each from Chuck and Buddy), but before the
+            # metal outside the fence: a live song that fits beats a jump to another genre
+            assert set(got[4:6]) == versions and songs[got[6]]["artist"] == "Metallica", got
             # one version per song: not one in the queue, nor a second Maybellene, nor Hound Dog twice
             assert "Johnny B. Goode (Live at the BBC)" not in got, got
             assert "Maybellene" in got and "Maybellene (Demo)" not in got, got
             assert "Hound Dog" not in got, got
+
+
+def test_autoplay_a_live_song_just_played_doesnt_open_the_door(tmp_path):
+    # the person chose a studio song; a live one played since (Autoplay's last resort, say):
+    # live songs still wait for the album versions that fit
+    for c, songs in build_songs(tmp_path, VERSIONS):
+        seed = songs["Jailhouse Rock"]["id"]
+        trail = [songs["Hound Dog (Live)"]["id"], seed]
+        for _ in range(3):
+            got = [x["title"] for x in similar(c, seed, limit=40, anchor=[seed], trail=trail)]
+            assert got.index("Suspicious Minds") == 4, got  # after two each from Chuck and Buddy
+
+
+def test_autoplay_with_titles_in_any_script(tmp_path):
+    songs_ = [("宇多田ヒカル", "First Love", "J-pop", t) for t in ("First Love", "Automatic", "光", "誰かの願いが叶うころ")]
+    songs_ += [("Кино", "Группа крови", "rock", t) for t in ("Группа крови", "Кукушка", "Звезда по имени Солнце")]
+    songs_ += [("방탄소년단", "Album", "K-pop", t) for t in ("봄날", "피 땀 눈물")]
+    for c, songs in build_songs(tmp_path, songs_):
+        got = [x["title"] for x in similar(c, songs["光"]["id"], limit=10)]
+        assert len(got) >= 6 and "Кукушка" in got, got
+        assert len(c.post("/api/suggest", json={"trackIds": [songs["光"]["id"]], "limit": 10}).json()) == 8

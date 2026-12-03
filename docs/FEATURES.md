@@ -316,19 +316,36 @@ Redmi 9.
   `docs/superpowers/specs/2026-12-03-album-versions-and-anchored-autoplay-design.md`; owner: "I keep
   getting live versions"). `versions.py` reads a song's version from its title's extra parts (a
   bracketed part not at the start, or after a spaced dash) and its album's title: `kind` → live
-  ("(Live …)", "[Live]", "- Live …", "(Recorded Live)", "(BBC/Peel Session)"; albums "Live", "Live at/in/from …", "Live: …",
-  "Live 1993", "… Live" unless a verb ("Long Live", "Where We Live"), "in Concert"), demo ("Demo",
-  "Rough Mix", "Alternate Take", "Outtake", "Rehearsal"; albums "… Demos"), remix ("… Remix", "… Mix"
-  except the album-version mixes "Original/Album/Stereo/Mono/Radio/2018 Mix", "Dub", "Extended/Club
-  Version", a DJ mix's "(Mixed)"; albums "Remixes"), acoustic ("Acoustic", "Unplugged", "Stripped"; albums "MTV Unplugged");
-  remasters, edits and feat. aren't versions; a word in the song's own name isn't ("Live Forever").
-  `base` is the title without its version/remaster/feat. parts ("Song (Part 2)" stays its own song);
-  `song_key` = first credited artist + base. `_recommend` (Autoplay, radio, daily mixes, Discover,
-  Blends, playlist suggestions, Smart Shuffle): a version comes after every album version (after
-  Autoplay's songs outside the fence too) unless `mine` has that kind; one version per song, none of
-  a song in `mine` or `taken` (Autoplay passes the whole queue and trail).
-  Autoplay keeps the order (`_version` marker; its small-library top-up also a song once, versions
-  last). Mood mixes keep their own one-version rule. No client change.
+  ("(Live …)", "[Live]", "- Live …", "(Recorded Live)", "(BBC/Peel Session)"; "live" only as a
+  performance: at the part's start or after a separator, alone or + at/in/from <place>, on <x>,
+  a year, version/session/…; not "(Where We Live)", "(Live On)", "(Live in My Head)"; albums "Live",
+  "Live!", "Live: …", "Live 1993", "Live at/in/from/on/after …", "Live and Dangerous/Loud/…" (not "Live
+  and Let Die", "Live On", "Live, Laugh, Love"), "… Live" unless a verb ("Long Live", "Where We
+  Live"), "in Concert"), demo ("Demo", "Rough Mix", "Alternate Take", "Outtake", "Rehearsal"; albums
+  "… Demos"), remix ("… Remix", "… Mix" except the album-version mixes "Original/Album/Stereo/Mono/
+  Radio/2018 Mix" and reissue remixes "2017 Remix", "Stereo/Mono Remix", "Steven Wilson Remix",
+  "Dolby Atmos Mix", "Remixed 2009"; "Dub", "Extended/Club Version", a DJ mix's "(Mixed)"; albums
+  "Remixes", judged on the album's own name so "Animals (2018 Remix)" isn't), acoustic ("Acoustic",
+  "Unplugged", "Stripped"; albums "MTV Unplugged", "Acoustic", "… Acoustic", "Acoustic Sessions", not
+  "Acoustic Soul"); remasters, edits and feat. aren't versions; a word in the song's own name isn't
+  ("Live Forever"). Full-width brackets count (NFKC). `base` is the title without its
+  version/remaster/feat. parts ("Song (Part 2)" stays its own song), folded in any script (Latin
+  accents dropped, other scripts' marks kept); `song_key` = first credited artist ("&"/"+" read as
+  "and") + base; a title with no letters/digits or a generic one ("Intro", "Outro", "Interlude",
+  "Skit", "Untitled", "Hidden/Bonus Track", with a number) is never the same song as another.
+  `versions.info` works a song's kind and key out once per track id (while title/album/artist stay
+  the same). `_recommend` (Autoplay, radio, daily mixes, Discover, Blends, playlist suggestions,
+  Smart Shuffle): order = album versions that fit, versions that fit, then Autoplay's songs outside
+  the fence (album versions first) (controller ruling, 2026-12-03: a fitting live song beats a jump
+  to another genre); versions keep to the same per-album/per-artist/own-artist caps. Which kinds
+  are fair game: `fair=` the songs the person chose (Autoplay: the anchor, else the seed; song
+  radio: the seed, not its padding), else `versions.common_kinds(mine)`, a kind more than half of
+  `mine` is (a playlist of live songs; an artist's one live album doesn't count). One version per
+  song, none of a song in `mine` or `taken` (Autoplay passes the whole queue and trail). Artist
+  radio's own third: album versions first (unless most of theirs are another kind), each song
+  once, and no other version of them in the rest. Autoplay keeps the order (`_version`/`_far`
+  markers; its small-library top-up also a song once, versions last). Mood mixes keep their own
+  one-version rule. No client change.
 - **Unreleased (on main, 2026-12-03): Autoplay stays near where you started** (same spec; owner:
   "switch to one genre and it slowly starts switching me to something else"; owner chose anchoring
   over a strict genre fence). `autoplay.fits` takes `anchor` (`autoplay.Anchor`: the chosen songs'

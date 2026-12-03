@@ -14,7 +14,7 @@
 
 **A private session still counts for you.** What you play in a private session now stays in your own history, Home, mixes and stats, but other people don't see it (Friend activity, profiles, Blends), plugins don't get it, and it isn't sent to Last.fm or ListenBrainz. Android's Private session setting now says so. Update the server before the Android app.
 
-**Album versions first.** Autoplay, radio, your mixes and suggestions now play the album version of a song, and keep live, demo, remix and acoustic versions for when nothing else fits, unless you chose one of those yourself (start from a live song and live songs are fair game). A song is also suggested only once, in one version, and never one that's already playing, queued or just played in another version.
+**Album versions first.** Autoplay, radio, your mixes and suggestions now play the album version of a song, and keep live, demo, remix and acoustic versions until the album versions that fit run out, unless you chose one of those yourself (start from a live song, or a playlist of mostly live songs, and live songs are fair game). A reissue's new mix ("2017 Remix") counts as the album version. A song is also suggested only once, in one version, and never one that's already playing, queued or just played in another version. Titles in any language work the same way.
 
 **Autoplay stays near where you started.** Each song Autoplay picks still follows the feel of what just played, but it also has to stay close to the songs you chose to start with, so an hour of country can no longer creep step by step into rap. A song from another genre still gets in when it really sounds like what you chose.
 
