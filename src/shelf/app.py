@@ -3240,7 +3240,7 @@ def create_app(cfg: Config, start_scanner: bool = True) -> FastAPI:
 
     def _recommend(mine, pool, seed: int, limit: int, playlist_id: int | None = None, *,
                    fence: bool = False, recent_artists=(), energies: dict | None = None, energy_target: float | None = None,
-                   boost: set | frozenset = frozenset(), taken=()) -> list[dict]:
+                   boost: set | frozenset = frozenset(), taken=(), anchor=()) -> list[dict]:
         """Score `pool` by how well each song fits `mine`: shared artists and genres, and
         tempos and keys that sit well together. `seed` shuffles near-ties (Refresh).
         Album versions first (versions.py): a live, demo, remix or acoustic song comes after
@@ -3249,8 +3249,9 @@ def create_app(cfg: Config, start_scanner: bool = True) -> FastAPI:
         (Autoplay: the queue and the songs just played).
         Autoplay: `fence` keeps songs from genres unrelated to `mine` behind every song that
         fits (autoplay.fits: by energy when `energies` has the song and `energy_target` is set,
-        else by genre), and artists in `recent_artists` score lower, more so the more often
-        they're in it (up to three times). With an energy target, closer energy and sounding
+        else by genre) or not near the songs the person chose (`anchor`: autoplay.near_anchor),
+        and artists in `recent_artists` score lower, more so the more often they're in it (up
+        to three times). With an energy target, closer energy and sounding
         alike count for more, and genre is only a nudge. Autoplay's results are marked `_far`
         (outside the fence) and `_version` so it keeps them in their places."""
         if not mine:
@@ -3276,7 +3277,8 @@ def create_app(cfg: Config, start_scanner: bool = True) -> FastAPI:
         era_fit: dict[int, float] = {}
         mine_ids = [t["id"] for t in mine]
         # Sounds like: how close each song is to the songs of `mine` it's nearest to.
-        near = sound.nearest(sound.library_vectors(cfg.db_path), mine_ids, [t["id"] for t in pool])
+        vectors = sound.library_vectors(cfg.db_path)
+        near = sound.nearest(vectors, mine_ids, [t["id"] for t in pool])
         # Belongs together: shares playlists or listening sessions with them.
         with_them = together.scores(*together.load(cfg.db_path), set(mine_ids))
         keys = {analysis.camelot(t["musical_key"]) for t in mine} - {None}
@@ -3288,6 +3290,14 @@ def create_app(cfg: Config, start_scanner: bool = True) -> FastAPI:
             recent[fold(a)] = recent.get(fold(a), 0) + 1
         fence_genres, fence_words = frozenset(genre_n), frozenset(word_n)
         outside: set[int] = set()
+        # Autoplay's starting point: the songs the person chose (autoplay.near_anchor).
+        start, near_start = None, {}
+        if fence and anchor:
+            felt = [(energies or {})[t["id"]] for t in anchor if t["id"] in (energies or {})]
+            start_genres = frozenset(g for t in anchor for g in genres.song_genres(t, known))
+            start = autoplay.Anchor(sum(felt) / len(felt) if felt else None, start_genres, genres.words(start_genres))
+            if start_genres:
+                near_start = sound.nearest(vectors, [t["id"] for t in anchor], [t["id"] for t in pool])
         # Chose a live song? Then live is fair game; other versions still wait for the album ones.
         fair_kinds = {versions.of(t) for t in mine} | {None}
         late: set[int] = set()  # versions that come after every album version
@@ -3334,7 +3344,8 @@ def create_app(cfg: Config, start_scanner: bool = True) -> FastAPI:
                 if e is not None and energy_target is not None:  # follow the feel
                     s += 1.5 * max(0.0, 1 - abs(e - energy_target) / autoplay.ENERGY_STEP) + 1.5 * max(0.0, near.get(t["id"], 0.0))
                 if not autoplay.fits(theirs, fence_genres, fence_words, near.get(t["id"], 0.0), genres.words,
-                                     energy=e, target=energy_target):
+                                     energy=e, target=energy_target, anchor=start,
+                                     sounds_like_anchor=near_start.get(t["id"], 0.0)):
                     outside.add(t["id"])
             if versions.of(t) not in fair_kinds:
                 late.add(t["id"])
@@ -4022,10 +4033,11 @@ def create_app(cfg: Config, start_scanner: bool = True) -> FastAPI:
         three songs the person chose themselves; `trail`: the last songs played (oldest first);
         `queued`: songs already in the queue. Songs are matched to anchor and trail together, so
         the music drifts with what's playing but doesn't run away from where it started (see
-        autoplay.py for the genre fence and the spacing). Songs played in the last 48 hours,
-        and queued ones, are left out, and so are other versions of them and of the songs just
-        played; live, demo, remix and acoustic versions come after every album version
-        (versions.py). An app sending only the song gets it as both."""
+        autoplay.py for the fence, staying near the songs chosen, and the spacing). Songs
+        played in the last 48 hours, and queued ones, are left out, and so are other versions
+        of them and of the songs just played; live, demo, remix and acoustic versions come
+        after every album version (versions.py). An app sending only the song gets it as
+        both, so the song is where Autoplay started."""
         if podcasts.is_episode(track_id):
             return []  # after an episode, nothing plays by itself
         me_id = uid()
@@ -4059,7 +4071,7 @@ def create_app(cfg: Config, start_scanner: bool = True) -> FastAPI:
         ranked = _recommend(context, pool, random.randrange(1, 10**6), min(len(pool), max(limit * 8, 80)),
                             fence=True, recent_artists=heard, energies=energies,
                             energy_target=sum(felt) / len(felt) if felt else None, boost=suggested,
-                            taken=heard_rows)
+                            taken=heard_rows, anchor=chosen or [seed])
         # Album versions, then the other versions; each: songs that fit, songs outside the
         # fence, then an artist's songs past their two.
         per: dict[str, int] = {}

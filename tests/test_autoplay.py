@@ -194,7 +194,27 @@ def test_fits_follows_energy_not_genre():
 
 
 def test_autoplay_follows_the_feel(radio, monkeypatch):
-    # Metallica 1 is a ballad; Steely plays loud soft rock; everything else in rock is calm
+    # Metallica 1 is a ballad that sounds like the rock and roll; Steely plays loud soft rock;
+    # everything else in rock is calm
+    c, songs = radio
+    calm = {"rock and roll": 0.2, "soft rock": 0.25, "thrash metal": 0.9}
+    feel = {x["id"]: (0.22 if t == "Metallica 1" else 0.95 if t.startswith("Steely") else calm[genre_of(t)]) for t, x in songs.items()}
+    from shelf import sound
+    monkeypatch.setattr(sound, "energy", lambda rows: feel)
+    ballad = songs["Metallica 1"]["id"]
+    monkeypatch.setattr(sound, "nearest", lambda vecs, mine, cands: {i: 0.7 for i in cands if i == ballad})
+    trail = [songs["Elvis 1"]["id"], songs["Chuck 1"]["id"]]
+    for _ in range(3):
+        got = [x["title"] for x in similar(c, trail[-1], limit=40, anchor=trail, trail=trail) if not x["title"].startswith("Chuck")]
+        # two each from Elvis, Buddy, Fleetwood, Eagles and Doobie, and the ballad: 11 that fit before anything loud
+        first = got[:11]
+        assert "Metallica 1" in first, got
+        assert not [t for t in first if t.startswith(("Steely", "Slayer", "Metallica 2", "Metallica 3"))], got
+
+
+def test_autoplay_quiet_but_unlike_the_start_waits(radio, monkeypatch):
+    # the same quiet metal song, but it doesn't sound like the rock and roll the person chose:
+    # energy alone no longer lets it in
     c, songs = radio
     calm = {"rock and roll": 0.2, "soft rock": 0.25, "thrash metal": 0.9}
     feel = {x["id"]: (0.22 if t == "Metallica 1" else 0.95 if t.startswith("Steely") else calm[genre_of(t)]) for t, x in songs.items()}
@@ -203,10 +223,63 @@ def test_autoplay_follows_the_feel(radio, monkeypatch):
     trail = [songs["Elvis 1"]["id"], songs["Chuck 1"]["id"]]
     for _ in range(3):
         got = [x["title"] for x in similar(c, trail[-1], limit=40, anchor=trail, trail=trail) if not x["title"].startswith("Chuck")]
-        # two each from Elvis, Buddy, Fleetwood, Eagles and Doobie, and the ballad: 11 that fit before anything loud
-        first = got[:11]
-        assert "Metallica 1" in first, got
-        assert not [t for t in first if t.startswith(("Steely", "Slayer", "Metallica 2", "Metallica 3"))], got
+        # the ten from Elvis, Buddy, Fleetwood, Eagles and Doobie first
+        assert "Metallica 1" not in got[:10] and "Metallica 1" in got, got
+
+
+def test_fits_stays_within_reach_of_the_start():
+    w = genres.words
+    country = frozenset({"country"})
+    start = autoplay.Anchor(energy=0.2, genres=country, words=w(country))
+    # a step of 0.15 from the songs just played, but 0.40 from the songs chosen: too far
+    assert not autoplay.fits(country, country, w(country), 0.0, w, energy=0.6, target=0.45, anchor=start)
+    assert autoplay.fits(country, country, w(country), 0.0, w, energy=0.45, target=0.45, anchor=start)  # 0.25 away
+    assert autoplay.fits(country, country, w(country), 0.0, w, energy=0.5, target=0.45, anchor=start)  # 0.30: still in
+    # rap after country rap: fits the songs just played, but shares nothing with the country chosen
+    walked = frozenset({"country rap"})
+    rap = frozenset({"rap"})
+    assert not autoplay.fits(rap, walked, w(walked), 0.0, w, energy=0.3, target=0.3, anchor=start)
+    assert not autoplay.fits(rap, walked, w(walked), 0.0, w, energy=0.3, target=0.3, anchor=start, sounds_like_anchor=0.5)
+    assert autoplay.fits(rap, walked, w(walked), 0.0, w, energy=0.3, target=0.3, anchor=start, sounds_like_anchor=0.6)
+    # a genre word in common, or no genre to go on, is enough
+    assert autoplay.fits(frozenset({"country rock"}), walked, w(walked), 0.0, w, energy=0.3, target=0.3, anchor=start)
+    assert autoplay.fits(frozenset(), walked, w(walked), 0.0, w, energy=0.3, target=0.3, anchor=start)
+    # nothing measured or tagged about the start: only the songs just played count
+    blank = autoplay.Anchor(energy=None, genres=frozenset(), words=frozenset())
+    assert autoplay.fits(rap, walked, w(walked), 0.0, w, energy=0.6, target=0.45, anchor=blank)
+
+
+def test_autoplay_a_genre_walk_cant_drift_past_the_start(tmp_path, monkeypatch):
+    # chose country; then country rap played: rap shares a word with what just played, but not
+    # with the country the person chose, so it waits until the country and country rap run out
+    songs_ = [(a, a, "country", f"{a} {n}") for a in ("Dolly", "Willie") for n in (1, 2, 3)]
+    songs_ += [(a, a, "country rap", f"{a} {n}") for a in ("Breland", "Lilnas") for n in (1, 2, 3)]
+    songs_ += [(a, a, "rap", f"{a} {n}") for a in ("Kendrick", "Drake", "Nas") for n in (1, 2, 3)]
+    from shelf import sound
+    for c, songs in build_songs(tmp_path, songs_):
+        monkeypatch.setattr(sound, "energy", lambda rows: {x["id"]: 0.5 for x in songs.values()})
+        seed = songs["Breland 1"]["id"]
+        trail = [songs["Dolly 1"]["id"], songs["Lilnas 1"]["id"], seed]
+        for _ in range(3):
+            got = [x["artist"] for x in similar(c, seed, limit=20, anchor=[songs["Dolly 1"]["id"]], trail=trail)]
+            # Dolly's two left, two of Willie's and Lilnas's two first
+            assert not {"Kendrick", "Drake", "Nas"} & set(got[:6]) and "Kendrick" in got, got
+
+
+def test_autoplay_energy_cant_creep_away_from_the_start(tmp_path, monkeypatch):
+    # chose calm songs (0.2), the songs just played crept up to 0.4: songs at 0.55 are one more
+    # step from those, but too far from the start, so the 0.3 ones come first
+    songs_ = [(a, a, None, f"{a} {n}") for a in ("Calm", "Warm", "Hot", "Lukewarm", "Mild", "Hotter", "Hottest", "Fiery")
+              for n in (1, 2)]
+    from shelf import sound
+    for c, songs in build_songs(tmp_path, songs_):
+        level = {"Calm": 0.2, "Warm": 0.4, "Lukewarm": 0.3, "Mild": 0.3, "Hot": 0.55, "Hotter": 0.55, "Hottest": 0.55, "Fiery": 0.55}
+        monkeypatch.setattr(sound, "energy", lambda rows: {x["id"]: level[x["artist"]] for x in songs.values()})
+        start = songs["Calm 1"]["id"]
+        trail = [songs["Warm 1"]["id"], songs["Warm 2"]["id"]]
+        for _ in range(3):
+            got = [x["artist"] for x in similar(c, trail[-1], limit=20, anchor=[start], trail=trail)]
+            assert set(got[:5]) == {"Calm", "Lukewarm", "Mild"}, got
 
 
 # ---------- album versions first ----------

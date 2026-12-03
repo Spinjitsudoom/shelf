@@ -16,6 +16,8 @@
 
 **Album versions first.** Autoplay, radio, your mixes and suggestions now play the album version of a song, and keep live, demo, remix and acoustic versions for when nothing else fits, unless you chose one of those yourself (start from a live song and live songs are fair game). A song is also suggested only once, in one version, and never one that's already playing, queued or just played in another version.
 
+**Autoplay stays near where you started.** Each song Autoplay picks still follows the feel of what just played, but it also has to stay close to the songs you chose to start with, so an hour of country can no longer creep step by step into rap. A song from another genre still gets in when it really sounds like what you chose.
+
 **Android keeps a listen it couldn't send.** If sending a listen failed because of a network or server problem (some mobile networks put plain-http requests through a proxy), the app now keeps it with the time you played it and sends it later. Only a song the server no longer has drops it. The app's log says why a listen wasn't sent.
 
 ## Shelf 2.1.2: plugins ask first, and their pages are sealed

@@ -329,6 +329,16 @@ Redmi 9.
   a song in `mine` or `taken` (Autoplay passes the whole queue and trail).
   Autoplay keeps the order (`_version` marker; its small-library top-up also a song once, versions
   last). Mood mixes keep their own one-version rule. No client change.
+- **Unreleased (on main, 2026-12-03): Autoplay stays near where you started** (same spec; owner:
+  "switch to one genre and it slowly starts switching me to something else"; owner chose anchoring
+  over a strict genre fence). `autoplay.fits` takes `anchor` (`autoplay.Anchor`: the chosen songs'
+  mean energy, genres, genre words) and `sounds_like_anchor`; `near_anchor`: energy within
+  `ANCHOR_REACH` 0.30 of the chosen songs (when both measured) as well as `ENERGY_STEP` 0.20 of the
+  songs just played, and when the chosen songs have genres, a candidate with genres must share a
+  genre or genre word with them or sound close to them (`sound.nearest` to the chosen songs ≥
+  `ANCHOR_SOUND` 0.6), so "Hurt" can still lead to a quiet metal song that really sounds alike.
+  Untagged songs pass the genre part. Songs that don't fit still come after all that fit. `similar`
+  passes `anchor=chosen or [seed]` (old apps: the seed is the anchor).
 - **Unreleased (on main, 2026-12-03): a private session still counts for you** (spec
   `docs/superpowers/specs/2026-12-03-private-session-counts-design.md`). The apps send listens and
   skips in a private session with `?private=1` (`plays.private`); they count for the listener

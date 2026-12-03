@@ -1,10 +1,14 @@
 """Autoplay's rules for what may come next and in what order.
 
 - The fence follows the feel: a measured song fits when its energy (sound.energy, 0 calmest to 1
-  most intense) is within ENERGY_STEP of the songs just played, whatever its genre, so "Hurt" can
-  lead to a quiet Slipknot song but soft rock never jumps into a loud metal track. Songs not
-  measured yet fall back to the genre fence: a shared genre, or genre word ("rock"), or a very
-  close sound.
+  most intense) is within ENERGY_STEP of the songs just played, so "Hurt" can lead to a quiet
+  Slipknot song but soft rock never jumps into a loud metal track. Songs not measured yet fall
+  back to the genre fence: a shared genre, or genre word ("rock"), or a very close sound.
+- It stays near where you started: a song must also be within reach of the songs the person
+  chose (the anchor), not only of the songs just played, or small steps add up over an hour and
+  country ends up as rap. Its energy within ANCHOR_REACH of theirs, and, when they have genres,
+  a genre or genre word in common with them or a sound close to theirs (ANCHOR_SOUND), so a
+  cross-genre surprise that really sounds alike still gets in.
 - Spacing: the same artist never twice within a few songs (the songs just played count), and
   at most a couple of songs per artist in one batch.
 """
@@ -12,6 +16,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable, Iterable
+from typing import NamedTuple
 
 from . import videos
 
@@ -19,6 +24,18 @@ from . import videos
 SOUNDS_VERY_LIKE = 0.8
 # How far a song's energy may be from the songs just played (the owner's choice: 20%).
 ENERGY_STEP = 0.20
+# How far it may be from the songs the person chose: a step and a half, room to move but not drift.
+ANCHOR_REACH = 0.30
+# How alike a song from other genres must sound to the songs the person chose (sound.nearest).
+ANCHOR_SOUND = 0.6
+
+
+class Anchor(NamedTuple):
+    """The songs the person chose, where Autoplay started: their mean energy (None when none is
+    measured), their genres and those genres' words."""
+    energy: float | None
+    genres: frozenset[str]
+    words: frozenset[str]
 
 
 def in_fence(song_genres: frozenset[str], context_genres: frozenset[str], context_words: frozenset[str],
@@ -36,12 +53,28 @@ def in_fence(song_genres: frozenset[str], context_genres: frozenset[str], contex
 
 def fits(song_genres: frozenset[str], context_genres: frozenset[str], context_words: frozenset[str],
          sounds_like: float, words_of: Callable[[frozenset[str]], frozenset[str]], *,
-         energy: float | None, target: float | None) -> bool:
+         energy: float | None, target: float | None, anchor: Anchor | None = None,
+         sounds_like_anchor: float = 0.0) -> bool:
     """Whether a song may follow: by energy when both it and the songs just played are measured,
-    else by genre (in_fence)."""
+    else by genre (in_fence); and, given the `anchor`, only when it's near where Autoplay
+    started (near_anchor; `sounds_like_anchor`: sound.nearest to the chosen songs)."""
     if energy is not None and target is not None:
-        return abs(energy - target) <= ENERGY_STEP + 1e-9
-    return in_fence(song_genres, context_genres, context_words, sounds_like, words_of)
+        follows = abs(energy - target) <= ENERGY_STEP + 1e-9
+    else:
+        follows = in_fence(song_genres, context_genres, context_words, sounds_like, words_of)
+    return follows and (anchor is None or near_anchor(song_genres, energy, sounds_like_anchor, words_of, anchor))
+
+
+def near_anchor(song_genres: frozenset[str], energy: float | None, sounds_like_anchor: float,
+                words_of: Callable[[frozenset[str]], frozenset[str]], anchor: Anchor) -> bool:
+    """Whether a song is within reach of the songs the person chose: its energy within
+    ANCHOR_REACH of theirs (when both are measured), and a genre or genre word in common with
+    them, or a sound close to theirs (when both have genres)."""
+    if energy is not None and anchor.energy is not None and abs(energy - anchor.energy) > ANCHOR_REACH + 1e-9:
+        return False
+    if not anchor.genres or not song_genres or song_genres & anchor.genres or words_of(song_genres) & anchor.words:
+        return True
+    return sounds_like_anchor >= ANCHOR_SOUND - 1e-9
 
 
 def artist_key(t: dict) -> str:
