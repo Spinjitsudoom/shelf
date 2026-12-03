@@ -437,7 +437,7 @@ function search() {
 
 function button(name) {
   const typing = keyboard.keyboardOpen();
-  if (typing && ["x", "y", "start", "lb", "rb"].includes(name) && keyboard.keyboardButton(name)) {
+  if (typing && ["x", "y", "start", "lb", "rb", "lt", "rt"].includes(name) && keyboard.keyboardButton(name)) {
     if (!keyboard.keyboardOpen()) keyboardClosed();
     return;
   }

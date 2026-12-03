@@ -904,10 +904,21 @@ def open_keyboard(shelf):
     return b
 
 
+def key_shown(b, ch):
+    return b.eval(f"!!document.querySelector({json.dumps(f'#osk [data-key={json.dumps(ch)}]')})")
+
+
 def keys(b, text):
-    """Types `text` by clicking the keyboard's keys (as A on each would)."""
+    """Types `text` by clicking the keyboard's keys (as A on each would), with RT to the other page
+    (letters, or digits and symbols) for a key that isn't on this one."""
     for ch in text:
+        if not key_shown(b, ch):
+            tap(b, RT)
+            assert key_shown(b, ch), f"{ch!r} on neither page"
         b.eval(f"document.querySelector({json.dumps(f'#osk [data-key={json.dumps(ch)}]')}).click()")
+
+
+FOCUSED_KEY = "document.activeElement.dataset.key ?? document.activeElement.dataset.osk"
 
 
 def test_y_opens_search_keyboard(shelf):
@@ -925,8 +936,11 @@ def test_y_opens_search_keyboard(shelf):
     text = b.eval("document.getElementById('osk').textContent")
     for label in ("Space", "Clear", "Search"):
         assert label in text, label
-    for ch in "1234567890qwertyuiopasdfghjklzxcvbnm.-'&/:@_!?":
-        assert b.eval(f"!!document.querySelector({json.dumps(f'#osk button[data-key={json.dumps(ch)}]')})"), ch
+    for ch in "qwertyuiopasdfghjklzxcvbnm":
+        assert key_shown(b, ch), ch
+    for ch in "1234567890.-'&/:@_!?":  # on the symbols page (RT), not this one
+        assert not key_shown(b, ch), ch
+    assert b.eval("document.querySelectorAll('#osk .osk-row').length") == 4, "letters: three rows and Space's"
 
 
 def test_typing_searches(shelf):
@@ -980,13 +994,70 @@ def test_keyboard_wraps(shelf):
     b.wait("back on q", lambda: b.eval("document.activeElement.dataset.key") == "q", 3)
     push(b, LEFT_Y, 1)  # down: a
     b.wait("on a", lambda: b.eval("document.activeElement.dataset.key") == "a", 3)
-    tap(b, UP)
-    tap(b, UP)  # q, then the digits' 1
-    b.wait("on 1", lambda: b.eval("document.activeElement.dataset.key") == "1", 3)
+    tap(b, UP)  # q
+    b.wait("on q", lambda: b.eval("document.activeElement.dataset.key") == "q", 3)
     tap(b, UP)  # round to the bottom row
     b.wait("on the bottom row", lambda: b.eval("document.activeElement.closest('.osk-row') === "
                                                 "[...document.querySelectorAll('#osk .osk-row')].at(-1)"), 3)
     assert b.eval(ON_KEY)
+
+
+def test_lt_types_capitals(shelf):
+    """LT: capitals on (the keys show them, typing follows) until LT again, like caps lock."""
+    b = open_keyboard(shelf)
+    tap(b, RIGHT)  # w
+    tap(b, LT)
+    assert b.eval("document.activeElement.dataset.key") == "W", "the focus left its key, or no capitals"
+    assert b.eval("document.activeElement.textContent") == "W"
+    assert not key_shown(b, "q") and key_shown(b, "Q")
+    assert b.eval("location.hash").startswith("#/search") and b.eval(ON_KEY), "LT did its usual job too"
+    tap(b, A)
+    keys(b, "BC")
+    tap(b, Y)
+    keys(b, "D")  # still on after a space
+    assert b.eval(f"{FIELD}.value") == "WBC D"
+    tap(b, LT)
+    assert b.eval("document.activeElement.dataset.key") == "w"
+    keys(b, "e")
+    assert b.eval(f"{FIELD}.value") == "WBC De"
+    tap(b, B)
+
+
+def test_rt_symbols_page(shelf):
+    """RT: the digits and symbols, and back, the focus on the same row and column where it can."""
+    b = open_keyboard(shelf)
+    tap(b, RIGHT)  # w
+    tap(b, RT)
+    assert b.eval("document.activeElement.dataset.key") == "2", b.eval(FOCUSED_KEY)
+    for ch in "1234567890.-'&/:@_!?":
+        assert key_shown(b, ch), ch
+    assert not key_shown(b, "q")
+    assert b.eval("location.hash").startswith("#/search") and b.eval(ON_KEY), "RT did its usual job too"
+    tap(b, DOWN)
+    assert b.eval("document.activeElement.dataset.key") == "-"
+    tap(b, A)
+    assert b.eval(f"{FIELD}.value") == "-"
+    tap(b, RT)  # back: letters, the same place
+    assert b.eval("document.activeElement.dataset.key") == "s", b.eval(FOCUSED_KEY)
+    tap(b, DOWN)  # z row: the symbols page has a row fewer, so its last
+    tap(b, RT)
+    assert b.eval("document.activeElement.closest('.osk-row') === document.querySelectorAll('#osk .osk-row')[1]"), \
+        b.eval(FOCUSED_KEY)
+    b.eval("document.querySelector('#osk [data-osk=clear]').focus()")  # the bottom row stays itself
+    tap(b, RT)
+    assert b.eval(FOCUSED_KEY) == "clear"
+    tap(b, B)
+
+
+def test_keyboard_height(shelf):
+    """Short enough to leave most of the page in sight: at most 40 % of a 1280×800 window."""
+    b = open_keyboard(shelf)
+    for page in ("letters", "symbols"):
+        h = b.eval("document.getElementById('osk').getBoundingClientRect().height")
+        print(f"\nkeyboard height ({page}):", h)
+        assert h <= 0.4 * 800, (page, h)
+        tap(b, RT)
+    tap(b, B)
 
 
 def test_keyboard_closes_on_mouse(shelf):

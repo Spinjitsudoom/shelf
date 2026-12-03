@@ -6,8 +6,10 @@
 import { consoleOn } from "./console.js";
 import { esc } from "./util.js";
 
-// The last row is for names and addresses: AC/DC, Guns N' Roses, P!nk, Mr. Brightside, Jay-Z, a@b.c
-const ROWS = ["1234567890", "qwertyuiop", "asdfghjkl", "zxcvbnm", ".-'&/:@_!?"];
+// Two pages, as on a console: the letters (LT for capitals), and RT for the digits and the symbols
+// names and addresses need (AC/DC, Guns N' Roses, P!nk, Mr. Brightside, Jay-Z, a@b.c).
+const LETTERS = ["qwertyuiop", "asdfghjkl", "zxcvbnm"];
+const SYMBOLS = ["1234567890", ".-'&/:@_!?"];
 
 let root = null;  // #osk while it's open
 let field = null; // the field it types into
@@ -15,6 +17,8 @@ let caret = 0;    // where the next letter goes in it
 let draft = null; // in a field without a text cursor (number, email), the text typed so far
 let page = "";    // the page it opened on
 let room = null;  // { box, saved }: the styles changed to keep the field in sight above the keys
+let caps = false;    // LT: capitals, until LT again (each opening starts without)
+let symbols = false; // RT: the digits and symbols page rather than the letters
 
 const pageKey = () => location.hash.split("?")[0] || "#/";
 
@@ -69,6 +73,28 @@ function show() {
 
 const key = (ch) => `<button class="btn osk-key" type="button" data-key="${esc(ch)}">${esc(ch)}</button>`;
 
+/** The rows of keys, top to bottom. */
+const rows = () => [...root.querySelectorAll(".osk-row")].map((r) => [...r.querySelectorAll("button")]);
+
+/** The page's keys (letters in the case LT set, or the symbols) and the hints for LT and RT. The
+ *  focus stays on the same row and column where the page has one (the bottom row is always there). */
+function drawKeys() {
+  const grid = rows();
+  const r = grid.findIndex((row) => row.includes(document.activeElement));
+  const c = r < 0 ? 0 : grid[r].indexOf(document.activeElement);
+  const bottom = r === grid.length - 1;
+  const chars = symbols ? SYMBOLS : LETTERS.map((row) => (caps ? row.toUpperCase() : row));
+  root.querySelector(".osk-keys").innerHTML =
+    chars.map((row) => `<div class="osk-row">${[...row].map(key).join("")}</div>`).join("");
+  const hint = root.querySelector(".osk-hint");
+  hint.querySelector(".osk-caps").classList.toggle("on", caps);
+  hint.querySelector(".osk-page").textContent = symbols ? "ABC" : "&123";
+  if (r < 0) return;
+  const now = rows();
+  const row = bottom ? now.at(-1) : now[Math.min(r, now.length - 2)];
+  row[Math.min(c, row.length - 1)].focus({ preventScroll: true, focusVisible: true });
+}
+
 function draw() {
   const search = field.type === "search";
   root = document.createElement("div");
@@ -77,8 +103,13 @@ function draw() {
   root.setAttribute("role", "group");
   root.setAttribute("aria-label", "Keyboard");
   root.innerHTML = `
-    <div class="osk-text" aria-hidden="true"><span></span><i class="osk-caret"></i><span></span></div>
-    ${ROWS.map((row) => `<div class="osk-row">${[...row].map(key).join("")}</div>`).join("")}
+    <div class="osk-top">
+      <div class="osk-text" aria-hidden="true"><span></span><i class="osk-caret"></i><span></span></div>
+      <div class="osk-hint" aria-hidden="true">
+        <span class="osk-caps"><b>LT</b> Caps</span><span><b>RT</b> <span class="osk-page"></span></span>
+      </div>
+    </div>
+    <div class="osk-keys"></div>
     <div class="osk-row">
       <button class="btn osk-key osk-space" type="button" data-key=" ">Space</button>
       <button class="btn osk-key osk-wide" type="button" data-osk="backspace" aria-label="Backspace">⌫</button>
@@ -95,6 +126,7 @@ function draw() {
   });
   // In a modal dialog, it goes in the dialog (anything outside one is out of reach).
   (field.closest("dialog[open]") ?? document.body).append(root);
+  drawKeys();
   show();
 }
 
@@ -150,12 +182,13 @@ export function openKeyboard(input) {
     caret = input.value.length;
     draft = input.selectionStart === null ? input.value : null; // null: it has a text cursor
     page = pageKey();
+    caps = symbols = false;
     draw();
     makeRoom();
     addEventListener("shelf:console", consoleChanged);
     addEventListener("hashchange", pageChanged);
   }
-  root.querySelector('[data-key="q"]').focus({ preventScroll: true, focusVisible: true });
+  rows()[0][0].focus({ preventScroll: true, focusVisible: true });
 }
 
 /** Closes it; the text stays. Out of console mode, the field takes the focus to go on typing. */
@@ -171,9 +204,6 @@ export function closeKeyboard() {
   if (!consoleOn() && was.isConnected) was.focus({ preventScroll: true });
 }
 
-/** The rows of keys, top to bottom. */
-const rows = () => [...root.querySelectorAll(".osk-row")].map((r) => [...r.querySelectorAll("button")]);
-
 /** Moves between the keys: along the row, or to the nearest key above or below; round at the edges. */
 export function keyboardMove(dir) {
   if (!root) return;
@@ -181,7 +211,7 @@ export function keyboardMove(dir) {
   let r = grid.findIndex((row) => row.includes(document.activeElement));
   let next;
   if (r < 0) {
-    next = root.querySelector('[data-key="q"]');
+    next = grid[0][0];
   } else if (dir === "left" || dir === "right") {
     const row = grid[r];
     next = row[(row.indexOf(document.activeElement) + (dir === "right" ? 1 : row.length - 1)) % row.length];
@@ -194,10 +224,13 @@ export function keyboardMove(dir) {
   next.focus({ preventScroll: true, focusVisible: true });
 }
 
-/** The controller's other buttons on the keyboard: X ⌫, Y space, Start Done, LB / RB the cursor. */
+/** The controller's other buttons on the keyboard: X ⌫, Y space, Start Done, LB / RB the cursor,
+ *  LT capitals on and off, RT the symbols page and back. */
 export function keyboardButton(name) {
   if (!root) return false;
-  if (name === "x") backspace();
+  if (name === "lt") { caps = !caps; drawKeys(); }
+  else if (name === "rt") { symbols = !symbols; drawKeys(); }
+  else if (name === "x") backspace();
   else if (name === "y") type(" ");
   else if (name === "start") done();
   else if (name === "lb") moveCaret(-1);
