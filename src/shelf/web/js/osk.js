@@ -55,9 +55,10 @@ const clear = () => edit("", 0, text().length);
 const moveCaret = (by) => { caret = Math.max(0, Math.min(text().length, at() + by)); show(); };
 
 /** Done (Search on a search box): what Enter does in the field, then closed. A made-up Enter
- *  doesn't send a form as a real one does: unless something took it, the form is sent here. */
+ *  doesn't send a form as a real one does: unless something took it, the form is sent here
+ *  (not from a textarea, where Enter makes a new line and never sends the form). */
 function done() {
-  const form = field.form;
+  const form = field.localName === "textarea" ? null : field.form;
   const unhandled = field.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", code: "Enter", bubbles: true, cancelable: true }));
   closeKeyboard();
   if (unhandled && form?.isConnected) form.requestSubmit();
