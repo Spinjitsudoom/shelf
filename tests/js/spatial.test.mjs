@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { pickNext, pageTarget } from "../../src/shelf/web/js/spatial.js";
+import { closestTo, pickNext, pageTarget } from "../../src/shelf/web/js/spatial.js";
 
 const r = (x, y, w = 100, h = 100) => ({ left: x, top: y, right: x + w, bottom: y + h });
 
@@ -53,4 +53,56 @@ test("pageTarget down jumps about a page", () => {
 test("pageTarget up mirrors down", () => {
   const a = pageTarget(rows[20], rows, "up", 500);
   assert.ok(a >= 9 && a <= 11, `got ${a}`);
+});
+
+// ---------- edges (rows, columns, uneven rows) ----------
+
+test("right at a row's end stays put: not the next row, not a link above it", () => {
+  const row = [r(0, 100), r(120, 100), r(240, 100)];
+  const items = [...row, r(300, 60, 60, 20), r(0, 240), r(120, 240), r(240, 240), r(360, 240)];
+  assert.equal(pickNext(row[2], items, "right"), -1);
+  assert.equal(pickNext(row[0], items, "left"), -1);
+  assert.equal(pickNext(row[1], items, "right"), 2);
+});
+
+test("down with nothing in the column picks the next row's nearest item, not a farther row", () => {
+  const items = [r(0, 0), r(120, 0), r(240, 0), r(0, 120), r(150, 300, 80, 100)];
+  assert.equal(pickNext(items[2], items, "down"), 3);
+});
+
+test("down with nothing below at all gives -1", () => {
+  assert.equal(pickNext(grid[7], grid.slice(0, 7), "down"), -1);
+});
+
+test("from a wide row up to a line of buttons: the first of them, even if another sits lower", () => {
+  const row = { left: 0, top: 300, right: 1000, bottom: 370 };
+  const buttons = [r(400, 200, 120, 54), r(540, 200, 150, 54), r(700, 200, 200, 54), r(920, 200, 60, 60)];
+  const items = [r(400, 60, 110, 28), ...buttons, row];
+  assert.equal(pickNext(row, items, "up"), 1);
+});
+
+test("down from a wide field to a row of chips: the first chip", () => {
+  const field = { left: 0, top: 0, right: 860, bottom: 70 };
+  const chips = [r(0, 90, 57, 43), r(68, 90, 91, 43), r(170, 90, 101, 43)];
+  assert.equal(pickNext(field, [field, ...chips], "down"), 1);
+});
+
+test("down prefers the item in the column over a nearer one off to the side", () => {
+  const chip = r(0, 90, 57, 43);
+  const showAll = r(960, 190, 73, 27);
+  const top = r(0, 190, 650, 360);
+  assert.equal(pickNext(chip, [showAll, top], "down"), 1);
+});
+
+test("right into a column of rows beside a tall card: the top row in it, not a far link", () => {
+  const card = { left: 0, top: 190, right: 650, bottom: 550 };
+  const rows = [0, 1, 2, 3].map((i) => r(690, 240 + i * 76, 980, 76));
+  const showAll = r(1600, 195, 73, 27);
+  assert.equal(pickNext(card, [card, showAll, ...rows], "right"), 2);
+  assert.equal(pickNext(rows[2], [card, showAll, ...rows], "left"), 0);
+});
+
+test("closestTo picks the item whose middle is nearest the point", () => {
+  assert.equal(closestTo({ x: 170, y: 300 }, grid), 7);
+  assert.equal(closestTo({ x: 0, y: 0 }, []), -1);
 });

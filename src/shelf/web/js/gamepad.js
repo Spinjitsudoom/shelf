@@ -2,7 +2,7 @@
 // turns its buttons and sticks into focus moves, clicks, back, menus and the player's buttons.
 // The maths is in spatial.js (where to move) and padmap.js (what was pressed, with repeats).
 
-import { pageTarget, pickNext } from "./spatial.js";
+import { closestTo, pageTarget, pickNext } from "./spatial.js";
 import { createPadReader } from "./padmap.js";
 import { consoleOn, markPad, setConsole } from "./console.js";
 import { closeMenu, menuOpen, openMenu } from "./menu.js";
@@ -36,6 +36,8 @@ const opened = new Map(); // page key -> { sel, nth }: the item A activated ther
 let lastFocus = null;     // { key, sel, nth }: the page item focused last, found again when the page redraws
 let lastUsed = -Infinity; // when the controller was last pressed or pushed
 let railFrom = null;      // the page item Left went into the rail from, for Right to come back to (gone with its page)
+let scrolledBox = null;   // what the right stick scrolled last, until the focus next moves
+let npFrom = null;        // { el, place }: what the controller was on when it opened Now Playing
 
 const padRecent = () => performance.now() - lastUsed < RECENT_MS;
 
@@ -65,13 +67,18 @@ function itemsIn(root) {
   });
 }
 
+const stopsOn = () => consoleOn() || padRecent();
+
+/** Where an item is for moving: the whole card or row it stands for, else itself. */
+const boxOf = (el) => ((stopsOn() && el.closest(STOP)) || el).getBoundingClientRect();
+
 /** What the controller moves among in `root`: one item per stop (in console mode or with the
  *  controller in use), and in console mode nothing in the player bar (its buttons are on the
  *  controller; the mouse still has it). */
 function candidates(root) {
   const items = itemsIn(root);
   const player = consoleOn() ? $("player") : null;
-  const stops = consoleOn() || padRecent();
+  const stops = stopsOn();
   const inside = new Map(); // stop -> its items
   const out = [];
   for (const el of items) {
@@ -127,6 +134,7 @@ function mark(el) {
 }
 
 function focusItem(el) {
+  scrolledBox = null;
   if (padEl && padEl !== el) { padEl.classList.remove("pad-focus"); padEl = null; }
   if (el.localName === "iframe") mark(el); // a plugin's frame is passed over, never entered
   else el.focus({ preventScroll: true, focusVisible: true });
@@ -186,15 +194,49 @@ function move(dir) {
     letGo();
   }
   const items = candidates(topLayer());
-  const from = current(items);
+  let from = current(items);
   if (!from) { const first = firstOf(items); if (first) focusItem(first); return; }
+  const seen = inSight(from, items); // scrolled away from: start in what's on screen instead
+  from = seen ?? from;
   const next = railMove(from, items, dir) ?? nearest(from, zone(from, items), dir)
-    ?? (dir === "left" ? enterRail(from, items) : null);
+    ?? (dir === "left" ? enterRail(from, items) : null) ?? seen;
   if (next) focusItem(next);
 }
 
-const nearest = (from, items, dir) =>
-  items[pickNext(from.getBoundingClientRect(), items.map((el) => el.getBoundingClientRect()), dir)] ?? null;
+/** The item nearest `from` that way (left and right stay in its row), or null. */
+const nearest = (from, items, dir) => items[pickNext(boxOf(from), items.map(boxOf), dir)] ?? null;
+
+/** The part of the screen `el` shows in: the window cut down by every box around it that clips. */
+function shownArea(el) {
+  const area = { left: 0, top: 0, right: innerWidth, bottom: innerHeight };
+  for (let n = el.parentElement; n && n !== document.body; n = n.parentElement) {
+    const s = getComputedStyle(n);
+    if (s.overflowX === "visible" && s.overflowY === "visible") continue;
+    const r = n.getBoundingClientRect();
+    area.left = Math.max(area.left, r.left); area.top = Math.max(area.top, r.top);
+    area.right = Math.min(area.right, r.right); area.bottom = Math.min(area.bottom, r.bottom);
+  }
+  return area;
+}
+
+/** `el`'s middle is on screen. */
+function onScreen(el) {
+  const r = el.getBoundingClientRect(), a = shownArea(el);
+  const x = (r.left + r.right) / 2, y = (r.top + r.bottom) / 2;
+  return x >= a.left && x <= a.right && y >= a.top && y <= a.bottom;
+}
+
+/** After the right stick scrolled `from` out of sight: the card or row (else item) nearest the
+ *  middle of what's on screen now, on `from`'s side of the rail. Null when there's no need. */
+function inSight(from, items) {
+  if (!scrolledBox?.isConnected || onScreen(from)) return null;
+  const shown = zone(from, items).filter(onScreen);
+  const stops = shown.filter((el) => el.closest(STOP));
+  const pool = stops.length ? stops : shown;
+  const r = scrolledBox.getBoundingClientRect(), a = shownArea(scrolledBox);
+  const box = { left: Math.max(r.left, a.left), top: Math.max(r.top, a.top), right: Math.min(r.right, a.right), bottom: Math.min(r.bottom, a.bottom) };
+  return pool[closestTo({ x: (box.left + box.right) / 2, y: (box.top + box.bottom) / 2 }, pool.map(boxOf))] ?? null;
+}
 
 /** The items on `from`'s side of the rail: the rail is its own zone. */
 function zone(from, items) {
@@ -212,21 +254,28 @@ function railMove(from, items, dir) {
   return back && !rail().contains(back) ? back : firstOnPage(items) ?? from;
 }
 
-/** Left with nothing more to the left on the page: into the rail, beside where the focus is. */
+/** Left at the start of a row on the page: into the rail, at the item level with the focus. */
 function enterRail(from, items) {
-  const next = nearest(from, items.filter((el) => rail()?.contains(el)), "left");
+  const r = rail();
+  if (!r || r.contains(from)) return null;
+  const inRail = items.filter((el) => r.contains(el));
+  const box = boxOf(from);
+  const next = inRail[closestTo({ x: box.left, y: (box.top + box.bottom) / 2 }, inRail.map(boxOf))] ?? null;
   if (next) railFrom = from;
   return next;
 }
 
-/** LT / RT: about a screen up or down in the list or grid. */
+/** LT / RT: about a screen up or down in the list or grid, from card to card or row to row
+ *  (never a link or a slider). */
 function page(dir) {
   letGo();
   const items = candidates(topLayer());
-  const from = current(items);
+  let from = current(items);
   if (!from) { const first = firstOf(items); if (first) focusItem(first); return; }
-  const pool = zone(from, items);
-  const next = pool[pageTarget(from.getBoundingClientRect(), pool.map((el) => el.getBoundingClientRect()), dir, innerHeight)];
+  const seen = inSight(from, items);
+  from = seen ?? from;
+  const pool = zone(from, items).filter((el) => el.closest(STOP));
+  const next = pool[pageTarget(boxOf(from), pool.map(boxOf), dir, innerHeight)] ?? seen;
   if (next) focusItem(next);
 }
 
@@ -251,6 +300,7 @@ function scroll(x, y, seconds) {
     const box = scroller(from, axis);
     const by = (v * SCROLL_SPEED * seconds) / (box.currentCSSZoom || 1); // a zoomed box scrolls in its own pixels
     box.scrollBy({ [axis === "x" ? "left" : "top"]: by, behavior: "instant" });
+    scrolledBox = box;
   }
 }
 
@@ -297,7 +347,17 @@ function activate() {
   el.click();
 }
 
-/** B: let go, or close the top thing, or go back (not from Home). */
+/** Going back stays in Shelf: the page before is this app's (opened straight on a page, there's none). */
+function canGoBack() {
+  const nav = window.navigation;
+  if (!nav?.currentEntry) return true; // no way to tell: as the browser's Back would
+  const before = nav.entries()[nav.currentEntry.index - 1];
+  if (!before?.url) return false;
+  const url = new URL(before.url);
+  return url.origin === location.origin && url.pathname === location.pathname;
+}
+
+/** B: let go, or close the top thing, or go back (to Home when there's no page before; not from Home). */
 function back() {
   if (grabbed) { letGo(); return; }
   if (keyboard.keyboardOpen()) { keyboard.closeKeyboard(); return; }
@@ -309,8 +369,27 @@ function back() {
     else d.close();
     return;
   }
-  if (acts.nowPlayingOpen()) { acts.closeNowPlaying(); return; }
-  if (location.hash !== "" && location.hash !== "#/") history.back();
+  if (acts.nowPlayingOpen()) { closeNowPlaying(); return; }
+  if (location.hash === "" || location.hash === "#/") return;
+  if (canGoBack()) history.back();
+  else location.hash = "#/";
+}
+
+/** Select: Now Playing, remembering what the controller was on. */
+function openNowPlaying() {
+  const el = current(candidates(topLayer()));
+  npFrom = el ? { el, place: placeOf(el) } : null;
+  acts.openNowPlaying();
+}
+
+/** Closing Now Playing: the focus goes back where it was (or to the same item, if the page was drawn anew). */
+function closeNowPlaying() {
+  acts.closeNowPlaying();
+  const was = npFrom;
+  npFrom = null;
+  if (!was) return;
+  const el = was.el.isConnected && !$("nowplaying").contains(was.el) ? was.el : findPlace(candidates($("view")), was.place);
+  if (el) focusItem(el);
 }
 
 /** X: the focused item's own menu (its ⋯ button, or the one a right-click opens); a stop without
@@ -373,7 +452,7 @@ function pressed(name) {
   else if (name === "x") itemMenu();
   else if (name === "y") search();
   else if (name === "start") transport.toggle();
-  else if (name === "select") (acts.nowPlayingOpen() ? acts.closeNowPlaying() : acts.openNowPlaying());
+  else if (name === "select") (acts.nowPlayingOpen() ? closeNowPlaying() : openNowPlaying());
   else if (name === "lb") transport.prev();
   else if (name === "rb") transport.next();
   else if (name === "lt") page("up");

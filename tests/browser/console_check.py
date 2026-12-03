@@ -344,10 +344,11 @@ def test_press_turns_console_on(shelf):
 def test_stick_moves_focus(shelf):
     b = open_app(shelf)
     set_console(b, True)
-    focus(b, CARD)
+    first = f"{SHELVES}[0].querySelector({json.dumps(COVERS)})"  # a row's first card: there's one to its right
+    b.eval(f"{first}.focus()")
     before = active_box(b)
     push(b, LEFT_X, 1)
-    b.wait("the focus to move", lambda: not b.eval(ACTIVE_IS.format(json.dumps(CARD))), 3)
+    b.wait("the focus to move", lambda: not b.eval(f"document.activeElement === {first}"), 3)
     after = active_box(b)
     print("\nfocus moved right:", before, "->", after, b.eval("document.activeElement.outerHTML.slice(0, 80)"))
     assert after["x"] > before["x"], (before, after)
@@ -723,6 +724,140 @@ def test_rail_only_by_left(shelf):
     push(b, LEFT_X, 1)
     assert b.eval("document.activeElement.getAttribute('href')") == card, b.eval(DESCRIBE)
     assert b.eval("document.getElementById('view').contains(document.activeElement)")
+
+
+# ---------- edges: row ends, uneven rows, page jumps, scrolling, Now Playing, B ----------
+
+IN_STOP = "import('/js/gamepad.js').then((m) => !!document.activeElement.closest(m.STOP))"  # on a card or song row
+
+
+def test_row_end_stays(shelf):
+    b = open_app(shelf)
+    set_console(b, True)
+    push(b, LEFT_Y, 0.9)  # the controller in use
+    shelf_ = f"{SHELVES}[0]"
+    cards = f"[...{shelf_}.querySelectorAll({json.dumps(COVERS)})]"
+    b.eval(f"{cards}.at(-1).focus()")
+    push(b, LEFT_X, 1)  # Right at the row's end: not "See all", not the next row
+    assert b.eval(f"document.activeElement === {cards}.at(-1)"), b.eval(DESCRIBE)
+    push(b, LEFT_X, -1)  # Left inside the row still moves
+    assert b.eval(f"document.activeElement === {cards}.at(-2)"), b.eval(DESCRIBE)
+
+
+def test_uneven_last_row_reachable(shelf):
+    b = open_app(shelf, "#/albums")
+    set_console(b, True)
+    push(b, LEFT_Y, 0.9)  # the controller in use
+    # The grid's rows by their top; the last row is shorter than the one above it.
+    rows = b.eval(f"(() => {{ const rows = new Map(); for (const a of document.querySelectorAll('#view {COVERS}')) {{ "
+                  "const t = Math.round(a.getBoundingClientRect().top); if (!rows.has(t)) rows.set(t, []); rows.get(t).push(a.getAttribute('href')); } "
+                  "return [...rows.values()]; })()")
+    print("\nalbum grid rows:", rows)
+    assert len(rows) >= 2 and len(rows[-1]) < len(rows[-2]), rows
+    b.eval(f"document.querySelector('#view a[href=\"{rows[-2][-1]}\"]').focus()")
+    push(b, LEFT_Y, 1)  # nothing below this column: the last row's nearest card
+    assert b.eval("document.activeElement.getAttribute('href')") == rows[-1][-1], b.eval(DESCRIBE)
+
+
+def test_page_jump_lands_on_cards(shelf):
+    b = open_app(shelf)
+    set_console(b, True)
+    push(b, LEFT_Y, 0.9)  # the controller in use
+    b.eval("document.getElementById('view').scrollTop = 0")
+    b.eval(f"{SHELVES}[0].querySelector({json.dumps(COVERS)}).focus()")
+    seen = []
+    for button in (RT, RT, RT, RT, LT, LT, LT, LT):
+        tap(b, button)
+        seen.append(b.eval(DESCRIBE))
+        assert b.eval(IN_STOP), seen
+        assert not b.eval(IN_PLAYER) and not b.eval(IN_RAIL), seen
+    print("\npage jumps:", seen)
+    assert len(set(seen)) > 1, seen
+
+
+def test_scroll_then_move_from_view(shelf):
+    b = open_app(shelf)
+    set_console(b, True)
+    push(b, LEFT_Y, 0.9)  # the controller in use
+    view = "document.getElementById('view')"
+    b.eval(f"{view}.scrollTop = 0")
+    b.eval(f"document.querySelector('#view {COVERS}').focus()")  # Home's first card, at the top
+    b.eval("__stick(3, 1)")  # the right stick down to the bottom of Home
+    b.wait("the bottom", lambda: b.eval(f"{view}.scrollTop >= {view}.scrollHeight - {view}.clientHeight - 1"), 5)
+    b.eval("__stick(3, 0)")
+    b.pump(0.2)
+    assert b.eval("document.activeElement.getBoundingClientRect().bottom < 0"), "the focus is still in sight"
+    scrolled = b.eval(f"{view}.scrollTop")
+    push(b, LEFT_Y, 1)
+    box = b.eval("(() => { const r = document.activeElement.getBoundingClientRect(); return [r.top, r.bottom, innerHeight]; })()")
+    print("\nscrolled to", scrolled, "then moved to", b.eval(DESCRIBE), "view at", b.eval(f"{view}.scrollTop"))
+    assert box[0] >= 0 and box[1] <= box[2], ("the focus is out of sight", box)
+    assert b.eval(f"{view}.scrollTop") >= scrolled - 2, "the move scrolled back to where the focus was"
+    assert b.eval(IN_STOP), b.eval(DESCRIBE)
+
+
+def test_now_playing_close_restores_focus(shelf):
+    b = open_app(shelf, "#/album/2")
+    load_song(b)
+    quiet(b)
+    set_console(b, True)
+    push(b, LEFT_Y, 0.9)  # the controller in use
+    rows = "[...document.querySelectorAll('#view .track-row')]"
+    for close in (B, SELECT):
+        b.eval(f"{rows}[2].focus()")
+        tap(b, SELECT)
+        b.wait("Now Playing open", lambda: b.eval("!document.getElementById('nowplaying').hidden"), 3)
+        b.pump(0.5)  # its opening animation (it takes the focus)
+        tap(b, close)
+        b.wait("Now Playing closed", lambda: b.eval("document.getElementById('nowplaying').hidden"), 3)
+        b.pump(0.3)
+        assert b.eval(f"document.activeElement === {rows}[2]"), (close, b.eval(DESCRIBE))
+
+
+def test_b_on_first_page_goes_home(shelf):
+    server, _ = shelf
+    b = open_app(shelf, "#/albums")  # opened straight on a page: nothing in the app to go back to
+    set_console(b, True)
+    push(b, LEFT_Y, 0.9)  # the controller in use
+    tap(b, B)
+    b.wait("Home", lambda: b.eval("window.__rendered === '#/'"), 5)
+    assert b.eval("location.href") == server.base + "/#/", b.eval("location.href")
+    tap(b, B)  # on Home: nothing
+    b.pump(0.5)
+    assert b.eval("location.href") == server.base + "/#/", b.eval("location.href")
+
+
+def test_up_from_first_song_reaches_play(shelf):
+    b = open_app(shelf, "#/album/2")
+    set_console(b, True)
+    push(b, LEFT_Y, 0.9)  # the controller in use
+    b.eval("document.querySelector('#view .track-row').focus()")
+    push(b, LEFT_Y, -1)
+    assert b.eval("document.activeElement.matches('.album-actions [data-action=\"play-list\"]')"), b.eval(DESCRIBE)
+
+
+def test_search_reaches_the_songs(shelf):
+    """Down from the box: the first filter, then the top result; Right from it: the first song, and Down
+    goes through every song in order, then on to the next section."""
+    b = open_app(shelf)
+    set_console(b, True)
+    b.eval("location.hash = '#/search?q=tide'")
+    b.wait("the search results", lambda: b.eval("document.querySelectorAll('#view .search-top-songs .track-row').length >= 4"), 5)
+    push(b, LEFT_Y, 0.9)  # the controller in use
+    b.eval("document.getElementById('search-input').focus()")
+    push(b, LEFT_Y, 1)
+    assert b.eval("document.activeElement.matches('.chip') && !document.activeElement.previousElementSibling"), b.eval(DESCRIBE)
+    push(b, LEFT_Y, 1)
+    assert b.eval("!!document.activeElement.closest('.search-top-result')"), b.eval(DESCRIBE)
+    push(b, LEFT_X, 1)
+    songs = "[...document.querySelectorAll('#view .search-top-songs .track-row')]"
+    for i in range(b.eval(f"{songs}.length")):
+        if i:
+            push(b, LEFT_Y, 1)
+        assert b.eval(f"document.activeElement === {songs}[{i}]"), (i, b.eval(DESCRIBE))
+    push(b, LEFT_Y, 1)
+    assert b.eval("!document.activeElement.closest('.search-top') && document.getElementById('view').contains(document.activeElement)"), \
+        b.eval(DESCRIBE)
 
 
 # ---------- the on-screen keyboard (osk.js) ----------
