@@ -151,7 +151,7 @@ export async function homeView(el, player) {
       </section>`;
     if (r.key === "releases") return fresh.length ? `<section class="row-section" data-row="releases">
         <div class="row-head"><h2 class="section-title">New from your artists</h2><a class="see-all" href="#/releases">See all</a></div>
-        <div class="row-shelf">${fresh.map(releaseCard).join("")}</div>
+        <div class="row-shelf">${fresh.map((r) => releaseCard(r)).join("")}</div>
       </section>` : "";
     if (r.key === "podcasts") return `<section class="row-section" data-row="podcasts">
         <div class="row-head"><h2 class="section-title">${esc(r.title)}</h2><a class="see-all" href="#/podcasts">See all</a></div>
@@ -721,7 +721,7 @@ export async function artistView(el, name) {
     if (!slot || !mine.length) return;
     slot.hidden = false;
     slot.innerHTML = `<div class="row-head"><h2 class="section-title">Not on your shelf</h2><a class="see-all" href="#/releases">See all</a></div>
-      <div class="row-shelf">${mine.map(releaseCard).join("")}</div>`;
+      <div class="row-shelf">${mine.map((r) => releaseCard(r)).join("")}</div>`;
   }).catch(() => {});
 
   const hero = el.querySelector("#artist-hero");

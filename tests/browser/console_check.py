@@ -1264,11 +1264,22 @@ def test_no_heavy_links_in_console(shelf):
     artist = artist or b.eval("document.querySelector('#view a[href^=\"#/artist/\"]').getAttribute('href')")
     # Your artists' releases not on the shelf (MusicBrainz, so made up here): each card has Request
     b.eval("import('/js/api.js').then(({ api }) => { api.requests = async () => ({ requests: [] }); "
+           "const day = (n) => new Date(Date.now() - n * 86400000).toISOString().slice(0, 10); "
            "api.releases = async () => ({ checkedAt: Date.now() / 1000, releases: ["
-           "{ mbid: 'm1', title: 'Far Shore', artist: 'Harbour Gulls', date: '2025-01-01', type: 'Album' }, "
-           "{ mbid: 'm2', title: 'Night Ferry', artist: 'Harbour Gulls', date: '2024-05-01', type: 'EP' }] }); return true; })")
+           "{ mbid: 'm1', title: 'Far Shore', artist: 'Harbour Gulls', date: day(20), type: 'Album' }, "
+           "{ mbid: 'm2', title: 'Night Ferry', artist: 'Harbour Gulls', date: day(60), type: 'EP' }] }); return true; })")
     go(b, "#/releases")
     assert b.eval(f"{HEAVY}.length") >= 3, b.eval(HEAVY)  # the Requests link and a Request per card
+    # Nothing was asked for: every card offers Request, the second as much as the first (Home's
+    # "New from your artists" and the artist page's "Not on your shelf" as well as this page)
+    asks = "[...document.querySelectorAll('#view .release-card .release-ask')].map((x) => x.textContent.trim())"
+    assert b.eval(asks) == ["Request", "Request"], b.eval(asks)
+    go(b, "#/artist/Harbour%20Gulls")
+    b.wait("Not on your shelf", lambda: b.eval("document.querySelectorAll('#artist-missing .release-card').length === 2"), 5)
+    assert b.eval(asks) == ["Request", "Request"], ("artist page", b.eval(asks))
+    go(b, "#/")
+    b.wait("New from your artists", lambda: b.eval("document.querySelectorAll('[data-row=\"releases\"] .release-card').length === 2"), 5)
+    assert b.eval(asks) == ["Request", "Request"], ("Home", b.eval(asks))
     set_console(b, True)
     found = {}
     for page in ("#/", "#/albums", "#/album/2", artist, "#/artists", "#/search", "#/playlists", f"#/playlist/{pid}",
