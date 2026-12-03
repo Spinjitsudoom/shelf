@@ -207,3 +207,44 @@ def test_autoplay_follows_the_feel(radio, monkeypatch):
         first = got[:11]
         assert "Metallica 1" in first, got
         assert not [t for t in first if t.startswith(("Steely", "Slayer", "Metallica 2", "Metallica 3"))], got
+
+
+# ---------- album versions first ----------
+
+def build_songs(tmp_path, songs):
+    """A signed-in client over (artist, album, genre, title) songs; songs by title."""
+    root = tmp_path / "music"
+    for n, (artist, album, genre, title) in enumerate(songs, 1):
+        make_track(root / artist / album / f"{n:02d}.mp3", title=title, artist=artist, album=album, track=n, genre=genre)
+    cfg = Config(music_dirs=[root], data_dir=tmp_path / "data", password="hunter2", online_lyrics=False,
+                 music_videos=False, artist_info=False, analyze_tempo=False)
+    app = create_app(cfg, start_scanner=False)
+    app.state.scanner.run_once()
+    with TestClient(app) as c:
+        assert c.post("/api/login", json={"username": "admin", "password": "hunter2"}).status_code == 200
+        yield c, {x["title"]: x for x in c.get("/api/tracks/random?limit=200").json()}
+
+
+VERSIONS = [("Elvis", "Elvis", "rock and roll", t) for t in ("Hound Dog", "Blue Suede Shoes", "Jailhouse Rock")]
+VERSIONS += [("Elvis", "Live in Las Vegas", "rock and roll", t) for t in ("Hound Dog (Live)", "Suspicious Minds")]
+VERSIONS += [("Chuck", "Chuck", "rock and roll", t) for t in ("Johnny B. Goode", "Maybellene", "Roll Over Beethoven")]
+VERSIONS += [("Chuck", "Chuck", "rock and roll", t) for t in ("Johnny B. Goode (Live at the BBC)", "Maybellene (Demo)")]
+VERSIONS += [("Buddy", "Buddy", "rock and roll", t) for t in ("Peggy Sue", "That'll Be the Day", "Rave On")]
+VERSIONS += [("Metallica", "Metallica", "thrash metal", t) for t in ("One", "Battery", "Fight Fire")]
+
+
+def test_autoplay_puts_versions_last_and_never_repeats_a_song(tmp_path):
+    for c, songs in build_songs(tmp_path, VERSIONS):
+        seed = songs["Jailhouse Rock"]["id"]
+        trail = [songs["Blue Suede Shoes"]["id"], seed]
+        queued = [songs["Johnny B. Goode"]["id"]]
+        versions = {"Hound Dog (Live)", "Suspicious Minds"}  # a live song, and a song from a live album
+        for _ in range(3):
+            got = [x["title"] for x in similar(c, seed, limit=40, anchor=[seed], trail=trail, queued=queued)]
+            # behind every album version, even the metal outside the fence and Buddy's third song
+            assert set(got[-2:]) == versions and len(set(got) - versions) == len(got) - 2, got
+            assert "Metallica" in [songs[t]["artist"] for t in got[:-2]], got
+            # one version per song: not one in the queue, nor a second Maybellene, nor Hound Dog twice
+            assert "Johnny B. Goode (Live at the BBC)" not in got, got
+            assert "Maybellene" in got and "Maybellene (Demo)" not in got, got
+            assert "Hound Dog" not in got, got

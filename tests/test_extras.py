@@ -80,6 +80,52 @@ def test_recommendations_reach_beyond_the_playlists_artists(client, library):
     assert len(only) == 3
 
 
+def versions_library(client, library):
+    """Band (rock) with a live album, a demo and a remastered compilation; Other (jazz) on a studio album."""
+    from conftest import make_track
+    songs = [("Band", "First", "03 Closer Demo", "Closer (Demo)"), ("Band", "Hits", "01 Closer", "Closer - 2011 Remaster"),
+             ("Band", "Live at Leeds", "01 Hymn", "Hymn (Live at Leeds)"), ("Band", "Live at Leeds", "02 Opening", "Opening"),
+             ("Other", "Quiet", "01 Ballad", "Ballad"), ("Other", "Quiet", "02 Lullaby", "Lullaby")]
+    for artist, album, name, title in songs:
+        make_track(library / artist / album / f"{name}.mp3", title=title, artist=artist, album=album, track=int(name[:2]))
+    client.app.state.scanner.run_once()
+    login(client)
+    with session(client.app.state.cfg.db_path) as conn:
+        conn.execute("UPDATE tracks SET genre = 'Rock'")
+        conn.execute("UPDATE tracks SET genre = 'Jazz' WHERE artist = 'Other'")
+    out = []
+    for a in client.get("/api/albums").json():
+        out += [t | {"album": a["title"]} for t in client.get(f"/api/albums/{a['id']}").json()["tracks"]]
+    return out
+
+
+def test_album_versions_come_before_live_ones(client, library):
+    songs = versions_library(client, library)
+    by = lambda title, album: next(t["id"] for t in songs if t["title"] == title and t["album"] == album)
+    studio, live = by("Opening", "First"), by("Opening", "Live at Leeds")
+    others = [t["id"] for t in songs if t["title"].startswith(("Closer", "Late", "Early"))]
+    for seed in range(1, 6):
+        # The live Hymn shares the artist and genre, the jazz nothing: it still goes after them.
+        got = [x["title"] for x in client.post("/api/suggest", json={"trackIds": [studio], "exclude": others,
+                                                                     "seed": seed, "limit": 10}).json()]
+        assert got == ["Ballad", "Lullaby", "Hymn (Live at Leeds)"] or got == ["Lullaby", "Ballad", "Hymn (Live at Leeds)"], got
+        # A live song chosen: live is fair game, and the song itself isn't suggested again in another version.
+        got = [x["title"] for x in client.post("/api/suggest", json={"trackIds": [live], "exclude": others,
+                                                                     "seed": seed, "limit": 10}).json()]
+        assert got[0] == "Hymn (Live at Leeds)" and "Opening" not in got, got
+
+
+def test_one_version_of_a_song(client, library):
+    songs = versions_library(client, library)
+    opening = next(t["id"] for t in songs if t["title"] == "Opening" and t["album"] == "First")
+    for seed in range(1, 6):
+        got = [x["title"] for x in client.post("/api/suggest", json={"trackIds": [opening], "seed": seed, "limit": 20}).json()]
+        closers = [t for t in got if t.startswith("Closer")]
+        assert len(closers) == 1 and closers[0] != "Closer (Demo)", got
+        assert "Opening" not in got, got  # the live Opening is the song already there
+        assert "Hymn (Live at Leeds)" == got[-1], got
+
+
 def fake_wikipedia(monkeypatch, pages, redirects=None, search=()):
     """Wikipedia's query API over some pages: titles (with redirects), or a search. Counts the calls."""
     from urllib.parse import parse_qs, urlsplit

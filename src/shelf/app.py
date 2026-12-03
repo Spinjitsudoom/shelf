@@ -27,6 +27,7 @@ from typing import Literal
 from . import procs
 from . import analysis, autoplay, background, fuzzy, backups, coverfix, covers, health, smart, subsonic, credits, feedback, genres, lastfm, updates, dj, folders, local_llm, loudness, fingerprint, follows, home as home_rows, lossy, lyrics, imports, missing, webhooks, mixes, moods, party, peaks, playlist_maker, podcasts, releases, requests as wishlist, resume, ripper, secure, shares, scrobble, sound, stats, together, transcode, uploads, videos, watch
 from . import artists as artist_info
+from . import versions
 from . import subsonic_more
 from .plugins import seams as plugin_seams, theme as plugin_theme_css_rules
 from .plugins.host import Host as PluginHost, PluginFailed
@@ -3239,14 +3240,19 @@ def create_app(cfg: Config, start_scanner: bool = True) -> FastAPI:
 
     def _recommend(mine, pool, seed: int, limit: int, playlist_id: int | None = None, *,
                    fence: bool = False, recent_artists=(), energies: dict | None = None, energy_target: float | None = None,
-                   boost: set | frozenset = frozenset()) -> list[dict]:
+                   boost: set | frozenset = frozenset(), taken=()) -> list[dict]:
         """Score `pool` by how well each song fits `mine`: shared artists and genres, and
         tempos and keys that sit well together. `seed` shuffles near-ties (Refresh).
+        Album versions first (versions.py): a live, demo, remix or acoustic song comes after
+        every album version, unless `mine` has that kind of version itself, and a song is
+        suggested once, in one version, and never when it's in `mine` or `taken` already
+        (Autoplay: the queue and the songs just played).
         Autoplay: `fence` keeps songs from genres unrelated to `mine` behind every song that
         fits (autoplay.fits: by energy when `energies` has the song and `energy_target` is set,
         else by genre), and artists in `recent_artists` score lower, more so the more often
         they're in it (up to three times). With an energy target, closer energy and sounding
-        alike count for more, and genre is only a nudge."""
+        alike count for more, and genre is only a nudge. Autoplay's results are marked `_far`
+        (outside the fence) and `_version` so it keeps them in their places."""
         if not mine:
             return []
         fold = videos.fold
@@ -3282,6 +3288,9 @@ def create_app(cfg: Config, start_scanner: bool = True) -> FastAPI:
             recent[fold(a)] = recent.get(fold(a), 0) + 1
         fence_genres, fence_words = frozenset(genre_n), frozenset(word_n)
         outside: set[int] = set()
+        # Chose a live song? Then live is fair game; other versions still wait for the album ones.
+        fair_kinds = {versions.of(t) for t in mine} | {None}
+        late: set[int] = set()  # versions that come after every album version
         scored = []
         for t in pool:
             if t["id"] in banned:
@@ -3327,17 +3336,32 @@ def create_app(cfg: Config, start_scanner: bool = True) -> FastAPI:
                 if not autoplay.fits(theirs, fence_genres, fence_words, near.get(t["id"], 0.0), genres.words,
                                      energy=e, target=energy_target):
                     outside.add(t["id"])
+            if versions.of(t) not in fair_kinds:
+                late.add(t["id"])
             scored.append((s, t))
         scored.sort(key=lambda x: -x[0])
+        # One version per song: the first one in the order they'll be offered (album versions
+        # that fit, album versions outside the fence, then the other versions), and none of a
+        # song that's there already.
+        have = {versions.song_key(t) for t in [*mine, *taken]}
+        tiers: list[list] = [[], [], [], []]  # fits, outside the fence, versions that fit, versions outside
+        for _s, t in scored:
+            tiers[2 * (t["id"] in late) + (t["id"] in outside)].append(t)
+        for tier in tiers:
+            kept = []
+            for t in tier:
+                k = versions.song_key(t)
+                if k not in have:
+                    have.add(k)
+                    kept.append(t)
+            tier[:] = kept
+        fitting, far = tiers[0], tiers[1]  # Autoplay: songs outside the fence only once nothing else fits
         # Variety: songs by the artists already there take at most a fifth of the places (at
         # least two), and any other artist at most two, so the rest is music that fits rather
         # than more of the same bands. Only when nothing else fits do the held-back songs fill up.
         own_cap = max(2, limit // 5)
         out, held, per_album, per_artist, own = [], [], {}, {}, 0
-        far = [t for _s, t in scored if t["id"] in outside]  # Autoplay: only once nothing else fits
-        for _s, t in scored:
-            if t["id"] in outside:
-                continue
+        for t in fitting:
             al, ar = t["album_id"], fold(t["artist"])
             mine_artist = ar in artist_n or fold(t["album_artist_name"] or "") in artist_n
             if per_album.get(al, 0) >= 2 or per_artist.get(ar, 0) >= 2 or (mine_artist and own >= own_cap):
@@ -3350,8 +3374,12 @@ def create_app(cfg: Config, start_scanner: bool = True) -> FastAPI:
             if len(out) >= limit:
                 return out
         out += [track_json(t) for t in held[:limit - len(out)]]
-        # songs outside the fence come last, marked so Autoplay keeps them there
-        return out + [track_json(t) | {"_far": True} for t in far[:limit - len(out)]]
+        # songs outside the fence come next, marked so Autoplay keeps them there
+        out += [track_json(t) | {"_far": True} for t in far[:limit - len(out)]]
+        # then the versions, behind every album version (only Autoplay needs them marked)
+        mark = {"_version": True} if fence else {}
+        out += [track_json(t) | mark for t in tiers[2][:limit - len(out)]]
+        return out + [track_json(t) | mark | {"_far": True} for t in tiers[3][:limit - len(out)]]
 
     # ---------- sharing ----------
 
@@ -3995,7 +4023,9 @@ def create_app(cfg: Config, start_scanner: bool = True) -> FastAPI:
         `queued`: songs already in the queue. Songs are matched to anchor and trail together, so
         the music drifts with what's playing but doesn't run away from where it started (see
         autoplay.py for the genre fence and the spacing). Songs played in the last 48 hours,
-        and queued ones, are left out. An app sending only the song gets it as both."""
+        and queued ones, are left out, and so are other versions of them and of the songs just
+        played; live, demo, remix and acoustic versions come after every album version
+        (versions.py). An app sending only the song gets it as both."""
         if podcasts.is_episode(track_id):
             return []  # after an episode, nothing plays by itself
         me_id = uid()
@@ -4016,8 +4046,9 @@ def create_app(cfg: Config, start_scanner: bool = True) -> FastAPI:
         pool = [r for r in rows if r["id"] not in skip and r["id"] not in lately and r["album_key"] != seed["album_key"]]
         # Artists heard this session (the last 60 songs queued, about four hours) count against
         # coming back, the more often heard the more, so the same bands don't return every batch.
-        queued_rows = known(_id_list(queued)[-60:])
-        heard = [r["album_artist_name"] or r["artist"] for r in queued_rows]
+        all_queued = known(_id_list(queued))
+        heard_rows = [*all_queued, *known(_id_list(trail))]  # no other version of these
+        heard = [r["album_artist_name"] or r["artist"] for r in all_queued[-60:]]
         # A long ranked list, so the batch can keep to two songs per artist (counted by album
         # artist, as the spacing does) even when few songs fit: songs that fit first, then
         # songs outside the fence, and an artist's further songs only when nothing else is left.
@@ -4027,29 +4058,39 @@ def create_app(cfg: Config, start_scanner: bool = True) -> FastAPI:
         suggested = plugin_seams.autoplay_extra(plugin_host, me_id, [r["id"] for r in just])
         ranked = _recommend(context, pool, random.randrange(1, 10**6), min(len(pool), max(limit * 8, 80)),
                             fence=True, recent_artists=heard, energies=energies,
-                            energy_target=sum(felt) / len(felt) if felt else None, boost=suggested)
+                            energy_target=sum(felt) / len(felt) if felt else None, boost=suggested,
+                            taken=heard_rows)
+        # Album versions, then the other versions; each: songs that fit, songs outside the
+        # fence, then an artist's songs past their two.
         per: dict[str, int] = {}
-        groups: list[list[dict]] = [[], [], []]  # fits, outside the fence, past an artist's two
-        taken = 0
-        for far in (False, True):
-            for t in ranked:
-                if bool(t.get("_far")) != far or taken >= limit:
-                    continue
-                k = autoplay.artist_key(t)
-                if per.get(k, 0) < 2:
-                    per[k] = per.get(k, 0) + 1
-                    groups[far].append(t)
-                    taken += 1
-        if taken < limit:
-            chosen_ids = {t["id"] for g in groups for t in g}
-            groups[2] = [t for t in ranked if t["id"] not in chosen_ids][:limit - taken]
-            taken += len(groups[2])
-        if taken < limit:  # a small library: top up with the rest, recent plays last
+        groups: list[list[dict]] = []
+        left = limit
+        for version in (False, True):
+            tier = [t for t in ranked if bool(t.get("_version")) == version]
+            for far in (False, True):
+                g = []
+                for t in tier:
+                    k = autoplay.artist_key(t)
+                    if bool(t.get("_far")) == far and len(g) < left and per.get(k, 0) < 2:
+                        per[k] = per.get(k, 0) + 1
+                        g.append(t)
+                groups.append(g)
+                left -= len(g)
+            placed_ids = {t["id"] for g in groups for t in g}
+            groups.append([t for t in tier if t["id"] not in placed_ids][:left])
+            left -= len(groups[-1])
+        if left > 0:  # a small library: top up with the rest, recent plays and versions last, a song once
             seen = skip | {t["id"] for t in ranked}
+            have = {versions.song_key(r) for r in [*context, *heard_rows, *ranked]}
             rest = [r for r in rows if r["id"] not in seen]
             random.shuffle(rest)
-            rest.sort(key=lambda r: (r["id"] in lately, r["album_key"] == seed["album_key"]))
-            groups[2] += [track_json(r) for r in rest[:limit - taken]]
+            rest.sort(key=lambda r: (r["id"] in lately, r["album_key"] == seed["album_key"], versions.of(r) is not None))
+            top_up = []
+            for r in rest:
+                if len(top_up) < left and versions.song_key(r) not in have:
+                    have.add(versions.song_key(r))
+                    top_up.append(track_json(r))
+            groups.append(top_up)
         # Each group spaced out in turn, carrying on from the songs just played; a later group
         # never jumps ahead of an earlier one.
         placed = [r["album_artist_name"] or r["artist"] for r in just]
@@ -4058,7 +4099,7 @@ def create_app(cfg: Config, start_scanner: bool = True) -> FastAPI:
             spaced = autoplay.space_out(g, placed, per_artist=len(g) or 1)
             placed += [autoplay.artist_key(t) for t in spaced]
             out += spaced
-        return [{k: v for k, v in t.items() if k != "_far"} for t in out]
+        return [{k: v for k, v in t.items() if k not in ("_far", "_version")} for t in out]
 
     @app.delete("/api/history")
     def clear_history():

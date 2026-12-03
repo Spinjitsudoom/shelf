@@ -312,6 +312,23 @@ Redmi 9.
   sent (`Listen of <id> not sent (kept for later|dropped): …`, and "Sent N kept listens"); Private
   session's text now says what it does (still counts for you, hidden from others, not sent to
   Last.fm/ListenBrainz).
+- **Unreleased (on main, 2026-12-03): album versions first** (spec
+  `docs/superpowers/specs/2026-12-03-album-versions-and-anchored-autoplay-design.md`; owner: "I keep
+  getting live versions"). `versions.py` reads a song's version from its title's extra parts (a
+  bracketed part not at the start, or after a spaced dash) and its album's title: `kind` → live
+  ("(Live …)", "[Live]", "- Live …", "(Recorded Live)"; albums "Live", "Live at/in/from …", "Live: …",
+  "Live 1993", "… Live" unless a verb ("Long Live", "Where We Live"), "in Concert"), demo ("Demo",
+  "Rough Mix", "Alternate Take", "Outtake", "Rehearsal"; albums "… Demos"), remix ("… Remix", "… Mix"
+  except the album-version mixes "Original/Album/Stereo/Mono/Radio/2018 Mix", "Dub", "Extended/Club
+  Version"; albums "Remixes"), acoustic ("Acoustic", "Unplugged", "Stripped"; albums "MTV Unplugged");
+  remasters, edits and feat. aren't versions; a word in the song's own name isn't ("Live Forever").
+  `base` is the title without its version/remaster/feat. parts ("Song (Part 2)" stays its own song);
+  `song_key` = first credited artist + base. `_recommend` (Autoplay, radio, daily mixes, Discover,
+  Blends, playlist suggestions, Smart Shuffle): a version comes after every album version (after
+  Autoplay's songs outside the fence too) unless `mine` has that kind; one version per song, none of
+  a song in `mine` or `taken` (Autoplay passes the whole queue and trail).
+  Autoplay keeps the order (`_version` marker; its small-library top-up also a song once, versions
+  last). Mood mixes keep their own one-version rule. No client change.
 - **Unreleased (on main, 2026-12-03): a private session still counts for you** (spec
   `docs/superpowers/specs/2026-12-03-private-session-counts-design.md`). The apps send listens and
   skips in a private session with `?private=1` (`plays.private`); they count for the listener
