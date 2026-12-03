@@ -57,6 +57,14 @@ PAD_STUB = """(() => {
 RENDERED = """window.__renders = 0;
 addEventListener("shelf:rendered", (e) => { window.__rendered = e.detail.key; window.__renders++; });"""
 
+# The page's WebSockets (Shelf Connect's), so a check can close them before leaving the page: the
+# browser can keep a left page's socket open, and the server then counts that page as another
+# device, playing, and the next page works it as a remote player. After __leaving, none open.
+SOCKETS = """window.__sockets = [];
+window.WebSocket = class extends WebSocket {
+  constructor(...args) { super(...args); window.__sockets.push(this); if (window.__leaving) this.close(); }
+};"""
+
 # Script errors the page didn't catch.
 ERRORS = """window.__errors = [];
 addEventListener("error", (e) => { window.__errors.push(String(e.message)); });
@@ -121,6 +129,7 @@ def shelf():
         b.send("Page.addScriptToEvaluateOnNewDocument", {"source": PAD_STUB}, session=b.page)
         b.send("Page.addScriptToEvaluateOnNewDocument", {"source": RENDERED}, session=b.page)
         b.send("Page.addScriptToEvaluateOnNewDocument", {"source": ERRORS}, session=b.page)
+        b.send("Page.addScriptToEvaluateOnNewDocument", {"source": SOCKETS}, session=b.page)
         yield server, b
     finally:
         if browser:
@@ -135,15 +144,24 @@ def window(b, width=1280, height=800):
            session=b.page)
 
 
+def leave(b):
+    """Close the page's sockets before going elsewhere (see SOCKETS)."""
+    b.eval("window.__leaving = true; (window.__sockets || []).forEach((s) => s.close()), true")
+
+
 def open_app(shelf, hash="#/", settings=None):
     """A fresh load of the app at `hash`, 1280×800, with these device settings (none by default)."""
     server, b = shelf
     window(b)
+    leave(b)
     b.send("Page.navigate", {"url": server.base + "/"}, session=b.page)
     b.wait("the page", lambda: b.eval("document.readyState === 'complete'"))
     b.eval(f"localStorage.setItem('shelf.settings', {json.dumps(json.dumps(settings or {}))}), true")
+    leave(b)
     b.send("Page.navigate", {"url": "about:blank"}, session=b.page)  # so the next is a whole new load
     b.wait("a blank page", lambda: b.eval("location.href === 'about:blank' && document.readyState === 'complete'"))
+    hubs = server.app.state.hubs
+    b.wait("the last page's devices gone", lambda: not any(h.devices for h in list(hubs.values())), 5)
     b.send("Page.navigate", {"url": server.base + "/" + hash}, session=b.page)
     b.wait("the app", lambda: b.eval("!document.getElementById('app').hidden"))
     b.wait("console.js", lambda: b.eval(f"{CONSOLE}.then(() => true, (e) => console.log(String(e)))"), 5)
@@ -285,20 +303,23 @@ def test_start_in_console(shelf):
 
 # ---------- the controller working the page (gamepad.js) ----------
 
+def held(b, start):
+    """A moment, and until the app has read the controller twice since `start` polls (a stalled
+    frame mustn't let a press come and go unseen)."""
+    b.pump(0.12)
+    b.wait("the controller read", lambda: b.eval(f"window.__polls >= {start} + 2"), 3)
+
+
 def tap(b, button):
     """Press and let go of a controller button, a few frames each."""
-    b.eval(f"__press({button})")
-    b.pump(0.12)
-    b.eval(f"__release({button})")
-    b.pump(0.12)
+    held(b, b.eval(f"__press({button}), window.__polls"))
+    held(b, b.eval(f"__release({button}), window.__polls"))
 
 
 def push(b, axis, value):
     """Push a stick past its dead zone for a moment (one move: the first repeat is 400 ms later)."""
-    b.eval(f"__stick({axis}, {value})")
-    b.pump(0.12)
-    b.eval(f"__stick({axis}, 0)")
-    b.pump(0.12)
+    held(b, b.eval(f"__stick({axis}, {value}), window.__polls"))
+    held(b, b.eval(f"__stick({axis}, 0), window.__polls"))
 
 
 def go(b, hash):
@@ -765,14 +786,22 @@ def test_page_jump_lands_on_cards(shelf):
     push(b, LEFT_Y, 0.9)  # the controller in use
     b.eval("document.getElementById('view').scrollTop = 0")
     b.eval(f"{SHELVES}[0].querySelector({json.dumps(COVERS)}).focus()")
-    seen = []
+    # Where the focus is down the page (from the page's top, so scrolling doesn't change it).
+    depth = ("(() => { const page = document.querySelector('#view .page') ?? document.getElementById('view'); "
+             "return document.activeElement.getBoundingClientRect().top - page.getBoundingClientRect().top; })()")
+    screen = b.eval("innerHeight")
+    seen, ys = [], [b.eval(depth)]
     for button in (RT, RT, RT, RT, LT, LT, LT, LT):
         tap(b, button)
         seen.append(b.eval(DESCRIBE))
+        ys.append(b.eval(depth))
         assert b.eval(IN_STOP), seen
         assert not b.eval(IN_PLAYER) and not b.eval(IN_RAIL), seen
-    print("\npage jumps:", seen)
-    assert len(set(seen)) > 1, seen
+    print("\npage jumps:", [round(y) for y in ys], seen)
+    downs, ups = [b - a for a, b in zip(ys[:4], ys[1:5])], [a - b for a, b in zip(ys[4:8], ys[5:9])]
+    assert all(d >= 0 for d in downs) and all(u >= 0 for u in ups), ys  # RT never goes up, LT never down
+    assert 0.5 * screen <= downs[0] <= 1.3 * screen, ("RT isn't about a screen down", ys, screen)
+    assert 0.5 * screen <= ups[0] <= 1.3 * screen, ("LT isn't about a screen up", ys, screen)
 
 
 def test_scroll_then_move_from_view(shelf):

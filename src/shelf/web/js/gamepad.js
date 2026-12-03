@@ -37,7 +37,7 @@ let lastFocus = null;     // { key, sel, nth }: the page item focused last, foun
 let lastUsed = -Infinity; // when the controller was last pressed or pushed
 let railFrom = null;      // the page item Left went into the rail from, for Right to come back to (gone with its page)
 let scrolledBox = null;   // what the right stick scrolled last, until the focus next moves
-let npFrom = null;        // { el, place }: what the controller was on when it opened Now Playing
+let npFrom = null;        // { key, el, place }: what the controller was on when it opened Now Playing
 
 const padRecent = () => performance.now() - lastUsed < RECENT_MS;
 
@@ -375,10 +375,10 @@ function back() {
   else location.hash = "#/";
 }
 
-/** Select: Now Playing, remembering what the controller was on. */
+/** Select: Now Playing (when there's a song), remembering what the controller was on. */
 function openNowPlaying() {
   const el = current(candidates(topLayer()));
-  npFrom = el ? { el, place: placeOf(el) } : null;
+  npFrom = el && acts.player.current ? { key: pageKey(), el, place: placeOf(el) } : null;
   acts.openNowPlaying();
 }
 
@@ -387,7 +387,7 @@ function closeNowPlaying() {
   acts.closeNowPlaying();
   const was = npFrom;
   npFrom = null;
-  if (!was) return;
+  if (!was || was.key !== pageKey()) return; // gone to another page meanwhile: its own first focus stands
   const el = was.el.isConnected && !$("nowplaying").contains(was.el) ? was.el : findPlace(candidates($("view")), was.place);
   if (el) focusItem(el);
 }

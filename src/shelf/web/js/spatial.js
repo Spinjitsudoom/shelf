@@ -18,10 +18,10 @@ const overlap = (aLo, aHi, bLo, bHi) => Math.max(0, Math.min(aHi, bHi) - Math.ma
 
 // Index of the item to move to from `from`, or -1 if nothing lies that way.
 // Left and right stay in `from`'s row (one's middle within the other's height): at a row's end
-// there's nothing. Up and down keep to `from`'s column if anything that way is in it, else (an
-// uneven last row) take the next row's nearest item. Of the nearest line of items that way, the
-// one most in line with `from` wins, then the nearest, then the first in reading order (so from a
-// wide song row up into a row of buttons it's the first button).
+// there's nothing. Up and down keep to `from`'s column if something in it lies no further than the
+// next row, else (an uneven last row, a short row) take the next row's nearest item. Of the
+// nearest line of items that way, the one most in line with `from` wins, then the nearest, then
+// the first in reading order (so from a wide song row up into a row of buttons it's the first one).
 export function pickNext(from, items, dir) {
   if (!from) return items.length ? 0 : -1;
   const horizontal = dir === "left" || dir === "right";
@@ -32,17 +32,22 @@ export function pickNext(from, items, dir) {
     : dir === "down" ? r.top - from.bottom : from.top - r.bottom);
   let ahead = [];
   items.forEach((item, i) => { if (beyond(from, item, dir) > 1) ahead.push(i); });
+  const size = (r) => (horizontal ? r.right - r.left : r.bottom - r.top); // along the move
+  const nearest = (list) => list.reduce((m, i) => (along(items[i]) < along(items[m]) ? i : m));
   if (horizontal) {
     ahead = ahead.filter((i) => within((lo(items[i]) + hi(items[i])) / 2, from) || within((lo(from) + hi(from)) / 2, items[i]));
-  } else {
+  } else if (ahead.length) {
+    // The column only as far as the next row: a far item in it doesn't skip a short row on the way.
+    // (The next row is past `from`'s own: an item level with it, a little lower, isn't one.)
+    const past = ahead.filter((i) => along(items[i]) > 0);
+    const next = items[nearest(past.length ? past : ahead)];
     const column = ahead.filter((i) => overlap(lo(from), hi(from), lo(items[i]), hi(items[i])) > 0);
-    if (column.length) ahead = column;
+    if (column.length && along(items[nearest(column)]) <= along(next) + size(next)) ahead = column;
   }
   if (!ahead.length) return -1;
   // The nearest line: everything about as near as the nearest item (within half its size).
-  const near = ahead.reduce((m, i) => (along(items[i]) < along(items[m]) ? i : m));
-  const r0 = items[near];
-  const reach = along(r0) + (horizontal ? r0.right - r0.left : r0.bottom - r0.top) / 2;
+  const r0 = items[nearest(ahead)];
+  const reach = along(r0) + size(r0) / 2;
   const line = ahead.filter((i) => along(items[i]) <= reach);
   const share = (r) => overlap(lo(from), hi(from), lo(r), hi(r)) / Math.max(1, Math.min(hi(from) - lo(from), hi(r) - lo(r)));
   const first = (r) => (horizontal ? [r.top, r.left] : [r.left, r.top]);

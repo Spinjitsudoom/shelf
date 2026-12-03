@@ -106,3 +106,16 @@ test("closestTo picks the item whose middle is nearest the point", () => {
   assert.equal(closestTo({ x: 170, y: 300 }, grid), 7);
   assert.equal(closestTo({ x: 0, y: 0 }, []), -1);
 });
+
+test("down keeps to the column only near by: a far item in the column doesn't skip the short row below", () => {
+  const from = r(900, 0); // the end of a long row
+  const items = [r(0, 120), r(120, 120), r(240, 120), r(0, 240), r(120, 240), r(920, 400, 60, 20)];
+  assert.equal(pickNext(from, items, "down"), 2);
+});
+
+test("an item level with from, just a little lower, isn't the next row: down still keeps to the column", () => {
+  const next = r(652, 693, 34, 34); // a player button
+  const link = r(76, 713, 83, 15); // the artist link beside it, a little lower
+  const tabs = [0, 1, 2, 3, 4].map((i) => r(i * 140, 749, 140, 51));
+  assert.equal(pickNext(next, [link, ...tabs], "down"), 5);
+});
