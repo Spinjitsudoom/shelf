@@ -166,6 +166,10 @@ own Favourites, playlists, listening history and Connect devices.
 - Signing in from scripts or apps: `POST /api/login {username, password}` returns a
   `token`; send it as `Authorization: Bearer <token>`.
 
+## Game controller
+
+Press a button on a controller and Shelf switches to a couch-friendly console mode (bigger, a short menu on the left, a keyboard on screen for search); a mouse click, touch or key switches back. The buttons and the Controller settings page are in the release notes. The Android app also takes the controller's player buttons.
+
 ## Android apps
 
 There are two, and they can be installed side by side:

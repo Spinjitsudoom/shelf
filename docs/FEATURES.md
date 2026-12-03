@@ -255,6 +255,58 @@ Redmi 9.
   were checked on the Redmi on 2026-11-12.)
 - **Waiting on the owner:** Last.fm API key and secret; whether AcoustID auto-tagging is wanted
   and how far it may go; whether admins should be told when a request comes in.
+- **Unreleased (on main, 2026-12-03): controller support and console mode** (spec
+  `docs/superpowers/specs/2026-12-02-controller-support-design.md`, incl. "Additions after the first
+  build"; plan `docs/superpowers/plans/2026-12-02-controller-support.md`, incl. "Round 2"). Web, desktop
+  players and Shelf Lite get the web code; Edge on Xbox and Lite are best effort, untested.
+  **Files:** `js/padmap.js` (pure: snapshots to actions, hold-to-repeat 400 ms then 120 ms, dead zone
+  0.5; `tests/js/padmap.test.mjs`), `js/spatial.js` (pure: nearest item in a direction, column rule,
+  row ends, uneven last row; `tests/js/spatial.test.mjs`), `js/gamepad.js` (polls `getGamepads()` on
+  rAF only while a pad is connected and the page visible; focus, one-stop containers, zones,
+  buttons), `js/console.js` (console mode on/off rules, the Controller page `#/console-settings`),
+  `js/osk.js` (the pop-up keyboard), console section of `style.css` under `body.console`. Checks:
+  `tests/browser/console_check.py` (headless Chromium, stubbed `navigator.getGamepads`),
+  `sealed_check.py` still guards the plugin seal.
+  **Buttons (standard mapping):** left stick moves (first repeat 400 ms, then 120 ms); D-pad left/right
+  seeks (`seekStep`, 10 s or 30 s), up/down volume 5 %; right stick scrolls under the focus; A
+  activates (a text field opens the keyboard; a slider is grabbed, then the move control changes it,
+  A or B lets go); B back (closes keyboard/menu/dialog/Now Playing first, else back in the app, else
+  Home; never leaves Shelf; nothing on Home); X the item's menu (a card with no menu of its own lists
+  what's inside); Y search + keyboard; Start play/pause; Select Now Playing open/close (focus returns
+  to what it was); LB/RB previous/next; LT/RT jump about a screen among cards and rows. In menus,
+  dialogs and the keyboard the D-pad moves too. With Settings "Move with: D-pad" the stick and D-pad
+  swap roles everywhere.
+  **Console mode (`body.console`):** on at the first button press or stick push, only when the window
+  is wider than 760 px (narrower, the pad still moves focus and works the player but the layout stays
+  the phone one); off on a mouse click, touch or non-modifier key; mouse movement alone doesn't; keeps
+  the page; not remembered unless "Start in console mode". Doubled input: clicks and keys within ~150 ms
+  of a pad press are treated as the pad's (no mode switch, not acted on twice), so Steam Input,
+  JoyToKey and Android's WebView key events can stay on. Layout: the tab bar becomes a left rail
+  (plus Podcasts and a Controller cog; fits at 720p), bigger text (nothing under ~20 px), a two-tone
+  focus ring (4 px cobalt plus a light outer ring; a held slider doubles it), top bar, library
+  sidebar, resizers, side panel and the player bar's extras hidden, Now Playing full screen and
+  sideways (cover left, controls right, no scrolling at 1920x1080 or 1280x720), heavy pages
+  (Admin, store, Requests, stats, Settings, playlist import/new) not linked. **Focus rules:**
+  one stop per album/mix/playlist/artist/podcast card, the Home hero, the search top result and every
+  song row (A opens or plays it, X its menu); the player bar is off the path; items that are
+  invisible (opacity 0, hidden, zero size) are skipped; the rail is a zone entered only with Left from
+  the left edge (Right returns to where you were); Left/Right at a row's end stay put; Up/Down keep
+  to the column only as far as the next row; the first focus on a page is the first visible item
+  (`#view`); after a right-stick scroll the next move starts from what's on screen. Plugin pages and
+  panels are one item the focus passes over (view-only, the seal is kept); overlays never take focus.
+  **Keyboard:** QWERTY rows, LT toggles capitals (stays on), RT swaps to a digits and
+  `. - ' & / : @ _ ! ?` page, X backspace, Y space, Start done/search, LB/RB cursor, B closes (text
+  kept); typing fires `input` so live search works; number fields stay numbers; at most 40 % of a
+  1280x800 window. **Controller page:** `padMove` (stick/dpad), `consoleStart`, `seekStep` (10/30, a
+  number), a link to the Mixer; all per device in the app's settings storage.
+  **Android (native):** `ui/ControllerKeys.kt` `padAction`: Start toggle, L1/R1 previous/next, Select
+  Now Playing, Y search (D-pad, A and B stay Android's own); `Modifier.padFocus()` draws a 2 dp
+  outline only in keyboard input mode; unit test `ControllerKeysTest`. No console layout on Android.
+  **Also unreleased, Android:** a listen that couldn't be sent is kept with its time and sent later
+  unless the server answered 404 or 422 (the song's gone); the app's log says why a listen wasn't
+  sent (`Listen of <id> not sent (kept for later|dropped): …`, and "Sent N kept listens"); Private
+  session's text now says what it does (still counts for you, hidden from others, not sent to
+  Last.fm/ListenBrainz).
 - **Unreleased (on main, 2026-12-03): a private session still counts for you** (spec
   `docs/superpowers/specs/2026-12-03-private-session-counts-design.md`). The apps send listens and
   skips in a private session with `?private=1` (`plays.private`); they count for the listener

@@ -1,3 +1,21 @@
+## Unreleased: use Shelf with a game controller
+
+**Plug in a controller and Shelf turns into console mode.** Press any button and the app changes for the couch: bigger text and covers, a short menu down the left (Home, Albums, Artists, Search, Playlists, Podcasts and a Controller page), and a full-screen Now Playing laid out sideways so the cover and the buttons both fit on a TV. Touch the mouse, tap the screen or press a key and it goes back to the normal layout. It only switches on in a window wider than a phone, and it keeps the page you were on. Pages made for a desk (Admin, the plugin store, Requests, your stats and the full Settings) aren't offered in console mode; they're a mouse click away.
+
+**What the buttons do.** The left stick moves from one thing to the next in the direction you push (it takes one press per card or song row). The D-pad seeks (left and right, 10 seconds) and changes the volume (up and down). A opens or plays what's selected, B goes back or closes whatever is open, X opens its menu, Y goes to Search, Start plays and pauses, Select opens and closes Now Playing, LB and RB are previous and next song, and LT and RT jump a screen up or down. The right stick scrolls. To reach the menu on the left, press Left from the edge of the page. The player bar at the bottom is skipped (its buttons are all on Now Playing). On a slider (the Mixer's faders, say), A picks it up, the stick moves it, and A or B lets go.
+
+**A keyboard on screen.** A on a search box (or Y) opens a keyboard at the bottom, and the results update as you type. LT switches capital letters on and off, RT swaps between letters and a page of numbers and punctuation. X is backspace, Y is space, Start is Done, LB and RB move the cursor, and B closes it.
+
+**Controller settings** (the cog at the bottom of the menu, kept on each device): choose whether the left stick or the D-pad moves (the other one seeks and changes the volume), start Shelf already in console mode, seek 10 or 30 seconds, and open the Mixer.
+
+**Steam, JoyToKey and the like can stay on.** If a program turns your controller into keys or clicks as well, the doubled press is ignored. In an ordinary browser, the first song may need one click before it will play (a browser rule); the desktop player doesn't.
+
+**On Android,** a controller's Start plays and pauses, LB and RB are previous and next, Select opens Now Playing and Y opens Search, and what's selected gets an outline when you use a controller or D-pad. Touch looks the same as before.
+
+**A private session still counts for you.** What you play in a private session now stays in your own history, Home, mixes and stats, but other people don't see it (Friend activity, profiles, Blends), plugins don't get it, and it isn't sent to Last.fm or ListenBrainz. Android's Private session setting now says so. Update the server before the Android app.
+
+**Android keeps a listen it couldn't send.** If sending a listen failed because of a network or server problem (some mobile networks put plain-http requests through a proxy), the app now keeps it with the time you played it and sends it later. Only a song the server no longer has drops it. The app's log says why a listen wasn't sent.
+
 ## Shelf 2.1.2: plugins ask first, and their pages are sealed
 
 **Plugins now ask before they do things.** Each plugin lists what it needs: seeing what you've played and liked, changing your playlists and likes, controlling what's playing, showing effects over the app, or talking to services on the internet. You see that list in plain words, and say yes, before it turns on. If an update asks for more, the plugin keeps running with what you allowed, and Settings → Plugins shows what it wants, with an Allow button. Plugins made before this keep working, marked "Made before permissions".
