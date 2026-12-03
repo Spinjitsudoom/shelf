@@ -262,7 +262,8 @@ Redmi 9.
   counts); hidden from others: Friend activity, profiles, Blends, the artist page's "last played"
   (others see only shared plays), share links to smart playlists, and the shared co-listening model
   (`together.py`); plugins get nothing (no `song.played`/`song.started`/`song.paused`/`play.started`/
-  `song.skipped`, history and `not_played_by` leave them out); not scrobbled to ListenBrainz/Last.fm;
+  `song.skipped`, history and `not_played_by` leave them out, and plugin pages and panels see nothing
+  playing: `nowPlaying()` empty, no song/state events, web `privateSessionOf`, Android `pageEvents`); not scrobbled to ListenBrainz/Last.fm;
   the listener's own webhooks do get them (played, and Connect playing/paused; owner's call: a
   webhook is their own choice). Offline-kept plays keep the flag (web offline.js, Android
   `PlayOutbox` lines "id,at,1"). `/api/session` says `features.privatePlays`; Android sends a
