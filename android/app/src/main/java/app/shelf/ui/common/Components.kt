@@ -41,6 +41,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import app.shelf.R
 import app.shelf.ui.covers.CaseCover
+import app.shelf.ui.padFocus
 import app.shelf.ui.theme.Shelf
 import coil3.compose.AsyncImage
 
@@ -61,7 +62,7 @@ fun <T> Shelf(items: List<T>, item: @Composable (T) -> Unit) {
 /** A cover with a title and a line under it, as on a shelf. */
 @Composable
 fun CoverCard(title: String, subtitle: String?, width: Dp = 148.dp, onClick: () -> Unit, cover: @Composable () -> Unit) {
-    Column(Modifier.width(width).clip(RoundedCornerShape(8.dp)).clickable(onClick = onClick).padding(bottom = 4.dp)) {
+    Column(Modifier.width(width).padFocus().clip(RoundedCornerShape(8.dp)).clickable(onClick = onClick).padding(bottom = 4.dp)) {
         Box(Modifier.size(width)) { cover() }
         Spacer(Modifier.height(8.dp))
         Text(title, style = MaterialTheme.typography.titleSmall, color = Shelf.colors.ink, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -105,7 +106,7 @@ fun TrackRow(number: String?, title: String, subtitle: String?, length: String, 
              track: app.shelf.data.Track? = null, removeFromPlaylist: (() -> Unit)? = null) {
     val actions = LocalSongActions.current
     val menu = if (track != null && actions != null) ({ actions.open(track, removeFromPlaylist) }) else null
-    Row(Modifier.fillMaxWidth().combinedClickable(onClick = onClick, onLongClick = menu).padding(start = 16.dp, end = if (menu != null) 2.dp else 16.dp, top = 9.dp, bottom = 9.dp),
+    Row(Modifier.fillMaxWidth().padFocus().combinedClickable(onClick = onClick, onLongClick = menu).padding(start = 16.dp, end = if (menu != null) 2.dp else 16.dp, top = 9.dp, bottom = 9.dp),
         verticalAlignment = Alignment.CenterVertically) {
         if (number != null) {
             Text(number, style = MaterialTheme.typography.bodyMedium, color = Shelf.colors.ink2, modifier = Modifier.width(30.dp))

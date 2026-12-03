@@ -167,6 +167,18 @@ fun AppNav(container: AppContainer, signedOut: SignedOutHandler, player: PlayerC
     }
     val pluginMenus = app.shelf.ui.common.PluginMenus(pluginActions, ::runPluginAction, refresh = { pluginTick++ })
     LaunchedEffect(Unit) { container.connect.notices.collect { say(it) } }
+    // A controller's player buttons (Start, LB/RB, Select, Y).
+    LaunchedEffect(Unit) {
+        ControllerKeys.actions.collect { a ->
+            when (a) {
+                PadAction.TOGGLE -> player?.toggle()
+                PadAction.PREVIOUS -> player?.previous()
+                PadAction.NEXT -> player?.next()
+                PadAction.NOW_PLAYING -> if (nowPlaying) nowPlaying = false else if (player != null && playing.current != null) nowPlaying = true
+                PadAction.SEARCH -> { nowPlaying = false; nav.navigateTab(Routes.SEARCH) }
+            }
+        }
+    }
     // A plugin's overlay on cue (something started playing on this phone): only while the app is on screen.
     val lifecycle = androidx.lifecycle.compose.LocalLifecycleOwner.current.lifecycle
     LaunchedEffect(Unit) {

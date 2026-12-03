@@ -77,6 +77,13 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    // A controller's player buttons go to the app; everything else (D-pad, A, B) stays Android's.
+    override fun dispatchKeyEvent(event: android.view.KeyEvent): Boolean {
+        val action = app.shelf.ui.padAction(event.keyCode) ?: return super.dispatchKeyEvent(event)
+        if (event.action == android.view.KeyEvent.ACTION_DOWN && event.repeatCount == 0) app.shelf.ui.ControllerKeys.emit(action)
+        return true
+    }
+
     override fun onDestroy() {
         player?.release() // the music itself lives on in PlaybackService
         super.onDestroy()

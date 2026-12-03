@@ -1,5 +1,6 @@
 package app.shelf.ui.player
 
+import app.shelf.ui.padFocus
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
@@ -40,7 +41,7 @@ fun MiniPlayer(state: PlayerUi, coverUrl: (Track) -> String?, onToggle: () -> Un
     val t = state.current ?: return
     val shape = RoundedCornerShape(10.dp)
     Box(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 6.dp).clip(shape).background(Shelf.colors.sleeve)
-        .clickable(onClick = onOpen).testTag("mini-player")) {
+        .padFocus().clickable(onClick = onOpen).testTag("mini-player")) {
         androidx.compose.foundation.layout.Column {
         Row(Modifier.fillMaxWidth().height(60.dp).padding(start = 8.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
             SwipeToSkip(
@@ -50,7 +51,7 @@ fun MiniPlayer(state: PlayerUi, coverUrl: (Track) -> String?, onToggle: () -> Un
                 onPrevious = onPrevious, onNext = onNext,
                 modifier = Modifier.weight(1f).fillMaxHeight(),
             )
-            IconButton(onClick = onToggle) {
+            IconButton(onClick = onToggle, modifier = Modifier.padFocus()) {
                 Icon(painterResource(if (state.playing) R.drawable.ic_pause else R.drawable.ic_play),
                     contentDescription = if (state.playing) "Pause" else "Play", tint = Shelf.colors.ink)
             }
