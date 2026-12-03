@@ -18,6 +18,8 @@
 
 **Autoplay stays near where you started.** Each song Autoplay picks still follows the feel of what just played, but it also has to stay close to the songs you chose to start with, so an hour of country can no longer creep step by step into rap. A song from another genre still gets in when it really sounds like what you chose.
 
+**No more Home over another page.** Now and then Shelf showed Home (or the albums grid) while the address said Settings or another page. It happened when a page that was still loading arrived after you had already moved on: Home redrawing for a new song, or an album page's cover sliding back into the grid. A page that's no longer the one you asked for now stops instead of drawing over it, and it doesn't change which songs a tap plays from either. The same goes for an artist page's extra rows, a search typed just before leaving Search, and the Admin page's live numbers.
+
 **Android keeps a listen it couldn't send.** If sending a listen failed because of a network or server problem (some mobile networks put plain-http requests through a proxy), the app now keeps it with the time you played it and sends it later. Only a song the server no longer has drops it. The app's log says why a listen wasn't sent.
 
 ## Shelf 2.1.2: plugins ask first, and their pages are sealed

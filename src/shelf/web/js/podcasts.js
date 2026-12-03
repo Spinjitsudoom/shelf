@@ -3,7 +3,7 @@
 
 import { api } from "./api.js";
 import { offline } from "./offline.js";
-import { caseHtml, esc, fmtLength, fmtTime, plural, toast } from "./util.js";
+import { caseHtml, drawTicket, esc, fmtLength, fmtTime, plural, toast } from "./util.js";
 
 const day = (ts) => ts ? new Date(ts * 1000).toLocaleDateString(undefined,
   { day: "numeric", month: "short", ...(Date.now() / 1000 - ts > 300 * 86400 ? { year: "numeric" } : {}) }) : "";
@@ -127,7 +127,9 @@ function resultRow(r, i) {
 
 /** The Podcasts page: find shows, what to go on with, new episodes, and your shows. */
 export async function podcastsView(el, player, { q = "" } = {}) {
+  const stale = drawTicket();
   const data = await api.podcasts();
+  if (stale()) return; // another page opened while this one loaded
   const going = data.continue, fresh = data.new;
   el.innerHTML = `
     <div class="page podcasts-page">
@@ -190,7 +192,9 @@ export async function podcastsView(el, player, { q = "" } = {}) {
 
 /** One show: about it, and its episodes, newest first. */
 export async function podcastView(el, id, player, { unheard = false } = {}) {
+  const stale = drawTicket();
   const s = await api.podcast(id);
+  if (stale()) return; // another page opened while this one loaded
   const episodes = unheard ? s.episodeList.filter((e) => !e.finished) : s.episodeList;
   const next = s.episodeList.find((e) => e.position > 0 && !e.finished) ?? s.episodeList.find((e) => !e.finished);
   const facts = [plural(s.episodes, "episode"), s.unplayed ? `${s.unplayed} to hear` : "all heard"].join(", ");
@@ -264,6 +268,7 @@ try { epSort = localStorage.getItem("epSort") || "added"; } catch { /* private w
 
 /** Your Episodes: the episodes you saved or downloaded, with filters, like a playlist of them. */
 export async function yourEpisodesView(el, player, { filter = "", me = "" } = {}) {
+  const stale = drawTicket();
   await offline.ready;
   const downloaded = offline.list().filter((c) => c.kind === "episode").map((c) => c.data);
   let all;
@@ -275,6 +280,7 @@ export async function yourEpisodesView(el, player, { filter = "", me = "" } = {}
     all = downloaded.map((e) => ({ ...e, savedAt: e.savedAt ?? 0 }));
     away = true;
   }
+  if (stale()) return; // another page opened while this one loaded
   // Downloads made here that the server doesn't list (taken out elsewhere) still show here.
   const known = new Set(all.map((e) => e.episodeId));
   for (const e of downloaded) if (!known.has(e.episodeId)) all.push(e);

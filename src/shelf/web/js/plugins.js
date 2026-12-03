@@ -3,7 +3,7 @@
 // pages, shown inside the app at #/plugin/<id>/<page>.
 
 import { api } from "./api.js";
-import { caseHtml, esc, fallbackColor, playlistCover, plural, store, toast } from "./util.js";
+import { caseHtml, drawTicket, esc, fallbackColor, playlistCover, plural, store, toast } from "./util.js";
 import { albumCard, artistHref, personDisc } from "./views.js";
 import { showOverlay } from "./overlay.js";
 import { openMenu } from "./menu.js";
@@ -444,6 +444,7 @@ const byline = (p) => `<span class="store-by">${p.authorAvatar ? `<img src="${es
 /** The plugin store page, for everyone: a grid to search and filter, or one plugin's details.
  * Each person installs plugins for themselves; admins also update and remove them for the server. */
 export async function storeView(el, { id = null, dialog, admin }) {
+  const stale = drawTicket();
   let filter = { words: "", tag: "", show: "all" };
   const load = async (fresh = false) => {
     shopCache = await api.storeList(fresh).catch((e) => ({ plugins: [], mayInstall: false,
@@ -454,6 +455,7 @@ export async function storeView(el, { id = null, dialog, admin }) {
   if (!shopCache || Date.now() - shopAt > 60_000) {
     el.innerHTML = `<div class="page"><header class="page-head"><h1 class="page-title">Plugin store</h1></header><p class="people-note">Looking at the plugin store…</p></div>`;
     await load();
+    if (stale()) return null; // another page opened while this one loaded
   }
 
   const grid = () => {

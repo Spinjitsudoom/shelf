@@ -29,7 +29,7 @@ import { startRing } from "./visualizer.js";
 import { editRules } from "./smart.js";
 import { importPlaylists } from "./importer.js";
 import { attachQueueDrag, queueDragging } from "./queuedrag.js";
-import { applyAlbumColor, caseHtml, coverUrl, esc, fmtTime, playlistCover, plural, quality, store, toast } from "./util.js";
+import { applyAlbumColor, caseHtml, coverUrl, drawTicket, esc, fmtTime, newDraw, playlistCover, plural, quality, store, toast } from "./util.js";
 import {
   albumView, albumsView, artistHref, artistItems, artistLinks, artistView, artistsView, balanceLabel, ctx, homeView, mixerView,
   partyView, playlistView, playlistsView, queueView, statsView, wrappedView, wrappedStep, refreshRecommendations, refreshSettings, searchView, settingsView, skeleton, profileView,
@@ -133,9 +133,14 @@ function parseRoute() {
 
 let unmountPage = null; // pages with live parts (the mixer) clean up when left
 
-async function drawRoute(route, key) {
+/** Draws the page; false when another page opened before it was drawn (that one is drawn instead).
+ *  `stale` is render's ticket: taken as the address changed, since a cover morph draws a frame later. */
+async function drawRoute(route, key, stale) {
+  if (stale()) return false; // a page opened since: leave it be
   unmountPage?.();
   unmountPage = null;
+  let unmount = null; // this page's clean-up, kept only if it's still the page on screen
+  let sticky = false; // the album bar goes on once it's known to be this page
   document.querySelectorAll("[data-nav]").forEach((a) => {
     if (a.dataset.nav === route.nav) a.setAttribute("aria-current", "page");
     else a.removeAttribute("aria-current");
@@ -145,7 +150,7 @@ async function drawRoute(route, key) {
     switch (route.name) {
       case "home": if (isOffline) await downloadsView(view); else await homeView(view, player); break;
       case "downloads": await downloadsView(view); break;
-      case "mix": await mixView(view, route); unmountPage = albumStickyHead(); break;
+      case "mix": await mixView(view, route); sticky = true; break;
       case "releases": {
         await releasesView(view, { admin: !!session.user?.admin });
         // While MusicBrainz is being checked, follow along (and show the result when it's done).
@@ -156,7 +161,7 @@ async function drawRoute(route, key) {
           const r = await api.releases().catch(() => null);
           if (r && (r.state?.running || wasRunning)) await releasesView(view, { admin: !!session.user?.admin }).catch(() => {});
         }, 3000);
-        unmountPage = () => clearInterval(timer);
+        unmount = () => clearInterval(timer);
         break;
       }
       case "requests": await requestsView(view, { admin: !!session.user?.admin, artist: route.artist }); break;
@@ -169,29 +174,29 @@ async function drawRoute(route, key) {
         const timer = setInterval(() => {
           if (!document.hidden && parseRoute().name === "people") peopleView(view).catch(() => {});
         }, 20000);
-        unmountPage = () => clearInterval(timer);
+        unmount = () => clearInterval(timer);
         break;
       }
       case "albums": await albumsView(view, route.sort); break;
-      case "album": await albumView(view, route.id); unmountPage = albumStickyHead(); break;
+      case "album": await albumView(view, route.id); sticky = true; break;
       case "artists": await artistsView(view); break;
       case "artist": {
         await artistView(view, route.artist);
-        const off = albumStickyHead();
         // A video playing on the page closes with it.
-        unmountPage = () => { off?.(); if (video.host && !document.body.contains(video.host)) video.stop(false); };
+        sticky = true;
+        unmount = () => { if (video.host && !document.body.contains(video.host)) video.stop(false); };
         break;
       }
       case "search": await searchView(view, route.q, player); break;
       case "user": await profileView(view, route.id); break;
-      case "plugin": unmountPage = pluginPageView(view, route.id, route.page); break;
-      case "store": unmountPage = await storeView(view, { id: route.id, dialog, admin: !!session.user?.admin }) ?? null; break;
+      case "plugin": unmount = pluginPageView(view, route.id, route.page); break;
+      case "store": unmount = await storeView(view, { id: route.id, dialog, admin: !!session.user?.admin }) ?? null; break;
       case "queue": queueView(view, player); break;
-      case "settings": unmountPage = await settingsView(view, player, session); break;
-      case "admin": unmountPage = await adminView(view, session, { dialog }); break;
-      case "mixer": mixerView(view); unmountPage = mountMixer(view, local); break;
+      case "settings": unmount = await settingsView(view, player, session); break;
+      case "admin": unmount = await adminView(view, session, { dialog }); break;
+      case "mixer": mixerView(view); unmount = mountMixer(view, local); break;
       case "console-settings": consoleSettingsView(view); break;
-      case "lyrics": unmountPage = lyricsPage(); break;
+      case "lyrics": unmount = lyricsPage(); break;
       case "playlists": await playlistsView(view); fillSidebars(); break;
       case "stats": await statsView(view, route.period); break;
       case "party": {
@@ -201,25 +206,34 @@ async function drawRoute(route, key) {
           if (document.hidden || parseRoute().name !== "party" || document.activeElement?.id === "party-find") return;
           partyView(view, route.host).catch(() => {});
         }, 4000);
-        unmountPage = () => clearInterval(timer);
+        unmount = () => clearInterval(timer);
         break;
       }
       case "wrapped": await wrappedView(view, route.year); break;
-      case "liked": await likedView(view); unmountPage = albumStickyHead(); break;
-      case "playlist": await playlistView(view, route.id); unmountPage = albumStickyHead(); break;
+      case "liked": await likedView(view); sticky = true; break;
+      case "playlist": await playlistView(view, route.id); sticky = true; break;
+    }
+    if (stale()) { unmount?.(); return false; }
+    if (sticky) {
+      const off = albumStickyHead();
+      const before = unmount;
+      unmount = () => { off?.(); before?.(); };
     }
     // Plugin panels on album, playlist and artist pages go when the page does.
     const offPanels = mountScreenPanels(view, route, player);
     if (offPanels) {
-      const before = unmountPage;
-      unmountPage = () => { before?.(); offPanels(); };
+      const before = unmount;
+      unmount = () => { before?.(); offPanels(); };
     }
+    unmountPage = unmount;
   } catch (e) {
-    if (e.status === 401) return;
+    if (stale()) { unmount?.(); return false; }
+    unmountPage = unmount;
+    if (e.status === 401) return true;
     if (e.status === 0) {
       view.innerHTML = `<div class="page"><div class="empty"><strong>You’re offline</strong>This page needs a connection. Your downloads still play.
         <a class="btn" href="#/downloads" style="margin-top:14px"><svg><use href="#i-download"/></svg>Go to Downloads</a></div></div>`;
-      return;
+      return true;
     }
     view.innerHTML = `<div class="page"><div class="empty"><strong>${e.status === 404 ? "This isn’t on the shelf anymore" : "Couldn’t load this page"}</strong>${esc(e.message)}. <a href="#/" style="text-decoration:underline">Go home</a></div></div>`;
   }
@@ -231,6 +245,7 @@ async function drawRoute(route, key) {
   markPlayingRow();
   const h1 = view.querySelector("h1")?.textContent;
   document.title = route.name === "home" || !h1 ? "Shelf" : `${h1} – Shelf`;
+  return true;
 }
 
 /** On album pages, a bar with the play button and title slides in once the big ones scroll away. */
@@ -281,6 +296,8 @@ async function imageReady(el) {
 }
 
 async function render() {
+  newDraw(); // any page still loading stands down: this one is what was asked for last
+  const stale = drawTicket();
   if (currentKey) scrollMemory.set(currentKey, view.scrollTop);
   const route = parseRoute();
   const key = location.hash.split("?")[0] || "#/";
@@ -298,9 +315,10 @@ async function render() {
     clickedCase = null;
     if (from) {
       from.style.viewTransitionName = "album-art";
+      let drew = false;
       const vt = document.startViewTransition(async () => {
         from.style.viewTransitionName = "";
-        await drawRoute(route, key);
+        drew = await drawRoute(route, key, stale);
         const to = findCase(focus);
         if (to) {
           to.style.viewTransitionName = "album-art";
@@ -312,7 +330,7 @@ async function render() {
         view.querySelectorAll("[data-album-case]").forEach((el) => { el.style.viewTransitionName = ""; });
       }).catch(() => {});
       await vt.updateCallbackDone.catch(() => {});
-      rendered(key);
+      if (drew) rendered(key);
       return;
     }
   }
@@ -324,9 +342,9 @@ async function render() {
   const placeholder = setTimeout(() => {
     if (view.firstElementChild === shown) view.innerHTML = skeleton(route.name === "album" ? "album" : "grid");
   }, 140);
-  await drawRoute(route, key);
+  const drew = await drawRoute(route, key, stale);
   clearTimeout(placeholder);
-  rendered(key);
+  if (drew) rendered(key);
 }
 
 /** A page is drawn (the controller's focus starts on it). */
@@ -915,8 +933,10 @@ async function redrawPlaylist() {
   const top = view.scrollTop;
   const find = view.querySelector("#pl-find")?.value ?? "";
   const hadFocus = document.activeElement?.id === "pl-find";
-  unmountPage?.();
+  const stale = drawTicket();
   await playlistView(view, r.id, { find });
+  if (stale()) return; // another page opened meanwhile
+  unmountPage?.();
   unmountPage = albumStickyHead();
   view.scrollTop = top;
   markPlayingRow();

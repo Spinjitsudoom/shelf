@@ -101,6 +101,21 @@ export const isDark = () =>
   document.documentElement.dataset.theme === "dark" ||
   (document.documentElement.dataset.theme !== "light" && matchMedia("(prefers-color-scheme: dark)").matches);
 
+// Which page is being drawn. Pages load from the server before they draw; one still loading when
+// another page opens (a Home redraw for a new song, then a tap on Settings) must not draw over it
+// when it arrives: the address would say Settings with Home on screen.
+let drawing = 0;
+
+/** A new page is being drawn (main.js, as it opens one): pages still loading stand down. */
+export const newDraw = () => ++drawing;
+
+/** Taken by a page as it starts drawing: says whether another page has opened since, so the page
+ *  stops instead of drawing (or setting what it plays) over that one. */
+export function drawTicket() {
+  const mine = drawing;
+  return () => mine !== drawing;
+}
+
 /**
  * Set --album (raw cover color, used for tints) and --album-strong/--album-on (a version
  * of it with enough contrast for buttons and highlighted text) on an element.

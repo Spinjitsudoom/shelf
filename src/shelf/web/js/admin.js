@@ -3,7 +3,7 @@
 
 import { api } from "./api.js";
 import { openMenu } from "./menu.js";
-import { esc, fallbackColor, fmtListening, plural, toast } from "./util.js";
+import { drawTicket, esc, fallbackColor, fmtListening, plural, toast } from "./util.js";
 import { fmtBytes, row } from "./views.js";
 import { mountWebhooks } from "./webhooks.js";
 import { group, shell, wire } from "./settingsnav.js";
@@ -393,7 +393,9 @@ export async function adminView(el, session, { dialog }) {
     el.innerHTML = `<div class="page"><div class="empty"><strong>Only admins can open this</strong>Ask the person who runs this server. <a href="#/" style="text-decoration:underline">Go home</a></div></div>`;
     return null;
   }
+  const stale = drawTicket();
   let [o, dirs] = await Promise.all([api.adminOverview(), api.folders().catch(() => null)]);
+  if (stale()) return null; // another page opened while this one loaded
   let shown = "";
   // The CD drive's section lives on across redraws, so a half-edited track list isn't lost.
   const cdBox = document.createElement("section");
@@ -423,6 +425,7 @@ export async function adminView(el, session, { dialog }) {
   el.innerHTML = shell("Admin", ADMIN_GROUPS, { cls: "admin" });
   const nav = wire(el, el);
   const draw = () => {
+    if (stale()) return; // left the page (it's cleaned up once it's done loading)
     const html = page(o, dirs, me);
     if (html === shown) return;
     const top = el.scrollTop;

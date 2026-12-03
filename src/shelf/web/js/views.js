@@ -13,7 +13,7 @@ import { applyPluginTheme, mountMyPlugins, pluginClick, pluginSection } from "./
 import { STYLE_LABEL, describe as describeTransition, isCustom, normalize as normalizeTransition } from "./transitions.js";
 import { EQ_BANDS, EQ_PRESETS, IS_IOS, QUALITY_LABELS, qualityDetail, settings } from "./settings.js";
 import {
-  applyAlbumColor, caseHtml, coverUrl, esc, fallbackColor, fmtAdded, fmtLength, fmtListening, fmtTime, keyBadge, playlistCover, plural, quality, store, toast,
+  applyAlbumColor, caseHtml, coverUrl, drawTicket, esc, fallbackColor, fmtAdded, fmtLength, fmtListening, fmtTime, keyBadge, playlistCover, plural, quality, store, toast,
 } from "./util.js";
 
 export const ctx = { tracks: [], context: null };
@@ -109,7 +109,9 @@ function ago(ts) {
 // ---------- home ----------
 
 export async function homeView(el, player) {
+  const stale = drawTicket();
   const [home, made, rel] = await Promise.all([api.home(), api.mixes().catch(() => []), api.releases().catch(() => null)]);
+  if (stale()) return; // another page opened while this one loaded
   const yearAgo = new Date(Date.now() - 365 * 86400_000).toISOString().slice(0, 10);
   const fresh = (rel?.releases ?? []).filter((r) => r.date >= yearAgo);
   setTracks([], null);
@@ -215,9 +217,11 @@ const SORTS = [
 ];
 
 export async function albumsView(el, sortParam) {
+  const stale = drawTicket();
   if (sortParam && SORTS.some(([k]) => k === sortParam)) store.set("albumSort", sortParam);
   const sort = store.get("albumSort", "artist");
   const albums = await api.albums(sort);
+  if (stale()) return; // another page opened while this one loaded
   setTracks([], null);
   if (!albums.length) {
     el.innerHTML = `<div class="page"><header class="page-head"><h1 class="page-title">Albums</h1></header>${emptyLibrary()}</div>`;
@@ -254,7 +258,9 @@ function emptyLibrary() {
 // ---------- album ----------
 
 export async function albumView(el, id) {
+  const stale = drawTicket();
   const a = await api.album(id);
+  if (stale()) return; // another page opened while this one loaded
   setTracks(a.tracks, { label: a.title, href: `#/album/${a.id}` });
   const multiDisc = new Set(a.tracks.map((t) => t.discNo ?? 1)).size > 1;
   let lastDisc = null;
@@ -304,7 +310,7 @@ export async function albumView(el, id) {
   const names = a.artists?.length ? a.artists : [a.artist];
   Promise.all(names.map((n) => api.artistAlbums(n).catch(() => []))).then((lists) => {
     const slot = el.querySelector("#album-more");
-    if (!slot) return;
+    if (!slot || stale()) return; // another album's page has one too
     slot.innerHTML = names.map((n, i) => {
       const more = lists[i].filter((x) => x.id !== a.id);
       return more.length ? rowShelf(`More by ${n}`, more, { href: artistHref(n), showArtist: names.length > 1 }) : "";
@@ -363,7 +369,9 @@ function transitionPill(t, nxt, i) {
 
 /** One playlist. `find` keeps the "add songs" search filled in across re-renders. */
 export async function playlistView(el, id, { find = "" } = {}) {
+  const stale = drawTicket();
   const p = await api.playlist(id);
+  if (stale()) return; // another page opened while this one loaded
   const tracks = p.tracks;
   const gaps = p.missingSongs || [];
   const gapsAt = (k) => gaps.filter((m) => m.after === k).map((m) => missingRow(m, p.canEdit)).join("");
@@ -482,7 +490,9 @@ export function likedCover(cls = "") {
 }
 
 export async function likedView(el) {
+  const stale = drawTicket();
   const tracks = await api.likes();
+  if (stale()) return; // another page opened while this one loaded
   setTracks(tracks, { label: "Favourites", href: "#/liked" });
   const secs = tracks.reduce((n, t) => n + (t.duration || 0), 0);
   el.innerHTML = `
@@ -514,7 +524,9 @@ export async function likedView(el) {
 }
 
 export async function playlistsView(el) {
+  const stale = drawTicket();
   const list = await api.playlists();
+  if (stale()) return; // another page opened while this one loaded
   setTracks([], null);
   el.innerHTML = `
     <div class="page">
@@ -543,7 +555,9 @@ export async function playlistsView(el) {
 // ---------- artists ----------
 
 export async function artistsView(el) {
+  const stale = drawTicket();
   const artists = await api.artists();
+  if (stale()) return; // another page opened while this one loaded
   setTracks([], null);
   if (!artists.length) {
     el.innerHTML = `<div class="page"><header class="page-head"><h1 class="page-title">Artists</h1></header>${emptyLibrary()}</div>`;
@@ -622,10 +636,12 @@ export function videoCard(v) {
 }
 
 export async function artistView(el, name) {
+  const stale = drawTicket();
   const aboutP = api.artistAbout(name).catch(() => ({ found: false }));
   const data = await api.artist(name);
   // Wait a moment for the photo so the page usually draws once; it fades in if it's slower.
   const early = await Promise.race([aboutP, new Promise((r) => setTimeout(() => r(null), 350))]);
+  if (stale()) return; // another page opened while this one loaded
   const { stats, albums, popular } = data;
   const display = data.name;
   setTracks(popular, { label: display, href: artistHref(display) });
@@ -716,6 +732,7 @@ export async function artistView(el, name) {
 
   // Not on your shelf: this artist's other albums and EPs (from MusicBrainz), when known.
   api.releases().then((r) => {
+    if (stale()) return; // that slot is another artist's now
     const mine = r.releases.filter((x) => x.artist.toLowerCase() === display.toLowerCase());
     const slot = el.querySelector("#artist-missing");
     if (!slot || !mine.length) return;
@@ -758,7 +775,7 @@ export async function artistView(el, name) {
 
   // The photo, the page's color and the About card, from Wikipedia.
   const showAbout = (a) => {
-    if (!a?.found || !el.contains(hero)) return;
+    if (!a?.found || !el.contains(hero) || stale()) return;
     if (a.image) {
       hero.classList.add("has-photo");
       hero.querySelector(".artist-hero-photo").style.backgroundImage = `url('${a.image}')`;
@@ -782,6 +799,7 @@ export async function artistView(el, name) {
 
   // The artist's music videos on YouTube.
   api.artistVideos(display).then((list) => {
+    if (stale()) return;
     const slot = el.querySelector("#artist-videos");
     if (!slot || !list.length) return;
     slot.hidden = false;
@@ -909,6 +927,7 @@ const cardRow = (title, items, filter) => items.length ? `
   </section>` : "";
 
 export async function searchView(el, query, player) {
+  const stale = drawTicket();
   setTracks([], null);
   let filter = new URLSearchParams(location.hash.split("?")[1] || "").get("f") || "all";
   if (!SEARCH_FILTERS.some(([k]) => k === filter)) filter = "all";
@@ -1091,13 +1110,14 @@ export async function searchView(el, query, player) {
 
   let onlineTimer = 0;
   const run = async () => {
+    if (stale()) return; // left the page (a search typed just before still comes here)
     const q = input.value.trim();
     history.replaceState(null, "", q ? `#/search?q=${encodeURIComponent(q)}${filter !== "all" ? `&f=${filter}` : ""}` : "#/search");
     clearTimeout(onlineTimer);
     if (!q) { await drawEmpty(); return; }
     onlineTimer = setTimeout(() => lookOnline(q), 600);
     const r = await api.search(q);
-    if (input.value.trim() !== q) return; // a newer query is on its way
+    if (stale() || input.value.trim() !== q) return; // left the page, or a newer query is on its way
     last = r;
     draw(r, q);
   };
@@ -1200,7 +1220,9 @@ const SETTINGS_GROUPS = [
 ];
 
 export async function settingsView(el, player, { user, version }) {
+  const stale = drawTicket();
   const lib = await api.library();
+  if (stale()) return; // another page opened while this one loaded
   setTracks([], null);
   const theme = store.get("theme", "system");
   const measuring = lib.loudnessMeasured < lib.tracks
@@ -1526,10 +1548,13 @@ function onDevice(list) {
 
 /** Everything downloaded to this device. It's also what Home shows with no connection. */
 export async function downloadsView(el) {
+  const stale = drawTicket();
   await offline.ready;
+  if (stale()) return; // another page opened while this one loaded
   setTracks([], null);
   const list = offline.list();
   const bytes = await offline.usage();
+  if (stale()) return;
   const pending = offline.pending;
   el.innerHTML = `
     <div class="page downloads">
@@ -1592,9 +1617,11 @@ function mixCard(m) {
 
 /** A Shelf Mix, On Repeat, Discover and the rest, or song or artist radio. */
 export async function mixView(el, route) {
+  const stale = drawTicket();
   const m = route.blend ? await api.blend(route.blend)
     : route.radio ? await api.radio(route.radio, route.value)
     : await api.mix(route.key);
+  if (stale()) return; // another page opened while this one loaded
   const href = route.blend ? `#/blend/${route.blend}` : route.radio ? `#/radio/${route.radio}/${encodeURIComponent(route.value)}` : `#/mix/${m.key}`;
   // A Blend says whose taste each song comes from.
   if (m.kind === "blend") for (const t of m.tracks) t.byLine = t.blendFor === "you" ? "For you" : t.blendFor === "them" ? `For ${m.with}` : "For both of you";
@@ -1671,8 +1698,10 @@ function activityRow(a, canBlend) {
 
 /** Friend activity: what the other people here are playing, and Blends with them. */
 export async function peopleView(el) {
+  const stale = drawTicket();
   const [activity, people, shared, parties] = await Promise.all([api.activity(), api.people(), api.sharedPlaylists().catch(() => []),
     api.parties().catch(() => [])]);
+  if (stale()) return; // another page opened while this one loaded
   setTracks([], null);
   ctx.activity = activity;
   const quiet = people.filter((p) => !activity.some((a) => a.user.id === p.id));
@@ -1713,7 +1742,9 @@ export async function peopleView(el) {
 /** Someone on this server: their public playlists and, if they share their listening, what
  * they've played most this month. */
 export async function profileView(el, id) {
+  const stale = drawTicket();
   const p = await api.profile(id);
+  if (stale()) return; // another page opened while this one loaded
   setTracks(p.topTracks, { label: `${p.username}’s top songs`, href: `#/user/${p.id}` });
   const lists = p.playlists;
   el.innerHTML = `
@@ -1788,7 +1819,9 @@ function releaseCard(r, asked) {
 
 /** Everything your artists have out that isn't on the shelf, newest first, by artist. */
 export async function releasesView(el, { admin = false } = {}) {
+  const stale = drawTicket();
   const [r, wanted] = await Promise.all([api.releases(), api.requests().catch(() => null)]);
+  if (stale()) return; // another page opened while this one loaded
   const asked = new Set((wanted?.requests ?? []).filter((q) => q.status === "open" && q.albumId).map((q) => q.albumId));
   setTracks([], null);
   const byArtist = new Map();
@@ -1858,7 +1891,9 @@ function listenerKind(hours) {
 }
 
 export async function statsView(el, period = "year") {
+  const stale = drawTicket();
   const s = await api.stats(period);
+  if (stale()) return; // another page opened while this one loaded
   const tracks = [...s.topSongs, ...s.onThisDay];
   setTracks(tracks, { label: "Your top songs", href: "#/stats" });
   const periods = ["month", "year", "all", ...s.years.slice(1).map(String)];
@@ -1904,7 +1939,9 @@ export async function statsView(el, period = "year") {
 
 /** Your year in music: one card at a time. */
 export async function wrappedView(el, year) {
+  const stale = drawTicket();
   const s = await api.stats(String(year));
+  if (stale()) return; // another page opened while this one loaded
   setTracks(s.topSongs, { label: `Your top songs of ${year}`, href: `#/wrapped/${year}` });
   const top = s.topArtists[0];
   const cards = !s.plays ? [`<h2>Nothing played in ${year}</h2><p>Play some music and come back.</p>`] : [
@@ -1950,8 +1987,10 @@ export function wrappedStep(el, step) {
 
 /** Someone's party: what's playing, vote to skip, up next, and songs to add. Redrawn every few seconds. */
 export async function partyView(el, host) {
+  const stale = drawTicket();
   const p = await api.party(host);
   if (!p.joined) await api.joinParty(host);
+  if (stale()) return; // another page opened while this one loaded
   // A guest plays along (Play here), unless they turned it off at this party.
   if (!p.isHost && store.get("party", null)?.host !== host) store.set("party", { host, playHere: true });
   const playHere = !p.isHost && !!store.get("party", null)?.playHere;

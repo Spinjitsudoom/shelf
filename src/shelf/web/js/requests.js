@@ -5,7 +5,7 @@
 
 import { api } from "./api.js";
 import { artistHref } from "./views.js";
-import { esc, fallbackColor, toast } from "./util.js";
+import { drawTicket, esc, fallbackColor, toast } from "./util.js";
 
 const STATUS_LABEL = { open: "Asked for", done: "On the shelf", declined: "Not this one" };
 const MB_SITE = "https://musicbrainz.org";
@@ -198,7 +198,9 @@ function mountForm(form, lookup, done) {
 
 /** The Requests page: a form to ask with, then everyone's requests, open ones first. */
 export async function requestsView(el, { admin = false, artist = "" } = {}) {
+  const stale = drawTicket();
   const { requests, lookup } = await api.requests();
+  if (stale()) return; // another page opened while this one loaded
   el.innerHTML = `
     <div class="page requests-page">
       <header class="page-head"><div>
