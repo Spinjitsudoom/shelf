@@ -54,10 +54,13 @@ const backspace = () => { if (at() > 0) edit("", at() - 1, at()); };
 const clear = () => edit("", 0, text().length);
 const moveCaret = (by) => { caret = Math.max(0, Math.min(text().length, at() + by)); show(); };
 
-/** Done (Search on a search box): what Enter does in the field, then closed. */
+/** Done (Search on a search box): what Enter does in the field, then closed. A made-up Enter
+ *  doesn't send a form as a real one does: unless something took it, the form is sent here. */
 function done() {
-  field.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", code: "Enter", bubbles: true, cancelable: true }));
+  const form = field.form;
+  const unhandled = field.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", code: "Enter", bubbles: true, cancelable: true }));
   closeKeyboard();
+  if (unhandled && form?.isConnected) form.requestSubmit();
 }
 
 /** The typed text over the keys, with where the cursor is (the field above shows no cursor). */

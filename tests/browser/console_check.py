@@ -865,6 +865,25 @@ def test_page_jump_lands_on_cards(shelf):
     assert 0.5 * screen <= ups[0] <= 1.3 * screen, ("LT isn't about a screen up", ys, screen)
 
 
+def test_one_look_at_the_page_per_move(shelf):
+    """A move looks over the items once (a big Albums grid stays quick at a held stick's repeat):
+    the focus it makes doesn't look over the page's items all again."""
+    b = open_app(shelf, "#/albums")
+    set_console(b, True)
+    push(b, LEFT_Y, 0.9)  # the controller in use
+    b.eval("document.activeElement.dataset.was = '1'; window.__looks = 0; const was = Element.prototype.checkVisibility; "
+           "Element.prototype.checkVisibility = function (...a) { window.__looks++; return was.apply(this, a); }; true")
+    push(b, LEFT_Y, 0.9)
+    looks = b.eval("window.__looks")
+    count = ("(id) => [...document.getElementById(id).querySelectorAll('a[href], button, input, select, textarea, "
+             "[tabindex]:not([tabindex=\"-1\"]), iframe')].filter((el) => !el.matches(':disabled') "
+             "&& !el.closest('[hidden], [inert], .plugin-overlay')).length")
+    items, page = b.eval(f"({count})('app')"), b.eval(f"({count})('view')")
+    print(f"\none move: {looks} looks, {items} items, {page} on the page")
+    assert b.eval("document.activeElement.dataset.was !== '1' && document.activeElement !== document.body"), "the move went nowhere"
+    assert items <= looks < items + page / 2, (looks, items, page)
+
+
 def test_scroll_then_move_from_view(shelf):
     b = open_app(shelf)
     set_console(b, True)
@@ -1145,6 +1164,25 @@ def test_b_closes_keyboard_first(shelf):
     tap(b, B)
 
 
+def test_select_while_typing_does_nothing(shelf):
+    """Select with the keyboard open doesn't open Now Playing underneath it."""
+    b = open_app(shelf, "#/album/1")
+    load_song(b)
+    quiet(b)
+    tap(b, Y)
+    b.wait("the keyboard", lambda: visible(b, "#osk"), 5)
+    tap(b, SELECT)
+    b.pump(0.3)
+    assert b.eval("document.getElementById('nowplaying').hidden"), "Select opened Now Playing under the keyboard"
+    assert visible(b, "#osk") and b.eval(ON_KEY), "the keyboard lost the focus"
+    tap(b, B)
+    b.wait("the keyboard closed", lambda: not b.eval("!!document.getElementById('osk')"), 3)
+    tap(b, SELECT)  # without it, Select opens Now Playing as ever
+    b.wait("Now Playing open", lambda: b.eval("!document.getElementById('nowplaying').hidden"), 3)
+    tap(b, SELECT)
+    b.wait("Now Playing closed", lambda: b.eval("document.getElementById('nowplaying').hidden"), 3)
+
+
 def test_keyboard_closes_on_page_change(shelf):
     b = open_keyboard(shelf)
     go(b, "#/album/1")
@@ -1198,6 +1236,32 @@ def test_keyboard_uncovers_dialog_field(shelf):
         tap(b, B)
         b.wait("the keyboard closed", lambda: not b.eval("!!document.getElementById('osk')"), 3)
         assert b.eval("document.getElementById('test-dialog').style.marginBottom") == "", "the dialog stayed lifted"
+    finally:
+        b.eval("document.getElementById('test-dialog')?.remove()")
+
+
+def test_done_submits_a_form(shelf):
+    """Done in a form's field does what Enter does there: the form is sent (unless the field's
+    own Enter handler took it)."""
+    b = open_app(shelf)
+    b.eval("(() => { const d = document.createElement('dialog'); d.className = 'dialog'; d.id = 'test-dialog'; "
+           "d.innerHTML = '<form method=dialog><label class=field>Name<input id=dialog-field></label>"
+           "<label class=field>Other<input id=own-enter></label><button>Create</button></form>'; "
+           "window.__submits = 0; d.querySelector('form').addEventListener('submit', (e) => { window.__submits++; e.preventDefault(); }); "
+           "d.querySelector('#own-enter').addEventListener('keydown', (e) => { if (e.key === 'Enter') e.preventDefault(); }); "
+           "document.body.append(d); d.showModal(); })()")
+    try:
+        a_on(b, "#own-enter")
+        keys(b, "x")
+        tap(b, START)
+        b.wait("the keyboard closed", lambda: not b.eval("!!document.getElementById('osk')"), 3)
+        assert b.eval("window.__submits") == 0, "sent although the field's own Enter took it"
+        a_on(b, "#dialog-field")
+        keys(b, "ab")
+        tap(b, START)  # Done
+        b.wait("the form sent", lambda: b.eval("window.__submits") == 1, 3)
+        assert not b.eval("!!document.getElementById('osk')")
+        assert b.eval("document.getElementById('dialog-field').value") == "ab"
     finally:
         b.eval("document.getElementById('test-dialog')?.remove()")
 

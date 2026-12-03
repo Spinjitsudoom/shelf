@@ -39,6 +39,7 @@ let lastUsed = -Infinity; // when the controller was last pressed or pushed
 let railFrom = null;      // the page item Left went into the rail from, for Right to come back to (gone with its page)
 let scrolledBox = null;   // what the right stick scrolled last, until the focus next moves
 let npFrom = null;        // { key, el, place }: what the controller was on when it opened Now Playing
+let moving = null;        // { el, items }: while focusItem focuses el, picked from items
 
 const padRecent = () => performance.now() - lastUsed < RECENT_MS;
 
@@ -48,7 +49,8 @@ const isText = (el) => !el.readOnly
 
 /** What takes the focus now: the keyboard, a menu, a dialog, Now Playing, else the page. */
 function topLayer() {
-  if (keyboard.keyboardOpen() && keyboard.keyboardRoot()) return keyboard.keyboardRoot();
+  const keys = keyboard.keyboardRoot();
+  if (keys) return keys;
   if (!$("menu-layer").hidden) return $("menu-layer");
   const dialogs = document.querySelectorAll("dialog[open]");
   if (dialogs.length) return dialogs[dialogs.length - 1];
@@ -61,25 +63,22 @@ function topLayer() {
 function itemsIn(root) {
   return [...root.querySelectorAll(ITEMS)].filter((el) => {
     if (el.matches(":disabled") || el.closest("[hidden], [inert], .plugin-overlay")) return false;
-    if (!consoleOn() && el.closest(".console-only")) return false;
     if (!el.checkVisibility({ visibilityProperty: true, opacityProperty: true })) return false;
     const r = el.getBoundingClientRect();
     return r.width > 0 && r.height > 0;
   });
 }
 
-const stopsOn = () => consoleOn() || padRecent();
-
 /** Where an item is for moving: the whole card or row it stands for, else itself. */
-const boxOf = (el) => ((stopsOn() && el.closest(STOP)) || el).getBoundingClientRect();
+const boxOf = (el) => ((padRecent() && el.closest(STOP)) || el).getBoundingClientRect();
 
-/** What the controller moves among in `root`: one item per stop (in console mode or with the
- *  controller in use), and in console mode nothing in the player bar (its buttons are on the
+/** What the controller moves among in `root`: one item per stop (with the controller in use, as
+ *  it is whenever it moves), and in console mode nothing in the player bar (its buttons are on the
  *  controller; the mouse still has it). */
 function candidates(root) {
   const items = itemsIn(root);
   const player = consoleOn() ? $("player") : null;
-  const stops = stopsOn();
+  const stops = padRecent();
   const inside = new Map(); // stop -> its items
   const out = [];
   for (const el of items) {
@@ -134,11 +133,16 @@ function mark(el) {
   padEl = el;
 }
 
-function focusItem(el) {
+/** The controller onto `el`, one of `items` (the candidates it was picked from, when known:
+ *  where it is is then worked out from them, not from a second look at the whole page). */
+function focusItem(el, items = null) {
   scrolledBox = null;
   if (padEl && padEl !== el) { padEl.classList.remove("pad-focus"); padEl = null; }
   if (el.localName === "iframe") mark(el); // a plugin's frame is passed over, never entered
-  else el.focus({ preventScroll: true, focusVisible: true });
+  else {
+    moving = items && { el, items };
+    try { el.focus({ preventScroll: true, focusVisible: true }); } finally { moving = null; }
+  }
   el.scrollIntoView({ block: "nearest", inline: "nearest" });
 }
 
@@ -196,12 +200,12 @@ function move(dir) {
   }
   const items = candidates(topLayer());
   let from = current(items);
-  if (!from) { const first = firstOf(items); if (first) focusItem(first); return; }
+  if (!from) { const first = firstOf(items); if (first) focusItem(first, items); return; }
   const seen = inSight(from, items); // scrolled away from: start in what's on screen instead
   from = seen ?? from;
   const next = railMove(from, items, dir) ?? nearest(from, zone(from, items), dir)
     ?? (dir === "left" ? enterRail(from, items) : null) ?? seen;
-  if (next) focusItem(next);
+  if (next) focusItem(next, items);
 }
 
 /** The item nearest `from` that way (left and right stay in its row), or null. */
@@ -272,12 +276,12 @@ function page(dir) {
   letGo();
   const items = candidates(topLayer());
   let from = current(items);
-  if (!from) { const first = firstOf(items); if (first) focusItem(first); return; }
+  if (!from) { const first = firstOf(items); if (first) focusItem(first, items); return; }
   const seen = inSight(from, items);
   from = seen ?? from;
   const pool = zone(from, items).filter((el) => el.closest(STOP));
   const next = pool[pageTarget(boxOf(from), pool.map(boxOf), dir, innerHeight)] ?? seen;
-  if (next) focusItem(next);
+  if (next) focusItem(next, items);
 }
 
 /** The nearest box around `el` that scrolls along this axis, else the page. */
@@ -314,12 +318,13 @@ function ident(el) {
   return attrs.length ? el.localName + attrs.map(([n, v]) => `[${n}="${CSS.escape(v)}"]`).join("") : null;
 }
 
-/** Where a page item is, to find it again after the page is drawn anew: { sel, nth }, or null. */
-function placeOf(el) {
-  const items = candidates($("view"));
+/** Where a page item is, to find it again after the page is drawn anew: { sel, nth }, or null.
+ *  `items`: the candidates it's among, when the caller has them (the page's, or a layer's around it). */
+function placeOf(el, items = candidates($("view"))) {
+  const view = $("view");
   const item = itemFor(el, items);
-  const sel = item && $("view").contains(item) && ident(item);
-  return sel ? { sel, nth: items.filter((i) => i.matches(sel)).indexOf(item) } : null;
+  const sel = item && view.contains(item) && ident(item);
+  return sel ? { sel, nth: items.filter((i) => view.contains(i) && i.matches(sel)).indexOf(item) } : null;
 }
 
 /** That item on the page now, if it's there. */
@@ -331,7 +336,8 @@ function findPlace(items, place) {
 /** A: let go of a slider, take hold of one, step a list, type in a field, or click. */
 function activate() {
   if (grabbed) { letGo(); return; }
-  const el = current(candidates(topLayer()));
+  const items = candidates(topLayer());
+  const el = current(items);
   if (!el || el.localName === "iframe") return;
   if (el.matches("input[type=range]")) {
     grabbed = el;
@@ -343,7 +349,7 @@ function activate() {
     return;
   }
   if (isText(el)) { typeIn(el); return; }
-  const place = placeOf(el);
+  const place = placeOf(el, items);
   if (place) opened.set(pageKey(), place);
   el.click();
 }
@@ -378,8 +384,9 @@ function back() {
 
 /** Select: Now Playing (when there's a song), remembering what the controller was on. */
 function openNowPlaying() {
-  const el = current(candidates(topLayer()));
-  npFrom = el && acts.player.current ? { key: pageKey(), el, place: placeOf(el) } : null;
+  const items = candidates(topLayer());
+  const el = current(items);
+  npFrom = el && acts.player.current ? { key: pageKey(), el, place: placeOf(el, items) } : null;
   acts.openNowPlaying();
 }
 
@@ -438,6 +445,7 @@ function search() {
 
 function button(name) {
   const typing = keyboard.keyboardOpen();
+  if (typing && name === "select") return; // Now Playing would open under the keys
   if (typing && ["x", "y", "start", "lb", "rb", "lt", "rt"].includes(name) && keyboard.keyboardButton(name)) {
     if (!keyboard.keyboardOpen()) keyboardClosed();
     return;
@@ -495,7 +503,7 @@ function rendered(e) {
   const items = candidates($("view"));
   const el = (redraw && lastFocus?.key === key ? findPlace(items, lastFocus) : null)
     ?? findPlace(items, opened.get(key)) ?? firstOnPage(items);
-  if (el) focusItem(el);
+  if (el) focusItem(el, items);
 }
 
 // ---------- polling ----------
@@ -521,7 +529,8 @@ export function mountGamepad(actions) {
     last = now;
     const dpadMoves = keyboard.keyboardOpen() || menuOpen() || !!document.querySelector("dialog[open]");
     const { actions: todo, used } = reader.step(p, now, { moveWith: settings.get("padMove"), dpadMoves });
-    if (used) { lastUsed = now; markPad(now); setConsole(true); }
+    if (used) { markPad(now); setConsole(true); }
+    if (used || todo.length) lastUsed = now; // a held direction's repeats are the controller in use too
     for (const action of todo) act(action, seconds);
   }
 
@@ -536,7 +545,7 @@ export function mountGamepad(actions) {
   const focused = (e) => {
     if (padEl && e.target !== padEl) { padEl.classList.remove("pad-focus"); padEl = null; }
     if (!padRecent()) return;
-    const place = placeOf(e.target);
+    const place = moving?.el === e.target ? placeOf(e.target, moving.items) : placeOf(e.target);
     if (place) lastFocus = { key: pageKey(), ...place };
   };
 
