@@ -67,3 +67,16 @@ test("an adapter made without a private-session source shares as before", () => 
   Object.assign(player, { current: { id: 7, title: "Hurt" }, playing: true, position: 0, context: null, self: null });
   assert.equal(webAdapter(player).nowPlaying().song.id, 7);
 });
+
+test("a Now Playing panel is opened on the playing song, or on nothing in a private session", async () => {
+  const { nowPlayingItem } = await import("../../src/shelf/web/js/bridge.js");
+  const { player, settings, stop } = setup(false);
+  const privacy = privateSessionOf(settings);
+  assert.equal(nowPlayingItem(player, privacy).id, 7);
+  settings.set({ privateSession: true });
+  assert.equal(nowPlayingItem(player, privacy), null);
+  player.current = null;
+  settings.set({ privateSession: false });
+  assert.equal(nowPlayingItem(player, privacy), null);
+  stop();
+});

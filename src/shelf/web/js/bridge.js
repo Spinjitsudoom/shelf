@@ -572,6 +572,10 @@ export const privateSessionOf = (settings) => ({
   onChange: (fn) => settings.onChange((patch) => { if ("privateSession" in patch) fn(); }),
 });
 
+/** What a Now Playing panel is opened on: the playing song, or nothing in a private session
+ *  (`privacy` as privateSessionOf). */
+export const nowPlayingItem = (player, privacy = null) => (privacy?.on() ? null : player.current ?? null);
+
 /** The web app's adapter: `player` is the Connect controller, so when another device is playing,
  *  playback goes to it the way the app's own buttons do. `privacy` (privateSessionOf): in a private
  *  session plugin pages see nothing playing and get no song or state events, so a page that can

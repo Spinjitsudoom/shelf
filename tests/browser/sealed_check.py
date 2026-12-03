@@ -399,6 +399,21 @@ def test_sealed_pages_in_chromium():
         b.eval("document.getElementById('btn-next').click(), true")
         b.wait("the next song in the panel", lambda: b.eval("document.querySelector('#npv-body .npv-title')?.textContent") not in (None, first))
         assert b.eval("window.__npFrame === document.querySelector('#npv-panels iframe') && window.__npFrame.isConnected"), "the panel was remounted"
+        assert nctx["id"], nctx  # opened on the playing song
+        # In a private session it's opened anew on nothing (a page with "network" could send the song out).
+        b.eval("import('/js/settings.js').then((m) => m.settings.set({ privateSession: true }))")
+        b.wait("the panel opened anew", lambda: b.eval(
+            "(() => { const f = document.querySelector('#npv-panels iframe'); return !!f && f !== window.__npFrame; })()"))
+        pnp = b.wait("the private Now Playing panel's context", lambda: (lambda t: json.loads(t) if t else None)(
+            b.in_frame("/panel.html", "document.title", ok=lambda t: bool(t) and '"now_playing"' in t and '"id":null' in t)))
+        assert pnp["id"] is None, pnp
+        b.eval("window.__npFrame = document.querySelector('#npv-panels iframe'), true")
+        b.eval("import('/js/settings.js').then((m) => m.settings.set({ privateSession: false }))")
+        b.wait("the panel opened anew again", lambda: b.eval(
+            "(() => { const f = document.querySelector('#npv-panels iframe'); return !!f && f !== window.__npFrame; })()"))
+        back = b.wait("the panel on the song again", lambda: (lambda t: json.loads(t) if t else None)(
+            b.in_frame("/panel.html", "document.title", ok=lambda t: bool(t) and '"now_playing"' in t and '"id":null' not in t)))
+        assert back["id"], back
         b.eval("document.getElementById('btn-npv').click(), true")  # closing Now Playing takes the panel away
         b.wait("the Now Playing panel to go", lambda: b.eval("!document.querySelector('#npv-panels iframe')"))
         b.send("Emulation.clearDeviceMetricsOverride", session=b.page)

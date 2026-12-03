@@ -10,6 +10,8 @@ import { mountTransitionEditor } from "./transition-editor.js";
 import { caseHtml, esc, fmtLength, fmtTime, keyBadge, plural, quality, store, toast } from "./util.js";
 import { artistHref, artistLinks, songArtists, youTubeOnly } from "./views.js";
 import { nowPlayingPanels, renderPanels } from "./plugins.js";
+import { nowPlayingItem, privateSessionOf } from "./bridge.js";
+import { settings } from "./settings.js";
 
 const ADD_TABS = { suggested: "Suggested songs", recent: "Recently played", liked: "Favourites" };
 
@@ -39,6 +41,7 @@ export function mountPanel(player, { fallbackQueue, onVideo = () => {}, onRelate
   // Plugin panels live below the body, outside what render() redraws, so they stay put (and keep
   // their frames) while songs change: the bridge tells each page about the new song itself.
   const panelsBox = document.getElementById("npv-panels");
+  const privacy = privateSessionOf(settings);
   let panelsOff = null, panelsAsked = 0;
   function syncPanels(show) {
     if (!show) { panelsAsked++; panelsOff?.(); panelsOff = null; panelsBox.hidden = true; return; }
@@ -46,9 +49,11 @@ export function mountPanel(player, { fallbackQueue, onVideo = () => {}, onRelate
     const ask = ++panelsAsked;
     nowPlayingPanels().then((panels) => {
       if (ask !== panelsAsked || panelsOff || !panels.length) return;
-      panelsOff = renderPanels(panelsBox, panels, { kind: "now_playing", item: player.current ?? null, player });
+      panelsOff = renderPanels(panelsBox, panels, { kind: "now_playing", item: nowPlayingItem(player, privacy), player });
     });
   }
+  // The panels were opened on the song (or, in a private session, on nothing): switched, they open anew.
+  privacy.onChange(() => { if (panelsOff) { syncPanels(false); syncPanels(true); } });
 
   function apply() {
     const open = !!mode && WIDE.matches;
