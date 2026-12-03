@@ -255,7 +255,8 @@ fun AppNav(container: AppContainer, signedOut: SignedOutHandler, player: PlayerC
             }
         }
         override fun nowPlaying(): kotlinx.serialization.json.JsonObject =
-            app.shelf.ui.web.nowPlayingJson(player?.state?.value ?: PlayerUi(), playingDevice())
+            app.shelf.ui.web.nowPlayingJson(player?.state?.value ?: PlayerUi(), playingDevice(),
+                private = container.settings.settings.value.privateSession)
     }
     /** "Hide on albums" (and the rest): gone from every page of that kind, on every device, until Settings → Plugins. */
     fun hidePanel(plugin: String, kind: String) {
@@ -268,18 +269,20 @@ fun AppNav(container: AppContainer, signedOut: SignedOutHandler, player: PlayerC
             } catch (e: app.shelf.data.ShelfError) { say(e.message ?: "Couldn’t change that") }
         }
     }
-    // The player's song and state events, for every open frame.
+    // The player's song and state events, for every open frame (none in a private session).
     val hostEvents = remember(player) {
         val states = player?.state ?: return@remember kotlinx.coroutines.flow.emptyFlow<app.shelf.ui.web.HostEvent>()
+        val privacy = container.settings.settings
         kotlinx.coroutines.flow.flow {
             var before: PlayerUi? = null
+            var wasPrivate = false
             var at = 0L
-            states.collect { now ->
+            kotlinx.coroutines.flow.combine(states, privacy) { s, set -> s to set.privateSession }.collect { (now, private) ->
                 val t = android.os.SystemClock.elapsedRealtime()
-                val events = app.shelf.ui.web.playerEvents(before, now, t - at)
-                before = now; at = t
+                val events = app.shelf.ui.web.pageEvents(before, now, t - at, wasPrivate, private)
+                before = now; wasPrivate = private; at = t
                 if (events.isNotEmpty()) {
-                    val data = app.shelf.ui.web.nowPlayingJson(now, playingDevice())
+                    val data = app.shelf.ui.web.nowPlayingJson(now, playingDevice(), private)
                     events.forEach { emit(app.shelf.ui.web.HostEvent(it, data)) }
                 }
             }

@@ -291,8 +291,10 @@ fun playingFrom(route: String?): JsonObject? {
     }
 }
 
-/** What's playing, for `shelf.nowPlaying()` and the song and state events: {song, playing, position, from, device}. */
-fun nowPlayingJson(ui: PlayerUi, device: String?): JsonObject = buildJsonObject {
+/** What's playing, for `shelf.nowPlaying()` and the song and state events: {song, playing, position, from, device}.
+ * [private]: in a private session pages see nothing playing (one that can reach the internet could send it out). */
+fun nowPlayingJson(ui: PlayerUi, device: String?, private: Boolean = false): JsonObject =
+    if (private) nowPlayingJson(PlayerUi(), null) else buildJsonObject {
     put("song", ui.current?.let { trackJson.encodeToJsonElement(Track.serializer(), it) } ?: JsonNull)
     put("playing", ui.playing)
     put("position", ui.positionMs / 1000.0)
@@ -309,6 +311,17 @@ fun playerEvents(before: PlayerUi?, now: PlayerUi, elapsedMs: Long): List<String
     if (before.current?.id != now.current?.id) return listOf("song")
     val expected = before.positionMs + if (before.playing) elapsedMs else 0
     return if (before.playing != now.playing || kotlin.math.abs(now.positionMs - expected) > 2500) listOf("state") else emptyList()
+}
+
+/**
+ * [playerEvents] as plugin pages get them: none in a private session, and a "song" event when one is
+ * switched on (pages see the music stop) or off (what's playing now).
+ */
+fun pageEvents(before: PlayerUi?, now: PlayerUi, elapsedMs: Long, wasPrivate: Boolean, private: Boolean): List<String> = when {
+    before == null -> emptyList()
+    private != wasPrivate -> listOf("song")
+    private -> emptyList()
+    else -> playerEvents(before, now, elapsedMs)
 }
 
 private fun hex(c: androidx.compose.ui.graphics.Color) = "#%06x".format(c.toArgb() and 0xffffff)

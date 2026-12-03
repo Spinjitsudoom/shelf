@@ -339,6 +339,30 @@ class ShelfHostBridgeTest {
         assertEquals(emptyList<String>(), playerEvents(paused, paused, 5000))
     }
 
+    /** In a private session a plugin page sees nothing playing (a page with the network permission
+     * could send what you play out). */
+    @Test fun aPrivateSessionShowsPagesNothingPlaying() {
+        val t = Track(7, "Hurt", "Johnny Cash", albumId = 3, duration = 218.0)
+        val ui = PlayerUi(current = t, playing = true, positionMs = 61_500, context = PlayContext("American IV", "album/3"))
+        assertEquals(nowPlayingJson(PlayerUi(), null), nowPlayingJson(ui, "Kitchen", private = true))
+        assertEquals(JsonNull, nowPlayingJson(ui, "Kitchen", private = true)["song"])
+        assertEquals(JsonPrimitive(7), nowPlayingJson(ui, "Kitchen", private = false)["song"]!!.jsonObject["id"])
+    }
+
+    /** No song or state events in a private session; switching it on or off is a song event (nothing / what's playing). */
+    @Test fun pageEventsInAPrivateSession() {
+        val a = Track(1, "A", "X", albumId = 1); val b = Track(2, "B", "X", albumId = 1)
+        val playing = PlayerUi(current = a, playing = true, positionMs = 10_000)
+        assertEquals(emptyList<String>(), pageEvents(null, playing, 0, wasPrivate = false, private = true))
+        assertEquals(emptyList<String>(), pageEvents(playing, playing.copy(current = b, positionMs = 0), 1000, wasPrivate = true, private = true))
+        assertEquals(emptyList<String>(), pageEvents(playing, playing.copy(playing = false), 200, wasPrivate = true, private = true))
+        assertEquals(listOf("song"), pageEvents(playing, playing, 100, wasPrivate = false, private = true))
+        assertEquals(listOf("song"), pageEvents(playing, playing, 100, wasPrivate = true, private = false))
+        // outside a private session: as before
+        assertEquals(listOf("song"), pageEvents(playing, playing.copy(current = b, positionMs = 0), 1000, wasPrivate = false, private = false))
+        assertEquals(emptyList<String>(), pageEvents(playing, playing.copy(positionMs = 11_000), 1000, wasPrivate = false, private = false))
+    }
+
     @Test fun themeCarriesTheColours() {
         val j = themeJson(app.shelf.ui.theme.ShelfColors.Dark)
         assertEquals(JsonPrimitive(true), j["dark"])
