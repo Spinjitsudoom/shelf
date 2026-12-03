@@ -594,6 +594,45 @@ def test_x_on_card_opens_menu_with_play(shelf):
     b.wait("the menu closed", lambda: b.eval("document.getElementById('menu-layer').hidden"), 3)
 
 
+def test_faded_focus_still_moves_on(shelf):
+    """The focused item fading out (a sticky bar's Play as the bar hides) still starts the next move."""
+    b = open_app(shelf, "#/album/2")
+    set_console(b, True)
+    rows = "[...document.querySelectorAll('#view .track-row')]"
+    push(b, LEFT_Y, 1)  # the controller in use
+    b.eval(f"{rows}[1].focus(); {rows}[1].style.opacity = '0'")
+    push(b, LEFT_Y, 1)
+    b.eval(f"{rows}[1].style.opacity = ''")
+    assert b.eval(f"document.activeElement === {rows}[2]"), b.eval(DESCRIBE)
+
+
+def test_narrow_tab_bar_is_plain(shelf):
+    """In a narrow window the tab bar is the bottom navigation, not a rail: Down reaches it and
+    Left/Right move along it."""
+    _, b = shelf
+    open_app(shelf, "#/album/2")
+    window(b, 700, 800)
+    b.wait("the narrow window", lambda: b.eval("innerWidth === 700"))
+    try:
+        assert not b.eval(IS_ON)
+        push(b, LEFT_Y, 1)  # the controller in use
+        b.eval("[...document.querySelectorAll('#view .track-row')].at(-1).focus()")
+        seen = []
+        for _ in range(12):
+            seen.append(moved(b, LEFT_Y, 1))
+            if b.eval(IN_RAIL):
+                break
+        assert b.eval(IN_RAIL), seen
+        first = b.eval("document.activeElement.getAttribute('href')")  # the tab under the page's right side
+        push(b, LEFT_X, -1)
+        assert b.eval(IN_RAIL), b.eval(DESCRIBE)
+        assert b.eval("document.activeElement.getAttribute('href')") != first, b.eval(DESCRIBE)
+        push(b, LEFT_X, 1)
+        assert b.eval("document.activeElement.getAttribute('href')") == first, b.eval(DESCRIBE)
+    finally:
+        window(b)
+
+
 def test_x_on_search_card_lists_its_actions(shelf):
     """A card with no menu of its own (a search card): X lists what's inside it, so its ▶ (and the
     rest) stay in the controller's reach; Play from that list plays the album."""

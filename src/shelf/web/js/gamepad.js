@@ -94,10 +94,17 @@ function itemFor(el, items) {
   return stop ? items.find((i) => stop.contains(i)) ?? null : null;
 }
 
-/** The item the controller is on: the focused one (or its stop's), or the frame it marked. */
+/** The item the controller is on: the focused one (or its stop's), or the frame it marked. A
+ *  focused item that has faded out since (a sticky bar's Play as the bar hides) still counts. */
 function current(items) {
-  return itemFor(document.activeElement, items) ?? (padEl && items.includes(padEl) ? padEl : null);
+  const active = document.activeElement;
+  return itemFor(active, items) ?? (padEl && items.includes(padEl) ? padEl : null)
+    ?? (active && topLayer().contains(active) && faded(active) ? active : null);
 }
+
+/** Still there, but see-through. */
+const faded = (el) => el.matches(ITEMS) && el.checkVisibility({ visibilityProperty: true })
+  && !el.checkVisibility({ opacityProperty: true });
 
 /** Where a page starts: its own main buttons (an album's Play) if it has them, else its first item. */
 function firstOnPage(items) {
@@ -108,7 +115,8 @@ function firstOnPage(items) {
 /** Where to start with nothing focused: the page's first item, else the layer's. */
 const firstOf = (items) => firstOnPage(items) ?? items[0] ?? null;
 
-const rail = () => document.querySelector(".tabbar");
+// The rail: the tab bar down the side in console mode (in a narrow window it's the bottom navigation, moved through like the rest).
+const rail = () => (consoleOn() ? document.querySelector(".tabbar") : null);
 
 /** The controller is on `el` without it taking the focus (it shows the focus ring all the same). */
 function mark(el) {
