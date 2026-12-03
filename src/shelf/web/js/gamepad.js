@@ -4,7 +4,7 @@
 
 import { closestTo, pageTarget, pickNext } from "./spatial.js";
 import { createPadReader } from "./padmap.js";
-import { consoleOn, markPad, setConsole } from "./console.js";
+import { consoleOn, fromPad, markPad, setConsole } from "./console.js";
 import { closeMenu, menuOpen, openMenu } from "./menu.js";
 import { settings } from "./settings.js";
 import * as keyboard from "./osk.js";
@@ -23,6 +23,7 @@ const PRIMARY = ".card-art > :is(a, button), .hero-art, .top-card-art, button";
 const RECENT_MS = 60_000; // the controller counts as in use this long after its last press
 const SCROLL_SPEED = 1200; // px a second with the right stick pushed all the way
 const VOLUME_STEP = 0.05;
+const POINTERS = new Set(["mouse", "pen", "touch"]);
 
 const $ = (id) => document.getElementById(id);
 const pageKey = () => location.hash.split("?")[0] || "#/";
@@ -539,11 +540,19 @@ export function mountGamepad(actions) {
     if (place) lastFocus = { key: pageKey(), ...place };
   };
 
+  // The mouse, a touch or the keyboard took over (console mode left, or the mouse anywhere): the
+  // controller isn't in use any more, so pages drawn from now on leave the focus alone.
+  const handedOver = () => { lastUsed = -Infinity; };
+  const pointer = (e) => { if (e.isTrusted && POINTERS.has(e.pointerType) && !fromPad(e)) handedOver(); };
+  const consoleChanged = (e) => { if (!e.detail?.on) handedOver(); };
+
   addEventListener("gamepadconnected", start);
   addEventListener("gamepaddisconnected", disconnected);
   document.addEventListener("visibilitychange", start);
   addEventListener("shelf:rendered", rendered);
   document.addEventListener("focusin", focused);
+  addEventListener("pointerdown", pointer, true);
+  addEventListener("shelf:console", consoleChanged);
   start();
   return () => {
     removeEventListener("gamepadconnected", start);
@@ -551,6 +560,8 @@ export function mountGamepad(actions) {
     document.removeEventListener("visibilitychange", start);
     removeEventListener("shelf:rendered", rendered);
     document.removeEventListener("focusin", focused);
+    removeEventListener("pointerdown", pointer, true);
+    removeEventListener("shelf:console", consoleChanged);
     cancelAnimationFrame(raf);
     raf = 0;
     letGo();

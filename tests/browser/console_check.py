@@ -216,8 +216,69 @@ def test_mouse_click_turns_off(shelf):
     b = open_app(shelf)
     set_console(b, True)
     assert b.eval(IS_ON)
+    # Clicks that reach the page (kept from going anywhere).
+    b.eval("window.__clicks = 0; addEventListener('click', (e) => { window.__clicks++; e.preventDefault(); }), true")
     click(b, 700, 300)
     b.wait("console mode off after a click", lambda: b.eval(f"!{IS_ON}"), 3)
+    b.pump(0.1)
+    assert b.eval("window.__clicks") == 0, "the click that left console mode landed on the normal layout"
+    click(b, 700, 300)
+    b.wait("the next click", lambda: b.eval("window.__clicks") == 1, 3)
+
+
+def stop_reading(b):
+    """The app stops reading the controller (it finds none for a moment, and nothing says one is
+    back), while getGamepads still shows the pad to anyone who asks: a press made after this is one
+    the app hasn't seen yet, as in the moment before its next frame."""
+    b.eval("__stick(0, 0), true")  # the stand-in says "gamepadconnected" now, not at the next press (that would wake the app)
+    b.eval("window.__gone = true; Object.defineProperty(navigator, 'getGamepads', { configurable: true, "
+           "value: () => { window.__polls++; return window.__gone ? [] : [window.__pad]; } }), true")
+    b.pump(0.2)
+    polls = b.eval("window.__polls")
+    b.pump(0.2)
+    assert b.eval("window.__polls") == polls, "the app still reads the controller"
+    b.eval("window.__gone = false")
+    b.pump(0.2)
+    assert b.eval("window.__polls") == polls, "the app read the controller again"
+
+
+def test_doubled_input_before_the_press_is_read(shelf):
+    """Steam Input, JoyToKey: the click or key for a controller press can come before the app's next
+    frame reads the press. While the button is held it's the controller's all the same."""
+    b = open_app(shelf)
+    set_console(b, True)
+    # What reaches the page (the window's own listeners, after everything else).
+    b.eval("window.__seen = []; for (const t of ['pointerdown', 'mousedown', 'click', 'keydown']) "
+           "addEventListener(t, (e) => { window.__seen.push(t); e.preventDefault(); }); "
+           "const t = document.createElement('button'); t.id = 'doubled-btn'; t.textContent = 'Doubled'; "
+           "document.getElementById('view').prepend(t); true")
+    stop_reading(b)
+    b.eval(f"__press({A})")
+    click(b, 700, 300)
+    focus(b, "#doubled-btn")
+    for kind in ("keyDown", "keyUp"):
+        b.send("Input.dispatchKeyEvent", {"type": kind, "key": "Enter", "code": "Enter", "windowsVirtualKeyCode": 13,
+                                          **({"text": "\r"} if kind == "keyDown" else {})}, session=b.page)
+    b.pump(0.1)
+    assert b.eval(IS_ON), "a click or key with the button held switched console mode off"
+    assert b.eval("window.__seen") == [], "the doubled click or key reached the page"
+    b.eval(f"__release({A})")
+    b.pump(0.2)
+    click(b, 700, 300)  # nothing held, no press for a while: the mouse's own
+    b.wait("console mode off after a later click", lambda: b.eval(f"!{IS_ON}"), 3)
+
+
+def test_mouse_ends_controller_use(shelf):
+    """After the mouse takes over, a page drawn leaves the focus alone (the controller isn't in use)."""
+    b = open_app(shelf)
+    push(b, LEFT_Y, 1)
+    assert b.eval(IS_ON)
+    b.pump(0.3)  # past the doubled-input moment
+    click(b, 700, 300)
+    b.wait("console mode off after a click", lambda: b.eval(f"!{IS_ON}"), 3)
+    go(b, "#/album/1")
+    assert not b.eval("document.getElementById('view').contains(document.activeElement) "
+                      "&& document.activeElement !== document.getElementById('view')"), "the page took the focus for the controller"
 
 
 def test_doubled_click_ignored(shelf):

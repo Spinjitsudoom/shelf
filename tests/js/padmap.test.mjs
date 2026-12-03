@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { createPadReader, BUTTON } from "../../src/shelf/web/js/padmap.js";
+import { createPadReader, padHeld, BUTTON } from "../../src/shelf/web/js/padmap.js";
 
 // Build a pad snapshot: 17 buttons, 4 axes. `press` is a list of button indices.
 function pad({ press = [], axes = [0, 0, 0, 0], values = {} } = {}) {
@@ -95,4 +95,16 @@ test("releasing and pressing again fires again", () => {
   assert.equal(r.step(a, 0).actions.length, 1);
   assert.deepEqual(r.step(pad(), 16).actions, []);
   assert.deepEqual(r.step(a, 32).actions, [{ type: "button", name: "a" }]);
+});
+
+test("padHeld: a button down or a stick past the dead zone right now", () => {
+  assert.equal(padHeld(pad()), false);
+  assert.equal(padHeld(pad({ press: [BUTTON.A] })), true);
+  assert.equal(padHeld(pad({ press: [BUTTON.DOWN] })), true);
+  assert.equal(padHeld(pad({ values: { [BUTTON.RT]: 0.6 } })), true); // a trigger pulled
+  assert.equal(padHeld(pad({ values: { [BUTTON.RT]: 0.3 } })), false); // resting on it
+  assert.equal(padHeld(pad({ axes: [0, -0.8, 0, 0] })), true);
+  assert.equal(padHeld(pad({ axes: [0, 0, 0.9, 0] })), true); // the right stick
+  assert.equal(padHeld(pad({ axes: [0.3, 0.4, 0, 0] })), false); // inside the dead zone
+  assert.equal(padHeld({ buttons: [], axes: [] }), false);
 });

@@ -6,6 +6,7 @@ import { settings } from "./settings.js";
 import { group } from "./settingsnav.js";
 import { row } from "./views.js";
 import { esc } from "./util.js";
+import { padHeld } from "./padmap.js";
 
 const WIDE = matchMedia("(min-width: 761px)"); // narrower, the phone layout stays
 const DOUBLED_MS = 150; // a click or key this soon after a controller press came from the controller too
@@ -30,9 +31,19 @@ export function markPad(now = performance.now()) {
   lastPad = now;
 }
 
-/** True for a real event that came with a controller press (some controllers also click or type). */
+/** The controller the app reads (gamepad.js reads the first one there too). */
+function pad() {
+  for (const p of navigator.getGamepads?.() ?? []) if (p) return p;
+  return null;
+}
+
+/** True for a real event that came with a controller press (some controllers also click or type):
+ *  soon after one, or while it's held (its click or key can come before the app reads the press). */
 export function fromPad(e) {
-  return !!e.isTrusted && performance.now() - lastPad <= DOUBLED_MS;
+  if (!e.isTrusted) return false;
+  if (performance.now() - lastPad <= DOUBLED_MS) return true;
+  const p = pad();
+  return !!p && padHeld(p);
 }
 
 /** Starts in console mode if asked to, and leaves it for the mouse, a touch or the keyboard. */
@@ -48,12 +59,25 @@ export function mountConsole() {
     e.stopImmediatePropagation();
     return true;
   };
-  for (const type of ["click", "mousedown", "contextmenu"]) addEventListener(type, doubled, true);
+  // The click that leaves console mode only leaves it: the layout changes under the pointer, so
+  // whatever is there now isn't what was clicked.
+  let swallow = false;
+  addEventListener("click", (e) => {
+    if (doubled(e) || !swallow || !e.isTrusted) return;
+    swallow = false;
+    e.preventDefault();
+    e.stopImmediatePropagation();
+  }, true);
+  for (const type of ["mousedown", "contextmenu"]) addEventListener(type, doubled, true);
   addEventListener("pointerdown", (e) => {
+    swallow = false;
     if (doubled(e)) return;
-    if (e.isTrusted && ["mouse", "pen", "touch"].includes(e.pointerType)) setConsole(false);
+    if (!e.isTrusted || !["mouse", "pen", "touch"].includes(e.pointerType) || !consoleOn()) return;
+    setConsole(false);
+    swallow = true;
   }, true);
   addEventListener("keydown", (e) => {
+    swallow = false; // a key's own click (Enter on a button) isn't the pointer's
     if (doubled(e)) return;
     if (e.isTrusted && !MODIFIERS.has(e.key)) setConsole(false);
   }, true);

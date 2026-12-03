@@ -23,6 +23,12 @@ function seekOrVolume(dir) {
 
 const moveAction = (dir) => ({ type: "move", dir });
 
+/** Something on the pad is held right now: a button, or a stick (either) past the dead zone. */
+export function padHeld(pad, deadZone = 0.5) {
+  const axes = pad.axes || [];
+  return (pad.buttons || []).some(isDown) || [0, 1, 2, 3].some((i) => Math.abs(axes[i] || 0) > deadZone);
+}
+
 export function createPadReader({ deadZone = 0.5, scrollDeadZone = 0.2, firstRepeat = 400, repeat = 120 } = {}) {
   let down = new Set();      // buttons held last step
   let holds = new Map();     // repeating action key -> { action, next } (next = when it fires again)
