@@ -180,7 +180,7 @@ export async function homeView(el, player) {
   el.querySelector(".page").addEventListener("click", (e) => {
     if (e.target.closest("[data-plugin-at]")) { pluginClick(e, (at) => home.rows.find((r) => r.key === at), player); return; }
     const row = e.target.closest("[data-row]");
-    if (row && e.target.closest("a, button") && !settings.get("privateSession")) api.homeUsed(row.dataset.row).catch(() => {});
+    if (row && e.target.closest("a, button")) api.homeUsed(row.dataset.row).catch(() => {}); // your own Home only, so a private session too
     const ep = e.target.closest("[data-home-ep]");
     if (ep) {
       const t = home.rows.find((r) => r.key === "podcasts").episodes[Number(ep.dataset.homeEp)];
