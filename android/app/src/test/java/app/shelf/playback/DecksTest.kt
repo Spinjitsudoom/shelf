@@ -96,24 +96,22 @@ class DecksTest {
         assertEquals("the song repeats, nothing fades in", 0, b.mediaItemCount)
     }
 
-    /** With shuffle on, the handover keeps the shuffled order: songs already heard don't come round again. */
-    @Test fun handoverKeepsTheShuffleOrder() {
-        a.setMediaItems((1..5).map(::item))
-        a.setShuffleOrder(androidx.media3.exoplayer.source.ShuffleOrder.DefaultShuffleOrder(intArrayOf(2, 0, 4, 1, 3), 7))
+    /** Shuffled, the queue is in its shuffled order already (QueueShuffle): after the handover it plays on in that order. */
+    @Test fun handoverPlaysOnInTheQueuesOrder() {
+        for (d in listOf(a, b)) d.setShuffleOrder(androidx.media3.exoplayer.source.ShuffleOrder.UnshuffledShuffleOrder(0))
+        a.setMediaItems(listOf(3, 1, 5, 2, 4).map(::item)) // shuffled: song 3 played, song 1 playing
         a.shuffleModeEnabled = true
-        a.seekTo(0, 100_000) // song 1, after song 3; song 5 is next
+        a.seekTo(1, 100_000)
         a.playWhenReady = true
         idle()
         decks.tick(0)
-        assertEquals(listOf(5), ids(b))
+        assertEquals("the next in the list comes in", listOf(5), ids(b))
         decks.tick(8_001)
         assertSame(b, decks.current)
         assertTrue(b.shuffleModeEnabled)
-        val tl = b.currentTimeline
-        fun song(i: Int) = b.getMediaItemAt(i).track()!!.id
-        val after = generateSequence(b.currentMediaItemIndex) { i -> tl.getNextWindowIndex(i, Player.REPEAT_MODE_OFF, true).takeIf { it >= 0 } }.map(::song).toList()
-        val before = generateSequence(b.currentMediaItemIndex) { i -> tl.getPreviousWindowIndex(i, Player.REPEAT_MODE_OFF, true).takeIf { it >= 0 } }.map(::song).toList()
-        assertEquals(listOf(5, 2, 4), after)
-        assertEquals(listOf(5, 1, 3), before)
+        assertEquals(listOf(3, 1, 5, 2, 4), ids(b))
+        assertEquals(2, b.currentMediaItemIndex)
+        assertEquals(3, b.nextMediaItemIndex)
+        assertEquals(1, b.previousMediaItemIndex)
     }
 }

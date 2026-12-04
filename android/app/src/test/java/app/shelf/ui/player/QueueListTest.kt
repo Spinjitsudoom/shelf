@@ -7,7 +7,6 @@ import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onNodeWithContentDescription
-import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipe
 import androidx.compose.ui.unit.dp
@@ -24,8 +23,8 @@ class QueueListTest {
     private val moves = mutableListOf<Pair<Int, Int>>()
 
     /** Five songs, the second playing. */
-    private fun show(canReorder: Boolean = true) = rule.setContent {
-        QueueList((1..5).map { tr(it) }, index = 1, canReorder = canReorder, onPlay = {}, onMove = { f, t -> moves += f to t },
+    private fun show() = rule.setContent {
+        QueueList((1..5).map { tr(it) }, index = 1, onPlay = {}, onMove = { f, t -> moves += f to t },
             leading = {}, modifier = Modifier.height(600.dp))
     }
 
@@ -46,11 +45,5 @@ class QueueListTest {
         handle.performTouchInput { swipe(center, center + Offset(0f, by), 1000) }
         rule.waitForIdle()
         assertEquals(listOf(2 to 4), moves)
-    }
-
-    @Test fun noDraggingWhileShuffled() {
-        show(canReorder = false)
-        rule.onAllNodesWithContentDescription("Drag to move", substring = true).assertCountEquals(0)
-        rule.onNodeWithText("Turn off shuffle to change the order").assertExists()
     }
 }

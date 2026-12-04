@@ -35,6 +35,10 @@ class ConnectBridge(
     private val onMode: (Boolean) -> Unit,
     private val clock: () -> Long = System::currentTimeMillis,
     private val privateSession: () -> Boolean = { false },
+    /** A queue was put in from Connect: shuffled now, already in its shuffled order, or not (see QueueShuffle.newQueue). */
+    private val newQueue: (Player, shuffled: Boolean, alreadyArranged: Boolean) -> Unit = { p, on, _ -> p.shuffleModeEnabled = on },
+    /** Shuffled: the queue's order before (song ids), so another device taking over can put it back. */
+    private val original: () -> List<String>? = { null },
 ) : ConnectListener, Player.Listener {
     constructor(link: RemoteLink, player: Player, toItem: (Track, PlayContext?) -> MediaItem, onVolume: (Float) -> Unit, onMode: (Boolean) -> Unit,
                 clock: () -> Long = System::currentTimeMillis, privateSession: () -> Boolean = { false }) :
@@ -91,10 +95,12 @@ class ConnectBridge(
             "private" to JsonPrimitive(privateSession()), // kept out of friend activity
         ))
         val msg = mutableMapOf<String, JsonElement>("type" to JsonPrimitive("state"), "state" to state)
-        val sig = tracks.joinToString(",") { it.id.toString() }
+        val sig = tracks.joinToString(",") { it.id.toString() } + "|" + original()?.joinToString(",")
         if (forceQueue || sig != queueSig) {
             queueSig = sig
-            msg["queue"] = JsonObject(mapOf("rev" to JsonPrimitive(++rev), "tracks" to tracksJson(tracks), "original" to JsonNull))
+            val before = original()?.let { ids -> val byId = tracks.associateBy { it.id.toString() }; ids.mapNotNull { byId[it] } }
+            msg["queue"] = JsonObject(mapOf("rev" to JsonPrimitive(++rev), "tracks" to tracksJson(tracks),
+                "original" to (before?.let { tracksJson(it) } ?: JsonNull)))
         }
         link.send(JsonObject(msg))
     }
@@ -136,7 +142,7 @@ class ConnectBridge(
         if (s.queue.isEmpty()) return
         val ctx = context(s.context)
         player.setMediaItems(s.queue.map { toItem(it, ctx) }, s.index.coerceIn(0, s.queue.lastIndex), (s.position * 1000).toLong())
-        player.shuffleModeEnabled = s.shuffle
+        newQueue(player, s.shuffle, true) // the other device's queue comes in its playing order
         player.repeatMode = when (s.repeat) { "all" -> Player.REPEAT_MODE_ALL; "one" -> Player.REPEAT_MODE_ONE; else -> Player.REPEAT_MODE_OFF }
         player.prepare()
         player.playWhenReady = s.playing
@@ -157,7 +163,7 @@ class ConnectBridge(
                 val ctx = context((opts?.get("context") as? JsonObject)?.let { WebContext((it["label"] as? JsonPrimitive)?.content ?: "", (it["href"] as? JsonPrimitive)?.content) })
                 val start = (args.getOrNull(1) as? JsonPrimitive)?.intOrNull ?: 0
                 p.setMediaItems(tracks.map { toItem(it, ctx) }, start.coerceIn(0, tracks.lastIndex), 0)
-                if ((opts?.get("shuffle") as? JsonPrimitive)?.booleanOrNull == true) p.shuffleModeEnabled = true
+                newQueue(p, (opts?.get("shuffle") as? JsonPrimitive)?.booleanOrNull == true, false)
                 p.prepare(); p.play()
             }
             "insertAt" -> { // party mode: songs at a place in up next (never before the playing one)

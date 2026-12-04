@@ -20,6 +20,8 @@
 
 **No more Home over another page.** Now and then Shelf showed Home (or the albums grid) while the address said Settings or another page. It happened when a page that was still loading arrived after you had already moved on: Home redrawing for a new song, or an album page's cover sliding back into the grid. A page that's no longer the one you asked for now stops instead of drawing over it, and it doesn't change which songs a tap plays from either. The same goes for an artist page's extra rows, a search typed just before leaving Search, and the Admin page's live numbers.
 
+**Shuffle on Android works as on the computer.** Turning shuffle on now shuffles the queue itself, with the song that's playing first, so the queue you see is the order the songs play in, and you can drag songs around in it while shuffled. Turning it off puts the order back (songs you added meanwhile go after). Before, Android kept a hidden order of its own, and could stop after a song or two. A Shuffle button on an album or playlist turns shuffle on and keeps the album's order for when you turn it off, and tapping a song plays from there in order, as on the computer.
+
 **Android keeps a listen it couldn't send.** If sending a listen failed because of a network or server problem (some mobile networks put plain-http requests through a proxy), the app now keeps it with the time you played it and sends it later. Only a song the server no longer has drops it. The app's log says why a listen wasn't sent.
 
 ## Shelf 2.1.2: plugins ask first, and their pages are sealed

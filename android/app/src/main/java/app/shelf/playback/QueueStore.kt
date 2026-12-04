@@ -14,6 +14,8 @@ data class QueueSnapshot(
     val context: PlayContext? = null,
     val shuffle: Boolean = false,
     val repeat: Int = 0, // Player.REPEAT_MODE_*: 0 off, 1 one, 2 all
+    /** Shuffled: the order before shuffling (song ids), put back when shuffle goes off. */
+    val original: List<String>? = null,
 )
 
 class QueueStore(private val file: File) {

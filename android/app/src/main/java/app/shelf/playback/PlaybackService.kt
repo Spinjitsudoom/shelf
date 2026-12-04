@@ -60,6 +60,10 @@ class PlaybackService : MediaLibraryService() {
     private val player: ExoPlayer get() = decks.current
     private lateinit var session: MediaLibrarySession
     private lateinit var store: QueueStore
+    /** Shuffle reorders the queue itself, as on the web; see [QueueShuffle]. */
+    private val shuffle = QueueShuffle()
+    /** A screen (or the car) put in a new queue: it starts unshuffled, in its own order. */
+    private var freshQueue = false
     private lateinit var remote: RemotePlayer
     private lateinit var bridge: ConnectBridge
     private val main = Handler(Looper.getMainLooper())
@@ -174,6 +178,8 @@ class PlaybackService : MediaLibraryService() {
         }
         deckA = deck(soundA, focus = true)
         deckB = deck(soundB, focus = false)
+        // Shuffled or not, each deck plays its list in order: shuffling puts the list itself in a random order.
+        for (d in listOf(deckA, deckB)) d.setShuffleOrder(androidx.media3.exoplayer.source.ShuffleOrder.UnshuffledShuffleOrder(0))
         decks = Decks(deckA, deckB, effects = { if (it === deckA) soundA else soundB }, planFor = ::transitionFor, baseVolume = ::baseVolume)
         decks.onSwap = ::onSwap
         decks.addListener(object : Player.Listener {
@@ -194,6 +200,12 @@ class PlaybackService : MediaLibraryService() {
                 save()
             }
             override fun onPlayerError(error: androidx.media3.common.PlaybackException) { skipFailed() }
+        })
+        decks.addListener(object : Player.Listener {
+            override fun onEvents(player: Player, events: Player.Events) {
+                if (freshQueue && events.contains(Player.EVENT_TIMELINE_CHANGED)) { freshQueue = false; shuffle.newQueue(player, shuffled = false) }
+                if (events.contains(Player.EVENT_SHUFFLE_MODE_ENABLED_CHANGED)) followShuffle()
+            }
         })
         val open = PendingIntent.getActivity(this, 0, Intent(this, MainActivity::class.java),
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
@@ -219,7 +231,8 @@ class PlaybackService : MediaLibraryService() {
         bridge = ConnectBridge(connect, { decks.current }, ::playableItem,
             onVolume = { level(player.currentMediaItem) },
             onMode = { isRemote -> session.player = if (isRemote) remote else player; pushWidget() },
-            privateSession = { app.container.settings.settings.value.privateSession })
+            privateSession = { app.container.settings.settings.value.privateSession },
+            newQueue = shuffle::newQueue, original = { shuffle.original })
         decks.addListener(bridge)
         val widget = object : Player.Listener {
             override fun onEvents(p: Player, events: Player.Events) { if (p === session.player) pushWidget() }
@@ -429,12 +442,19 @@ class PlaybackService : MediaLibraryService() {
         return items.mapNotNull { item -> item.track()?.let { t -> t.toMediaItem(a, qualityFor(t.codec), item.playContext(), downloads.uriFor(t.id)) } }
     }
 
+    /** Shuffle went on or off (here, the notification, the car or another device): the queue follows, once no transition is under way. */
+    private fun followShuffle() {
+        if (decks.inTransition) { main.postDelayed({ followShuffle() }, 300); return }
+        shuffle.follow(player)
+        save()
+    }
+
     private fun save() {
         lastSave = System.currentTimeMillis()
         val items = (0 until player.mediaItemCount).mapNotNull { player.getMediaItemAt(it).track() }
         if (items.isEmpty()) return
         store.save(QueueSnapshot(items, player.currentMediaItemIndex, player.currentPosition,
-            player.currentMediaItem?.playContext(), player.shuffleModeEnabled, player.repeatMode))
+            player.currentMediaItem?.playContext(), player.shuffleModeEnabled, player.repeatMode, shuffle.original))
     }
 
     private fun snapshotItems(): MediaItemsWithStartPosition? {
@@ -451,6 +471,8 @@ class PlaybackService : MediaLibraryService() {
         val s = store.load() ?: return
         val items = snapshotItems() ?: return
         player.setMediaItems(items.mediaItems, items.startIndex, items.startPositionMs)
+        // Saved shuffled: in its shuffled order already (a queue saved before this kept no order: it's shuffled now).
+        shuffle.original = s.original?.takeIf { s.shuffle }
         player.shuffleModeEnabled = s.shuffle
         player.repeatMode = s.repeat
         player.prepare()
@@ -480,6 +502,7 @@ class PlaybackService : MediaLibraryService() {
 
         override fun onSetMediaItems(session: MediaSession, controller: MediaSession.ControllerInfo, mediaItems: MutableList<MediaItem>,
                                      startIndex: Int, startPositionMs: Long): ListenableFuture<MediaItemsWithStartPosition> {
+            freshQueue = true
             // One song picked in the car: play its whole list from there.
             val single = mediaItems.singleOrNull()
             if (single != null && '|' in single.mediaId) return later(MediaItemsWithStartPosition(emptyList(), 0, 0)) {

@@ -46,7 +46,7 @@ fun AlbumScreen(id: Int, source: LibrarySource, onPlay: OnPlay, onArtist: (Strin
             byline = { ArtistLinks(a.artist, a.artists, onArtist) },
             facts = facts(a.year?.toString(), plural(a.tracks.size, "song"), fmtLength(a.duration)),
             tracks = a.tracks, numbered = true, coverUrl = { null },
-            onTrack = { onPlay(a.tracks, it, ctx) }, onShuffle = { onPlay(a.tracks.shuffled(), 0, ctx) }, onBack = onBack,
+            onTrack = { onPlay(a.tracks, it, ctx) }, onShuffle = { onPlay(a.tracks, app.shelf.playback.SHUFFLE_ALL, ctx) }, onBack = onBack,
             actions = {
                 app.shelf.ui.common.DownloadButton(app.shelf.downloads.Downloadable("album", a.id, a.title, a.artist, a.color,
                     listOf(app.shelf.data.CoverRef(a.id, a.cover)), a.tracks))
@@ -94,7 +94,7 @@ fun PlaylistScreen(id: Int, source: LibrarySource, onPlay: OnPlay, onBack: () ->
             facts = facts(plural(p.tracks.size, "song"), fmtLength(p.tracks.sumOf { it.duration }),
                 if (p.missingSongs.isNotEmpty()) "${p.missingSongs.size} missing" else null, if (p.mix) "Mix on" else null),
             tracks = p.tracks, numbered = false, coverUrl = { source.cover(it) },
-            onTrack = { onPlay(p.tracks, it, ctx) }, onShuffle = { onPlay(p.tracks.shuffled(), 0, ctx) }, onBack = onBack,
+            onTrack = { onPlay(p.tracks, it, ctx) }, onShuffle = { onPlay(p.tracks, app.shelf.playback.SHUFFLE_ALL, ctx) }, onBack = onBack,
             between = if (p.mix) { i -> TransitionPill(p.tracks[i], p.tracks[i + 1]) { picking = i } } else null,
             onRemove = if (editable) { i -> p.tracks[i].entryId?.let { e -> change("Removed from ${p.name}") { api!!.removeFromPlaylist(p.id, e) } } } else null,
             gaps = if (p.missingSongs.isEmpty()) null else { after ->
@@ -184,7 +184,7 @@ fun BlendScreen(otherId: Int, api: app.shelf.data.ShelfApi, onPlay: OnPlay, onBa
             byline = m.description.takeIf { it.isNotBlank() }?.let { { Text(it, style = MaterialTheme.typography.bodyMedium, color = Shelf.colors.ink2) } },
             facts = facts(plural(m.tracks.size, "song"), fmtLength(m.tracks.sumOf { it.duration })),
             tracks = m.tracks, numbered = false, coverUrl = { api.coverUrl(it.albumId, it.cover, 160) },
-            onTrack = { onPlay(m.tracks, it, ctx) }, onShuffle = { onPlay(m.tracks.shuffled(), 0, ctx) }, onBack = onBack,
+            onTrack = { onPlay(m.tracks, it, ctx) }, onShuffle = { onPlay(m.tracks, app.shelf.playback.SHUFFLE_ALL, ctx) }, onBack = onBack,
         )
     }
 }
@@ -202,7 +202,7 @@ fun RadioScreen(track: Int?, artist: String?, api: app.shelf.data.ShelfApi, onPl
             byline = m.description.takeIf { it.isNotBlank() }?.let { { Text(it, style = MaterialTheme.typography.bodyMedium, color = Shelf.colors.ink2) } },
             facts = facts(plural(m.tracks.size, "song"), fmtLength(m.tracks.sumOf { it.duration })),
             tracks = m.tracks, numbered = false, coverUrl = { api.coverUrl(it.albumId, it.cover, 160) },
-            onTrack = { onPlay(m.tracks, it, ctx) }, onShuffle = { onPlay(m.tracks.shuffled(), 0, ctx) }, onBack = onBack,
+            onTrack = { onPlay(m.tracks, it, ctx) }, onShuffle = { onPlay(m.tracks, app.shelf.playback.SHUFFLE_ALL, ctx) }, onBack = onBack,
         )
     }
 }
@@ -219,7 +219,7 @@ fun MixScreen(key: String, source: LibrarySource, onPlay: OnPlay, onBack: () -> 
             byline = m.description.takeIf { it.isNotBlank() }?.let { { Text(it, style = MaterialTheme.typography.bodyMedium, color = Shelf.colors.ink2) } },
             facts = facts(plural(m.tracks.size, "song"), fmtLength(m.tracks.sumOf { it.duration })),
             tracks = m.tracks, numbered = false, coverUrl = { source.cover(it) },
-            onTrack = { onPlay(m.tracks, it, ctx) }, onShuffle = { onPlay(m.tracks.shuffled(), 0, ctx) }, onBack = onBack,
+            onTrack = { onPlay(m.tracks, it, ctx) }, onShuffle = { onPlay(m.tracks, app.shelf.playback.SHUFFLE_ALL, ctx) }, onBack = onBack,
         )
     }
 }
@@ -234,7 +234,7 @@ fun FavouritesScreen(source: LibrarySource, onPlay: OnPlay, onBack: () -> Unit, 
             cover = { FavouritesCover() }, byline = null,
             facts = facts(plural(tracks.size, "song"), fmtLength(tracks.sumOf { it.duration })),
             tracks = tracks, numbered = false, coverUrl = { source.cover(it) },
-            onTrack = { onPlay(tracks, it, ctx) }, onShuffle = { onPlay(tracks.shuffled(), 0, ctx) }, onBack = onBack,
+            onTrack = { onPlay(tracks, it, ctx) }, onShuffle = { onPlay(tracks, app.shelf.playback.SHUFFLE_ALL, ctx) }, onBack = onBack,
             actions = { app.shelf.ui.common.DownloadButton(app.shelf.downloads.Downloadable("favourites", 0, "Favourites", tracks = tracks)) },
         )
     }

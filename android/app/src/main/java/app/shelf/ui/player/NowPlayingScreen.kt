@@ -192,7 +192,7 @@ fun NowPlayingScreen(state: PlayerUi, source: LibrarySource, player: PlayerConne
     if (queueOpen) {
         ModalBottomSheet(onDismissRequest = { queueOpen = false }, containerColor = Shelf.colors.sleeve) {
             Text("Queue", style = MaterialTheme.typography.headlineSmall, color = Shelf.colors.ink, modifier = Modifier.padding(horizontal = 20.dp, vertical = 6.dp))
-            QueueList(state.queue, state.index, canReorder = state.remote || !state.shuffle,
+            QueueList(state.queue, state.index,
                 onPlay = { player.skipTo(it) }, onMove = { f, t -> player.moveItem(f, t) },
                 leading = { q -> CaseCover(source.coverUrl(q.albumId, q.cover, 160), q.album, fallbackColor(q.album), Modifier.size(44.dp)) },
                 modifier = Modifier.height(480.dp))

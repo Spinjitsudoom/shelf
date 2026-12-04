@@ -164,13 +164,7 @@ class Decks(
             val after = order.subList(split + 1, order.size).map { items[it] }
             if (before.isNotEmpty()) inc.addMediaItems(0, before)
             if (after.isNotEmpty()) inc.addMediaItems(after)
-            // The shuffled order carries over too, so songs already heard don't come round again.
-            val shuffled = shuffledOrder(old)
-            if (shuffled.size == order.size) {
-                val newPlace = IntArray(order.size).also { place -> order.forEachIndexed { i, o -> place[o] = i } }
-                inc.setShuffleOrder(androidx.media3.exoplayer.source.ShuffleOrder.DefaultShuffleOrder(
-                    shuffled.map { newPlace[it] }.toIntArray(), System.nanoTime()))
-            }
+            // Shuffled or not, the queue plays in its order (QueueShuffle shuffles the queue itself).
         }
         inc.repeatMode = old.repeatMode
         inc.shuffleModeEnabled = old.shuffleModeEnabled
@@ -187,15 +181,6 @@ class Decks(
         if (t.plan.rate != 1.0) easing = t.plan.rate.toFloat() to now
         applyVolumes()
         onSwap(inc)
-    }
-
-    /** A deck's queue in shuffled order (as indices), whether or not shuffle is on now. */
-    private fun shuffledOrder(p: Player): List<Int> {
-        val tl = p.currentTimeline
-        if (tl.isEmpty) return emptyList()
-        return generateSequence(tl.getFirstWindowIndex(true)) { i ->
-            tl.getNextWindowIndex(i, Player.REPEAT_MODE_OFF, true).takeIf { it != C.INDEX_UNSET }
-        }.take(tl.windowCount).toList()
     }
 
     /** Seeking within the old song: no transition after all; the incoming deck stops. */

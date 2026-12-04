@@ -33,6 +33,9 @@ fun shownDuration(playerMs: Long, track: Track?): Long =
     if (playerMs != androidx.media3.common.C.TIME_UNSET && playerMs > 0) playerMs
     else ((track?.duration ?: 0.0) * 1000).toLong().coerceAtLeast(0)
 
+/** As the start to [PlayerConnection.play]: play the list shuffled (the Shuffle buttons). */
+const val SHUFFLE_ALL = -1
+
 /** The screens' line to the player service: its state as a flow, and the buttons. */
 class PlayerConnection(context: Context, private val source: () -> LibrarySource?) {
     private val _state = MutableStateFlow(PlayerUi())
@@ -83,10 +86,20 @@ class PlayerConnection(context: Context, private val source: () -> LibrarySource
         )
     }
 
+    /**
+     * Play [tracks] from [index], in order (shuffle goes off, as on the web), or with [SHUFFLE_ALL]
+     * shuffled: shuffle on, a random song first, and the list's order kept for when it's turned off.
+     */
     fun play(tracks: List<Track>, index: Int, context: PlayContext) {
         val c = controller ?: return
         val src = source() ?: return
-        c.setMediaItems(tracks.map { it.toControllerItem(src, context) }, index, 0)
+        if (tracks.isEmpty()) return
+        val shuffled = index == SHUFFLE_ALL
+        // Another device plays (it shuffles with a button that steps through its modes): it gets the list shuffled.
+        if (shuffled && _state.value.remote) return play(tracks.shuffled(), 0, context)
+        if (shuffled) c.shuffleModeEnabled = false // so switching it on below always reaches the service, whatever it was
+        c.setMediaItems(tracks.map { it.toControllerItem(src, context) }, if (shuffled) tracks.indices.random() else index, 0)
+        if (shuffled) c.shuffleModeEnabled = true // the service shuffles the new queue, this song first
         c.prepare()
         c.play()
     }

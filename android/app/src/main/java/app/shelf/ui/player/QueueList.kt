@@ -40,11 +40,11 @@ import app.shelf.ui.theme.Shelf
 /**
  * The queue: tap a song to play it; drag a song still to come by its handle to change when it
  * plays. The playing song and the ones already played stay put. The move is made once, on
- * release. While shuffled (on this phone) the list isn't the playing order, so it can't be dragged.
+ * release. Shuffled too: shuffle puts the queue itself in a random order, so the list is the playing order.
  */
 @Composable
 fun QueueList(
-    queue: List<Track>, index: Int, canReorder: Boolean,
+    queue: List<Track>, index: Int,
     onPlay: (Int) -> Unit, onMove: (from: Int, to: Int) -> Unit,
     leading: @Composable (Track) -> Unit, modifier: Modifier = Modifier,
 ) {
@@ -54,13 +54,8 @@ fun QueueList(
     var offset by remember { mutableFloatStateOf(0f) }
     val list = rememberLazyListState(initialFirstVisibleItemIndex = index.coerceAtLeast(0))
     val haptics = LocalHapticFeedback.current
-    val header = if (canReorder) 0 else 1
 
     LazyColumn(state = list, modifier = modifier.fillMaxWidth()) {
-        if (!canReorder) item {
-            Text("Turn off shuffle to change the order", style = MaterialTheme.typography.bodySmall, color = Shelf.colors.ink2,
-                modifier = Modifier.padding(horizontal = 20.dp, vertical = 4.dp))
-        }
         itemsIndexed(order, key = { _, q -> q }) { _, q ->
             val t = queue[q]
             val lifted = dragging == q
@@ -79,7 +74,7 @@ fun QueueList(
                     Text(t.artist, style = MaterialTheme.typography.bodySmall, color = Shelf.colors.ink2, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
                 Text(fmtTime(t.duration), style = MaterialTheme.typography.bodySmall, color = Shelf.colors.ink2)
-                if (canReorder && q > index) {
+                if (q > index) {
                     Icon(painterResource(R.drawable.ic_sort), contentDescription = "Drag to move ${t.title}", tint = Shelf.colors.ink2,
                         modifier = Modifier.size(44.dp).padding(10.dp).pointerInput(q) {
                             detectDragGestures(
@@ -88,7 +83,7 @@ fun QueueList(
                                     change.consume()
                                     offset += d.y
                                     val at = order.indexOf(q)
-                                    val h = list.layoutInfo.visibleItemsInfo.firstOrNull { it.index == at + header }?.size?.toFloat() ?: return@detectDragGestures
+                                    val h = list.layoutInfo.visibleItemsInfo.firstOrNull { it.index == at }?.size?.toFloat() ?: return@detectDragGestures
                                     if (offset > h / 2 && at < order.lastIndex) { order = moveItem(order, at, at + 1); offset -= h }
                                     else if (offset < -h / 2 && at > index + 1) { order = moveItem(order, at, at - 1); offset += h }
                                 },

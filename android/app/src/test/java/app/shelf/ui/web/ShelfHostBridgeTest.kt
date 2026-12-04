@@ -149,9 +149,9 @@ class ShelfHostBridgeTest {
         val found = listOf(Track(1, "A", "X", albumId = 1), Track(3, "C", "X", albumId = 1))
         assertNull(playFromPage(listOf(1, 2, 3), 2, false, { found }, play))
         assertEquals(listOf(1, 3) to 1, played)
+        // shuffled: the songs in their order, to be played shuffled (the player keeps the order for turning shuffle off)
         assertNull(playFromPage(listOf(1, 2, 3), 2, true, { found }, play))
-        assertEquals(0, played!!.second)
-        assertEquals(setOf(1, 3), played!!.first.toSet())
+        assertEquals(listOf(1, 3) to app.shelf.playback.SHUFFLE_ALL, played)
     }
 
     @Test fun queueingSongsNoneOfWhichAreHereIsAnError() = kotlinx.coroutines.test.runTest {

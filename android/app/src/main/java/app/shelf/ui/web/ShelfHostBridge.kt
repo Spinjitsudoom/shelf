@@ -262,7 +262,7 @@ suspend fun playFromPage(ids: List<Long>, start: Int, shuffle: Boolean, find: su
                          play: (songs: List<Track>, at: Int) -> Unit): String? {
     val songs = find(ids)
     if (songs.isEmpty()) return NO_SONGS
-    if (shuffle) play(songs.shuffled(), 0)
+    if (shuffle) play(songs, app.shelf.playback.SHUFFLE_ALL)
     else play(songs, songs.indexOfFirst { it.id.toLong() == ids.getOrNull(start) }.coerceAtLeast(0))
     return null
 }
