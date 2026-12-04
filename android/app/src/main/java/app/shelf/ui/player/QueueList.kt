@@ -13,6 +13,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -47,6 +48,8 @@ fun QueueList(
     queue: List<Track>, index: Int,
     onPlay: (Int) -> Unit, onMove: (from: Int, to: Int) -> Unit,
     leading: @Composable (Track) -> Unit, modifier: Modifier = Modifier,
+    /** Keep a smart shuffle suggestion still to come (null: it can't be kept from here). */
+    onKeep: ((Int) -> Unit)? = null,
 ) {
     // Positions in the queue, in the order shown; differs from 0..n only mid-drag.
     var order by remember(queue, index) { mutableStateOf(queue.indices.toList()) }
@@ -69,9 +72,16 @@ fun QueueList(
                 leading(t)
                 Spacer(Modifier.size(12.dp))
                 Column(Modifier.weight(1f)) {
-                    Text(t.title, style = MaterialTheme.typography.titleSmall, color = if (q == index) Shelf.colors.cobalt else Shelf.colors.ink,
-                        maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        if (t.smart) Icon(painterResource(R.drawable.ic_sparkle), "Smart shuffle suggestion", tint = Shelf.colors.cobalt,
+                            modifier = Modifier.padding(end = 4.dp).size(14.dp))
+                        Text(t.title, style = MaterialTheme.typography.titleSmall, color = if (q == index) Shelf.colors.cobalt else Shelf.colors.ink,
+                            maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
                     Text(t.artist, style = MaterialTheme.typography.bodySmall, color = Shelf.colors.ink2, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+                if (t.smart && q > index && onKeep != null) IconButton(onClick = { onKeep(q) }, modifier = Modifier.size(40.dp)) {
+                    Icon(painterResource(R.drawable.ic_check), "Keep ${t.title} in the queue", tint = Shelf.colors.ink2, modifier = Modifier.size(20.dp))
                 }
                 Text(fmtTime(t.duration), style = MaterialTheme.typography.bodySmall, color = Shelf.colors.ink2)
                 if (q > index) {

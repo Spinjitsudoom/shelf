@@ -144,6 +144,9 @@ class Decks(
         applyVolumes()
     }
 
+    /** A change to the queue's order (shuffle) can't wait: a transition under way ends now, as a skip ends it. */
+    fun settle() { if (active != null) finish(pausedNow = false) }
+
     /** End the transition now: the incoming deck takes over with the whole queue, at full level. */
     private fun finish(pausedNow: Boolean) {
         val t = active ?: return

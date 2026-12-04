@@ -62,6 +62,13 @@ class ShelfApi(private val base: HttpUrl, private val tokenProvider: () -> Strin
                 addQueryParameter("queued", ctx.queued.joinToString(","))
             }
         }.build(), ListSerializer(Track.serializer()))
+    /** Smart shuffle: songs that fit [trackIds] (the queue), none of [exclude]; [seed] varies the pick. */
+    suspend fun suggest(trackIds: List<Int>, exclude: List<Int>, seed: Int, limit: Int): List<Track> =
+        call("api/suggest", ListSerializer(Track.serializer()), buildJsonObject {
+            putJsonArray("trackIds") { trackIds.take(500).forEach { add(it) } }
+            putJsonArray("exclude") { exclude.forEach { add(it) } }
+            put("seed", seed); put("limit", limit)
+        }.toString().toRequestBody(JSON))
     // Podcasts: follow shows, see their episodes, mark them played.
     suspend fun podcasts(): PodcastsHome = call("api/podcasts", PodcastsHome.serializer())
     suspend fun podcast(id: Int): PodcastShow = call("api/podcasts/$id", PodcastShow.serializer())

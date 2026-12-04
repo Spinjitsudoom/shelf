@@ -50,8 +50,16 @@ fun MediaItem.playContext(): PlayContext? =
 fun MediaItem.isAutoplay(): Boolean = track()?.autoplay == true
 
 /** The same item, its song marked as added by Autoplay (stream address and all kept). */
-fun MediaItem.markedAutoplay(): MediaItem {
+fun MediaItem.markedAutoplay(): MediaItem = withTrack { it.copy(autoplay = true) }
+
+fun MediaItem.isSmart(): Boolean = track()?.smart == true
+
+/** The same item, its song marked as a Smart shuffle suggestion or (kept) not. */
+fun MediaItem.markedSmart(on: Boolean): MediaItem = withTrack { it.copy(smart = on) }
+
+/** The same item (stream address and all) with its song changed. */
+private fun MediaItem.withTrack(change: (Track) -> Track): MediaItem {
     val t = track() ?: return this
-    val extras = Bundle(mediaMetadata.extras ?: Bundle()).apply { putString(TRACK, json.encodeToString(Track.serializer(), t.copy(autoplay = true))) }
+    val extras = Bundle(mediaMetadata.extras ?: Bundle()).apply { putString(TRACK, json.encodeToString(Track.serializer(), change(t))) }
     return buildUpon().setMediaMetadata(mediaMetadata.buildUpon().setExtras(extras).build()).build()
 }

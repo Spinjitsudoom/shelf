@@ -128,4 +128,89 @@ class QueueShuffleTest {
         assertNotEquals((1..8).toList(), ids())
         assertEquals((1..8).map { it.toString() }, shuffle.original)
     }
+
+    // ---- smart shuffle ----
+
+    private val asked = mutableListOf<Int>()
+    init { shuffle.wantSuggestions = { _, n -> asked += n } }
+    private fun smartIds() = (0 until p.mediaItemCount).filter { p.getMediaItemAt(it).isSmart() }.map { ids()[it] }
+
+    @Test fun interleavePutsOneAfterEveryThree() {
+        assertEquals(listOf(1, 2, 3, 90, 4, 5, 6, 91, 7), QueueShuffle.interleave(listOf(1, 2, 3, 4, 5, 6, 7), listOf(90, 91, 92)))
+        assertEquals(listOf(1, 2), QueueShuffle.interleave(listOf(1, 2), listOf(90)))
+    }
+
+    @Test fun restoredOrderPutsAPlayingSongFromOutsideFirst() {
+        // Song x (a suggestion, or added) is playing when shuffle goes off: the list plays on after it.
+        assertEquals(listOf(1, 0, 2), QueueShuffle.restoredOrder(listOf("b", "x", "a"), listOf("b", "a"), current = 1))
+        assertEquals(listOf(0, 2, 1), QueueShuffle.restoredOrder(listOf("b", "x", "a"), listOf("b", "a"), current = 0))
+    }
+
+    @Test fun smartShuffleShufflesAsksAndMixesIn() {
+        load(9, at = 0) // eight songs to come
+        shuffle.setMode(p, ShuffleMode.SMART)
+        idle()
+        assertTrue(p.shuffleModeEnabled)
+        assertTrue(shuffle.smart)
+        assertEquals(ShuffleMode.SMART, shuffle.mode(p))
+        assertEquals("one for every three to come", listOf(3), asked)
+        val shuffled = ids()
+        shuffle.mixIn(p, listOf(item(50), item(51), item(52)))
+        idle()
+        val now = ids()
+        assertEquals(shuffled.first(), now.first())
+        assertEquals(listOf(50, 51), smartIds()) // after the 3rd and 6th; the 3rd pick has no place
+        assertEquals(50, now[4]); assertEquals(51, now[8])
+        assertEquals(shuffled, now - setOf(50, 51))
+    }
+
+    @Test fun backToPlainShuffleTakesTheSuggestionsOut() {
+        load(7, at = 0)
+        shuffle.setMode(p, ShuffleMode.SMART)
+        idle()
+        val shuffled = ids()
+        shuffle.mixIn(p, listOf(item(50), item(51)))
+        idle()
+        shuffle.setMode(p, ShuffleMode.ON)
+        idle()
+        assertTrue(p.shuffleModeEnabled)
+        assertFalse(shuffle.smart)
+        assertEquals(shuffled, ids())
+    }
+
+    @Test fun shuffleOffTakesTheSuggestionsOutButNotTheOnePlaying() {
+        load(7, at = 0)
+        shuffle.setMode(p, ShuffleMode.SMART)
+        idle()
+        shuffle.mixIn(p, listOf(item(50), item(51)))
+        idle()
+        p.seekTo(ids().indexOf(50), 0) // the first suggestion is playing
+        idle()
+        shuffle.setMode(p, ShuffleMode.OFF)
+        idle()
+        assertFalse(p.shuffleModeEnabled)
+        assertFalse(shuffle.smart)
+        assertEquals(listOf(50, 1, 2, 3, 4, 5, 6, 7), ids())
+        assertEquals(0, p.currentMediaItemIndex)
+    }
+
+    @Test fun aQueueHandedOverInSmartShuffleKeepsItsSuggestions() {
+        p.setMediaItems(listOf(item(3), item(1), item(2), item(60).markedSmart(true)), 0, 0); p.prepare(); idle()
+        shuffle.newQueue(p, shuffled = true, alreadyArranged = true, smart = true)
+        idle()
+        assertTrue(shuffle.smart)
+        assertEquals(listOf(3, 1, 2, 60), ids())
+        assertEquals(emptyList<Int>(), asked)
+    }
+
+    @Test fun aSongTappedTurnsSmartShuffleOff() {
+        load(5, at = 0)
+        shuffle.setMode(p, ShuffleMode.SMART)
+        idle()
+        load(3, at = 0)
+        shuffle.newQueue(p, shuffled = false)
+        idle()
+        assertFalse(shuffle.smart)
+        assertFalse(p.shuffleModeEnabled)
+    }
 }

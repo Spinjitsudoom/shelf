@@ -15,6 +15,7 @@ import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.booleanOrNull
+import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.doubleOrNull
 import kotlinx.serialization.json.intOrNull
 
@@ -35,8 +36,12 @@ class ConnectBridge(
     private val onMode: (Boolean) -> Unit,
     private val clock: () -> Long = System::currentTimeMillis,
     private val privateSession: () -> Boolean = { false },
-    /** A queue was put in from Connect: shuffled now, already in its shuffled order, or not (see QueueShuffle.newQueue). */
-    private val newQueue: (Player, shuffled: Boolean, alreadyArranged: Boolean) -> Unit = { p, on, _ -> p.shuffleModeEnabled = on },
+    /** A queue was put in from Connect: shuffled now, already in its shuffled order (with Smart shuffle's songs), or not (see QueueShuffle.newQueue). */
+    private val newQueue: (Player, shuffled: Boolean, alreadyArranged: Boolean, smart: Boolean) -> Unit = { p, on, _, _ -> p.shuffleModeEnabled = on },
+    /** Smart shuffle is on here. */
+    private val smart: () -> Boolean = { false },
+    /** The other device pressed shuffle: off, shuffle, smart shuffle, off. */
+    private val cycleShuffle: (Player) -> Unit = { p -> p.shuffleModeEnabled = !p.shuffleModeEnabled },
     /** Shuffled: the queue's order before (song ids), so another device taking over can put it back. */
     private val original: () -> List<String>? = { null },
 ) : ConnectListener, Player.Listener {
@@ -88,7 +93,7 @@ class ConnectBridge(
             "playing" to JsonPrimitive(player.playWhenReady && player.playbackState != Player.STATE_ENDED),
             "position" to JsonPrimitive(player.currentPosition / 1000.0),
             "duration" to JsonPrimitive(dur),
-            "shuffle" to JsonPrimitive(player.shuffleModeEnabled),
+            "shuffle" to shuffleJson(player.shuffleModeEnabled, smart()),
             "repeat" to JsonPrimitive(when (player.repeatMode) { Player.REPEAT_MODE_ALL -> "all"; Player.REPEAT_MODE_ONE -> "one"; else -> "off" }),
             "context" to contextJson(ctx?.let { WebContext(it.label, webHref(it.route)) }),
             "volume" to JsonPrimitive(userVolume.toDouble()),
@@ -125,7 +130,7 @@ class ConnectBridge(
             // The device being controlled went away: carry on here from where it was, paused.
             val s = old.state ?: RemoteState()
             val pos = s.position + if (s.playing) (clock() - old.at) / 1000.0 else 0.0
-            load(Snapshot(old.queue, s.index, pos, false, s.shuffle, s.repeat, s.context))
+            load(Snapshot(old.queue, s.index, pos, false, s.shuffle, s.repeat, s.context, s.smart))
         }
         if (remote != remoteMode) {
             remoteMode = remote
@@ -142,7 +147,7 @@ class ConnectBridge(
         if (s.queue.isEmpty()) return
         val ctx = context(s.context)
         player.setMediaItems(s.queue.map { toItem(it, ctx) }, s.index.coerceIn(0, s.queue.lastIndex), (s.position * 1000).toLong())
-        newQueue(player, s.shuffle, true) // the other device's queue comes in its playing order
+        newQueue(player, s.shuffle, true, s.smart) // the other device's queue comes in its playing order
         player.repeatMode = when (s.repeat) { "all" -> Player.REPEAT_MODE_ALL; "one" -> Player.REPEAT_MODE_ONE; else -> Player.REPEAT_MODE_OFF }
         player.prepare()
         player.playWhenReady = s.playing
@@ -163,7 +168,8 @@ class ConnectBridge(
                 val ctx = context((opts?.get("context") as? JsonObject)?.let { WebContext((it["label"] as? JsonPrimitive)?.content ?: "", (it["href"] as? JsonPrimitive)?.content) })
                 val start = (args.getOrNull(1) as? JsonPrimitive)?.intOrNull ?: 0
                 p.setMediaItems(tracks.map { toItem(it, ctx) }, start.coerceIn(0, tracks.lastIndex), 0)
-                newQueue(p, (opts?.get("shuffle") as? JsonPrimitive)?.booleanOrNull == true, false)
+                val shuffle = opts?.get("shuffle") as? JsonPrimitive
+                newQueue(p, shuffle?.booleanOrNull == true || shuffle?.contentOrNull == "smart", false, shuffle?.contentOrNull == "smart")
                 p.prepare(); p.play()
             }
             "insertAt" -> { // party mode: songs at a place in up next (never before the playing one)
@@ -196,7 +202,7 @@ class ConnectBridge(
             "prev" -> p.seekToPrevious()
             "seek" -> args.num(0)?.let { p.seekTo((it.coerceAtLeast(0.0) * 1000).toLong()) }
             "setVolume" -> args.num(0)?.let { userVolume = it.coerceIn(0.0, 1.0).toFloat(); onVolume(userVolume); if (active) report(false) }
-            "toggleShuffle" -> p.shuffleModeEnabled = !p.shuffleModeEnabled
+            "toggleShuffle" -> cycleShuffle(p)
             "cycleRepeat" -> p.repeatMode = when (p.repeatMode) { Player.REPEAT_MODE_OFF -> Player.REPEAT_MODE_ALL; Player.REPEAT_MODE_ALL -> Player.REPEAT_MODE_ONE; else -> Player.REPEAT_MODE_OFF }
         }
     }

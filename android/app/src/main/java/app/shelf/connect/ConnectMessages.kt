@@ -33,12 +33,15 @@ internal val connectJson = Json { ignoreUnknownKeys = true; coerceInputValues = 
 data class RemoteState(
     val index: Int = 0, val track: Track? = null, val playing: Boolean = false, val position: Double = 0.0, val duration: Double = 0.0,
     val shuffle: Boolean = false, val repeat: String = "off", val context: WebContext? = null, val volume: Double = 1.0,
+    /** Smart shuffle (shuffle is on too). */
+    val smart: Boolean = false,
 )
 
 /** Everything needed to carry on playing on another device. */
 data class Snapshot(
     val queue: List<Track>, val index: Int, val position: Double, val playing: Boolean,
     val shuffle: Boolean = false, val repeat: String = "off", val context: WebContext? = null,
+    val smart: Boolean = false,
 )
 
 sealed interface Incoming {
@@ -66,6 +69,10 @@ private fun track(e: JsonElement?): Track? = (e as? JsonObject)?.let { runCatchi
 
 /** Shuffle is true, false, or "smart" (which is on too). */
 private fun shuffleOf(e: JsonElement?): Boolean = (e as? JsonPrimitive)?.let { it.booleanOrNull ?: (it.contentOrNull == "smart") } ?: false
+private fun smartOf(e: JsonElement?): Boolean = (e as? JsonPrimitive)?.let { it.isString && it.content == "smart" } ?: false
+
+/** Shuffle as the web sends it: "smart", or on or off. */
+fun shuffleJson(on: Boolean, smart: Boolean): JsonPrimitive = if (on && smart) JsonPrimitive("smart") else JsonPrimitive(on)
 
 private fun contextOf(e: JsonElement?): WebContext? = (e as? JsonObject)?.let { WebContext(it.str("label") ?: "", it.str("href")) }
 
@@ -77,12 +84,13 @@ fun remoteState(o: JsonObject) = RemoteState(
     index = o.num("index")?.toInt() ?: 0, track = track(o["track"]), playing = (o["playing"] as? JsonPrimitive)?.booleanOrNull ?: false,
     position = o.num("position") ?: 0.0, duration = o.num("duration") ?: 0.0, shuffle = shuffleOf(o["shuffle"]),
     repeat = o.str("repeat")?.takeIf { it in setOf("off", "all", "one") } ?: "off", context = contextOf(o["context"]), volume = o.num("volume") ?: 1.0,
+    smart = smartOf(o["shuffle"]),
 )
 
 fun snapshot(o: JsonObject) = Snapshot(
     queue = tracks(o["queue"]), index = o.num("index")?.toInt() ?: 0, position = o.num("position") ?: 0.0,
     playing = (o["playing"] as? JsonPrimitive)?.booleanOrNull ?: false, shuffle = shuffleOf(o["shuffle"]),
-    repeat = o.str("repeat") ?: "off", context = contextOf(o["context"]),
+    repeat = o.str("repeat") ?: "off", context = contextOf(o["context"]), smart = smartOf(o["shuffle"]),
 )
 
 /** A message from the server, or null for one this version doesn't know (or isn't JSON). */
@@ -112,7 +120,7 @@ fun contextJson(c: WebContext?): JsonElement = c?.let { connectJson.encodeToJson
 
 fun snapshotJson(s: Snapshot): JsonObject = JsonObject(mapOf(
     "queue" to tracksJson(s.queue), "original" to JsonNull, "index" to JsonPrimitive(s.index), "position" to JsonPrimitive(s.position),
-    "playing" to JsonPrimitive(s.playing), "shuffle" to JsonPrimitive(s.shuffle), "repeat" to JsonPrimitive(s.repeat), "context" to contextJson(s.context),
+    "playing" to JsonPrimitive(s.playing), "shuffle" to shuffleJson(s.shuffle, s.smart), "repeat" to JsonPrimitive(s.repeat), "context" to contextJson(s.context),
 ))
 
 /** The web app's link for one of the app's pages ("album/5" → "#/album/5"; Favourites is "#/liked" there). */

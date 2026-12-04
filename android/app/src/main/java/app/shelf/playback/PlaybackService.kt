@@ -201,6 +201,8 @@ class PlaybackService : MediaLibraryService() {
             }
             override fun onPlayerError(error: androidx.media3.common.PlaybackException) { skipFailed() }
         })
+        shuffle.onSmart = { publishShuffle() }
+        shuffle.wantSuggestions = ::suggest
         decks.addListener(object : Player.Listener {
             override fun onEvents(player: Player, events: Player.Events) {
                 if (freshQueue && events.contains(Player.EVENT_TIMELINE_CHANGED)) { freshQueue = false; shuffle.newQueue(player, shuffled = false) }
@@ -230,9 +232,10 @@ class PlaybackService : MediaLibraryService() {
         remote = RemotePlayer(mainLooper, connect, { api })
         bridge = ConnectBridge(connect, { decks.current }, ::playableItem,
             onVolume = { level(player.currentMediaItem) },
-            onMode = { isRemote -> session.player = if (isRemote) remote else player; pushWidget() },
+            onMode = { isRemote -> session.player = if (isRemote) remote else player; pushWidget(); publishShuffle() },
             privateSession = { app.container.settings.settings.value.privateSession },
-            newQueue = shuffle::newQueue, original = { shuffle.original })
+            newQueue = shuffle::newQueue, original = { shuffle.original }, smart = { shuffle.smart },
+            cycleShuffle = { p -> setShuffleMode(shuffle.mode(p).next) })
         decks.addListener(bridge)
         val widget = object : Player.Listener {
             override fun onEvents(p: Player, events: Player.Events) { if (p === session.player) pushWidget() }
@@ -241,7 +244,7 @@ class PlaybackService : MediaLibraryService() {
         remote.addListener(widget)
         connect.listener = bridge
         connect.start()
-        scope.launch { connect.ui.collect { remote.refresh(); bridge.onUi(it) } }
+        scope.launch { connect.ui.collect { remote.refresh(); bridge.onUi(it); if (session.player === remote) publishShuffle() } }
     }
 
     private var widgetArtFor: String? = null
@@ -442,9 +445,59 @@ class PlaybackService : MediaLibraryService() {
         return items.mapNotNull { item -> item.track()?.let { t -> t.toMediaItem(a, qualityFor(t.codec), item.playContext(), downloads.uriFor(t.id)) } }
     }
 
-    /** Shuffle went on or off (here, the notification, the car or another device): the queue follows, once no transition is under way. */
+    /**
+     * The app's shuffle button: off, shuffle or smart shuffle. While another device plays, its
+     * shuffle button is pressed until it's there (it steps through the same three).
+     */
+    private fun setShuffleMode(mode: ShuffleMode, fromButton: Boolean = false) {
+        if (::remote.isInitialized && session.player === remote) {
+            val connect = app.container.connect
+            val s = connect.ui.value.state ?: return
+            val now = when { !s.shuffle -> ShuffleMode.OFF; s.smart -> ShuffleMode.SMART; else -> ShuffleMode.ON }
+            repeat((mode.ordinal - now.ordinal + 3) % 3) { connect.cmd("toggleShuffle") }
+            connect.optimistic { it.copy(shuffle = mode != ShuffleMode.OFF, smart = mode == ShuffleMode.SMART) }
+            return
+        }
+        decks.settle()
+        val was = shuffle.smart
+        shuffle.setMode(player, mode)
+        if (fromButton && mode == ShuffleMode.SMART && !was)
+            android.widget.Toast.makeText(this, "Smart shuffle: songs that fit are mixed in, marked with a sparkle", android.widget.Toast.LENGTH_SHORT).show()
+        save()
+    }
+
+    /** Smart shuffle: [count] songs that fit the queue (none already in it), mixed in after every few to come. */
+    private fun suggest(p: Player, count: Int) {
+        val a = api ?: return
+        val ids = (0 until p.mediaItemCount).mapNotNull { p.getMediaItemAt(it).track()?.id }
+        val context = p.currentMediaItem?.playContext()
+        scope.launch {
+            val picks = try {
+                kotlinx.coroutines.withContext(Dispatchers.IO) { a.suggest(ids, ids, kotlin.random.Random.nextInt(1_000_000), count) }
+            } catch (e: Exception) {
+                if (e is kotlinx.coroutines.CancellationException) throw e
+                null
+            }
+            if (picks == null) {
+                android.widget.Toast.makeText(this@PlaybackService, "Couldn’t find songs to mix in right now", android.widget.Toast.LENGTH_SHORT).show()
+                return@launch
+            }
+            shuffle.mixIn(player, picks.map { playableItem(it, context) })
+            save()
+        }
+    }
+
+    /** The app's screens learn whether smart shuffle is on (here, or on the device being controlled) from the session. */
+    private fun publishShuffle() {
+        if (!::session.isInitialized) return
+        val smart = if (::remote.isInitialized && session.player === remote) app.container.connect.ui.value.state?.smart == true else shuffle.smart
+        if (session.sessionExtras.getBoolean(SMART_SHUFFLE_EXTRA) != smart)
+            session.sessionExtras = android.os.Bundle().apply { putBoolean(SMART_SHUFFLE_EXTRA, smart) }
+    }
+
+    /** Shuffle went on or off (here, the notification, the car or another device): the queue follows (a transition under way ends first). */
     private fun followShuffle() {
-        if (decks.inTransition) { main.postDelayed({ followShuffle() }, 300); return }
+        decks.settle()
         shuffle.follow(player)
         save()
     }
@@ -454,7 +507,7 @@ class PlaybackService : MediaLibraryService() {
         val items = (0 until player.mediaItemCount).mapNotNull { player.getMediaItemAt(it).track() }
         if (items.isEmpty()) return
         store.save(QueueSnapshot(items, player.currentMediaItemIndex, player.currentPosition,
-            player.currentMediaItem?.playContext(), player.shuffleModeEnabled, player.repeatMode, shuffle.original))
+            player.currentMediaItem?.playContext(), player.shuffleModeEnabled, player.repeatMode, shuffle.original, shuffle.smart))
     }
 
     private fun snapshotItems(): MediaItemsWithStartPosition? {
@@ -473,6 +526,7 @@ class PlaybackService : MediaLibraryService() {
         player.setMediaItems(items.mediaItems, items.startIndex, items.startPositionMs)
         // Saved shuffled: in its shuffled order already (a queue saved before this kept no order: it's shuffled now).
         shuffle.original = s.original?.takeIf { s.shuffle }
+        shuffle.smart = s.smart && s.shuffle && s.original != null // its suggestions are in the saved queue
         player.shuffleModeEnabled = s.shuffle
         player.repeatMode = s.repeat
         player.prepare()
@@ -495,6 +549,26 @@ class PlaybackService : MediaLibraryService() {
     }
 
     private inner class Callback : MediaLibrarySession.Callback {
+        /** This app's own screens may also set the shuffle mode (off, shuffle, smart shuffle). */
+        override fun onConnect(session: MediaSession, controller: MediaSession.ControllerInfo): MediaSession.ConnectionResult {
+            val base = super.onConnect(session, controller)
+            if (!base.isAccepted || controller.packageName != packageName) return base
+            return MediaSession.ConnectionResult.AcceptedResultBuilder(session)
+                .setAvailableSessionCommands(base.availableSessionCommands.buildUpon()
+                    .add(androidx.media3.session.SessionCommand(SHUFFLE_MODE_COMMAND, android.os.Bundle.EMPTY)).build())
+                .setAvailablePlayerCommands(base.availablePlayerCommands)
+                .build()
+        }
+
+        override fun onCustomCommand(session: MediaSession, controller: MediaSession.ControllerInfo,
+                                     customCommand: androidx.media3.session.SessionCommand, args: android.os.Bundle):
+            ListenableFuture<androidx.media3.session.SessionResult> {
+            val mode = ShuffleMode.entries.getOrNull(args.getInt("mode", -1))
+            if (customCommand.customAction != SHUFFLE_MODE_COMMAND || mode == null) return super.onCustomCommand(session, controller, customCommand, args)
+            setShuffleMode(mode, fromButton = args.getBoolean("button"))
+            return Futures.immediateFuture(androidx.media3.session.SessionResult(androidx.media3.session.SessionResult.RESULT_SUCCESS))
+        }
+
         override fun onAddMediaItems(session: MediaSession, controller: MediaSession.ControllerInfo, mediaItems: MutableList<MediaItem>):
             ListenableFuture<MutableList<MediaItem>> =
             if (mediaItems.all { it.track() != null }) Futures.immediateFuture(playable(mediaItems).toMutableList())

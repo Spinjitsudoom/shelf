@@ -50,6 +50,7 @@ data class Track(
     val kind: String? = null, // "episode": a podcast episode (podcastId, episodeId), not a song from the library
     val podcastId: Int? = null, val episodeId: Int? = null,
     val autoplay: Boolean = false, // added by Autoplay, not chosen (as the web marks it, so Connect and the saved queue keep it)
+    val smart: Boolean = false, // mixed in by Smart shuffle, not chosen (marked as the web marks it), until kept
 ) {
     val isEpisode get() = kind == "episode"
 }

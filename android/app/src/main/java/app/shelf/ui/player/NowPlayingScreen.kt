@@ -137,7 +137,9 @@ fun NowPlayingScreen(state: PlayerUi, source: LibrarySource, player: PlayerConne
         Scrubber(state, player)
         Row(Modifier.fillMaxWidth().padding(vertical = 10.dp), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
             IconButton(onClick = player::toggleShuffle) {
-                Icon(painterResource(R.drawable.ic_shuffle), "Shuffle", tint = if (state.shuffle) Shelf.colors.cobalt else Shelf.colors.ink2)
+                Icon(painterResource(if (state.smart) R.drawable.ic_shuffle_smart else R.drawable.ic_shuffle),
+                    when { state.smart -> "Smart shuffle: on (tap to turn off)"; state.shuffle -> "Shuffle: on (tap for smart shuffle)"; else -> "Shuffle" },
+                    tint = if (state.shuffle) Shelf.colors.cobalt else Shelf.colors.ink2)
             }
             IconButton(onClick = player::previous, modifier = Modifier.size(56.dp)) { Icon(painterResource(R.drawable.ic_prev), "Previous", tint = Shelf.colors.ink, modifier = Modifier.size(32.dp)) }
             FilledIconButton(onClick = player::toggle, modifier = Modifier.size(76.dp), shape = CircleShape,
@@ -194,6 +196,7 @@ fun NowPlayingScreen(state: PlayerUi, source: LibrarySource, player: PlayerConne
             Text("Queue", style = MaterialTheme.typography.headlineSmall, color = Shelf.colors.ink, modifier = Modifier.padding(horizontal = 20.dp, vertical = 6.dp))
             QueueList(state.queue, state.index,
                 onPlay = { player.skipTo(it) }, onMove = { f, t -> player.moveItem(f, t) },
+                onKeep = if (state.remote) null else player::keepSuggestion,
                 leading = { q -> CaseCover(source.coverUrl(q.albumId, q.cover, 160), q.album, fallbackColor(q.album), Modifier.size(44.dp)) },
                 modifier = Modifier.height(480.dp))
         }

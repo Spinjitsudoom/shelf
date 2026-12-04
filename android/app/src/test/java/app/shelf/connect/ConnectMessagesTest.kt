@@ -42,6 +42,14 @@ class ConnectMessagesTest {
     @Test fun smartShuffleIsOn() {
         val s = parseIncoming("""{"type":"state","state":{"index":0,"shuffle":"smart"}}""") as Incoming.State
         assertTrue(s.state.shuffle)
+        assertTrue(s.state.smart)
+        val plain = parseIncoming("""{"type":"state","state":{"index":0,"shuffle":true}}""") as Incoming.State
+        assertTrue(plain.state.shuffle)
+        assertEquals(false, plain.state.smart)
+        // and back: smart shuffle goes out as the web sends it
+        assertEquals(kotlinx.serialization.json.JsonPrimitive("smart"), shuffleJson(on = true, smart = true))
+        assertEquals(kotlinx.serialization.json.JsonPrimitive(true), shuffleJson(on = true, smart = false))
+        assertEquals(kotlinx.serialization.json.JsonPrimitive(false), shuffleJson(on = false, smart = true))
     }
 
     @Test fun routesAndHrefsMapBothWays() {

@@ -19,6 +19,8 @@ data class PlayerUi(
     val playing: Boolean = false, val positionMs: Long = 0, val durationMs: Long = 0,
     val queue: List<Track> = emptyList(), val index: Int = -1, val context: PlayContext? = null,
     val shuffle: Boolean = false, val repeat: Int = Player.REPEAT_MODE_OFF,
+    /** Smart shuffle (with [shuffle]): songs that fit are mixed in, marked (Track.smart). */
+    val smart: Boolean = false,
     /** Another device is playing; this queue is that device's (in its playing order, even shuffled). */
     val remote: Boolean = false,
     /** The scrubber can move within the song (not in a stream that can only be played through). */
@@ -57,7 +59,9 @@ class PlayerConnection(context: Context, private val source: () -> LibrarySource
 
     init {
         val token = SessionToken(context, ComponentName(context, PlaybackService::class.java))
-        val future = MediaController.Builder(context, token).buildAsync()
+        val future = MediaController.Builder(context, token).setListener(object : MediaController.Listener {
+            override fun onExtrasChanged(controller: MediaController, extras: android.os.Bundle) = refresh() // smart shuffle on or off
+        }).buildAsync()
         future.addListener({
             runCatching { future.get() }.getOrNull()?.let { c ->
                 controller = c
@@ -80,6 +84,7 @@ class PlayerConnection(context: Context, private val source: () -> LibrarySource
             positionMs = c.currentPosition, durationMs = shownDuration(c.duration, c.currentMediaItem?.track()),
             queue = queue, index = i, context = c.currentMediaItem?.playContext(),
             shuffle = c.shuffleModeEnabled, repeat = c.repeatMode,
+            smart = c.shuffleModeEnabled && c.sessionExtras.getBoolean(SMART_SHUFFLE_EXTRA),
             remote = c.deviceInfo.playbackType == androidx.media3.common.DeviceInfo.PLAYBACK_TYPE_REMOTE,
             // Another device seeks its own copy; here, only once the stream says it can.
             seekable = c.deviceInfo.playbackType == androidx.media3.common.DeviceInfo.PLAYBACK_TYPE_REMOTE || c.isCurrentMediaItemSeekable,
@@ -97,9 +102,10 @@ class PlayerConnection(context: Context, private val source: () -> LibrarySource
         val shuffled = index == SHUFFLE_ALL
         // Another device plays (it shuffles with a button that steps through its modes): it gets the list shuffled.
         if (shuffled && _state.value.remote) return play(tracks.shuffled(), 0, context)
-        if (shuffled) c.shuffleModeEnabled = false // so switching it on below always reaches the service, whatever it was
+        val smart = _state.value.smart // smart shuffle stays on, as on the web
+        if (shuffled) setShuffleMode(ShuffleMode.OFF) // so switching it on below always reaches the service, whatever it was
         c.setMediaItems(tracks.map { it.toControllerItem(src, context) }, if (shuffled) tracks.indices.random() else index, 0)
-        if (shuffled) c.shuffleModeEnabled = true // the service shuffles the new queue, this song first
+        if (shuffled) setShuffleMode(if (smart) ShuffleMode.SMART else ShuffleMode.ON) // the service shuffles the new queue, this song first
         c.prepare()
         c.play()
     }
@@ -155,7 +161,29 @@ class PlayerConnection(context: Context, private val source: () -> LibrarySource
     /** Move a song still to come (see [queueMove]); on another device, Connect carries it there. */
     fun moveItem(from: Int, to: Int) { controller?.let { c -> queueMove(c.mediaItemCount, c.currentMediaItemIndex, from, to)?.let { (f, t) -> c.moveMediaItem(f, t) } } }
     fun skipTo(index: Int) { controller?.let { it.seekTo(index, 0); it.play() } }
-    fun toggleShuffle() { controller?.let { it.shuffleModeEnabled = !it.shuffleModeEnabled } }
+    /** Off → shuffle → smart shuffle → off, as on the web. */
+    fun toggleShuffle() {
+        val s = _state.value
+        setShuffleMode(when { !s.shuffle -> ShuffleMode.ON; !s.smart -> ShuffleMode.SMART; else -> ShuffleMode.OFF }, button = true)
+    }
+
+    /** Off, shuffle or smart shuffle, by the service (it also tells the device being controlled). */
+    private fun setShuffleMode(mode: ShuffleMode, button: Boolean = false) {
+        val c = controller ?: return
+        val cmd = androidx.media3.session.SessionCommand(SHUFFLE_MODE_COMMAND, android.os.Bundle.EMPTY)
+        if (!c.isSessionCommandAvailable(cmd)) { c.shuffleModeEnabled = mode != ShuffleMode.OFF; return }
+        c.sendCustomCommand(cmd, android.os.Bundle().apply { putInt("mode", mode.ordinal); putBoolean("button", button) })
+    }
+
+    /** Keep a smart shuffle suggestion: it becomes an ordinary song in the queue. */
+    fun keepSuggestion(index: Int) {
+        val c = controller ?: return
+        val src = source() ?: return
+        if (index !in 0 until c.mediaItemCount) return
+        val item = c.getMediaItemAt(index)
+        val t = item.track()?.takeIf { it.smart } ?: return
+        c.replaceMediaItem(index, t.copy(smart = false).toControllerItem(src, item.playContext()))
+    }
     fun cycleRepeat() { controller?.let { it.repeatMode = when (it.repeatMode) { Player.REPEAT_MODE_OFF -> Player.REPEAT_MODE_ALL; Player.REPEAT_MODE_ALL -> Player.REPEAT_MODE_ONE; else -> Player.REPEAT_MODE_OFF } } }
 
     fun release() {

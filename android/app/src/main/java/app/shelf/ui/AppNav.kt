@@ -628,7 +628,7 @@ fun AppNav(container: AppContainer, signedOut: SignedOutHandler, player: PlayerC
             val snap = if (!u.remote && playing.queue.isNotEmpty()) app.shelf.connect.Snapshot(playing.queue, playing.index.coerceAtLeast(0),
                 playing.positionMs / 1000.0, playing.playing, playing.shuffle,
                 when (playing.repeat) { androidx.media3.common.Player.REPEAT_MODE_ALL -> "all"; androidx.media3.common.Player.REPEAT_MODE_ONE -> "one"; else -> "off" },
-                playing.context?.let { app.shelf.connect.WebContext(it.label, app.shelf.connect.webHref(it.route)) }) else null
+                playing.context?.let { app.shelf.connect.WebContext(it.label, app.shelf.connect.webHref(it.route)) }, playing.smart) else null
             container.connect.send(app.shelf.connect.transferMessage(id, snap))
         }
     }, onDismiss = { devicesOpen = false })
