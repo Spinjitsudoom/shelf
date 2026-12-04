@@ -216,6 +216,10 @@ class PlaybackService : MediaLibraryService() {
         setMediaNotificationProvider(DefaultMediaNotificationProvider.Builder(this).build().apply { setSmallIcon(R.drawable.ic_stat) })
         restore(play = false)
         startConnect()
+        // The heart beside the notification's buttons follows the song and Favourites (liked here, in the app or elsewhere).
+        val likes = app.container.likes
+        scope.launch { likes.ids.collect { showLike() } }
+        if (likes.ids.value.isEmpty()) scope.launch { likes.refresh() } // started without the app (Bluetooth, the car)
         level(player.currentMediaItem)
         scope.launch { app.container.settings.settings.collect { s -> level(player.currentMediaItem); applySound(s); app.container.connect.rename(s.deviceName) } }
         startSleepTimer()
@@ -232,19 +236,38 @@ class PlaybackService : MediaLibraryService() {
         remote = RemotePlayer(mainLooper, connect, { api })
         bridge = ConnectBridge(connect, { decks.current }, ::playableItem,
             onVolume = { level(player.currentMediaItem) },
-            onMode = { isRemote -> session.player = if (isRemote) remote else player; pushWidget(); publishShuffle() },
+            onMode = { isRemote -> session.player = if (isRemote) remote else player; pushWidget(); publishShuffle(); showLike() },
             privateSession = { app.container.settings.settings.value.privateSession },
             newQueue = shuffle::newQueue, original = { shuffle.original }, smart = { shuffle.smart },
             cycleShuffle = { p -> setShuffleMode(shuffle.mode(p).next) })
         decks.addListener(bridge)
         val widget = object : Player.Listener {
-            override fun onEvents(p: Player, events: Player.Events) { if (p === session.player) pushWidget() }
+            override fun onEvents(p: Player, events: Player.Events) { if (p === session.player) { pushWidget(); showLike() } }
         }
         decks.addListener(widget)
         remote.addListener(widget)
         connect.listener = bridge
         connect.start()
         scope.launch { connect.ui.collect { remote.refresh(); bridge.onUi(it); if (session.player === remote) publishShuffle() } }
+    }
+
+    private var likeShown: Pair<Int?, Boolean>? = null
+
+    /** The heart for what's playing (here, or on the device being controlled), when it changed. */
+    private fun showLike() {
+        if (!::session.isInitialized) return
+        val t = session.player.currentMediaItem?.track()
+        val liked = t != null && t.id in app.container.likes.ids.value
+        val key = t?.takeIf { !it.isEpisode }?.id to liked
+        if (key == likeShown) return
+        likeShown = key
+        session.setMediaButtonPreferences(likeButtons(t, liked))
+    }
+
+    /** The heart was pressed: the song playing goes in or out of Favourites. */
+    private fun toggleLike() {
+        val t = session.player.currentMediaItem?.track()?.takeIf { !it.isEpisode } ?: return
+        app.container.likes.toggle(t.id) { msg -> android.widget.Toast.makeText(this, msg, android.widget.Toast.LENGTH_SHORT).show() }
     }
 
     private var widgetArtFor: String? = null
@@ -552,10 +575,12 @@ class PlaybackService : MediaLibraryService() {
         /** This app's own screens may also set the shuffle mode (off, shuffle, smart shuffle). */
         override fun onConnect(session: MediaSession, controller: MediaSession.ControllerInfo): MediaSession.ConnectionResult {
             val base = super.onConnect(session, controller)
-            if (!base.isAccepted || controller.packageName != packageName) return base
+            if (!base.isAccepted) return base
+            // Everyone (the notification, the system's controls, the car) may press the heart.
+            val commands = base.availableSessionCommands.buildUpon().add(likeCommand)
+            if (controller.packageName == packageName) commands.add(androidx.media3.session.SessionCommand(SHUFFLE_MODE_COMMAND, android.os.Bundle.EMPTY))
             return MediaSession.ConnectionResult.AcceptedResultBuilder(session)
-                .setAvailableSessionCommands(base.availableSessionCommands.buildUpon()
-                    .add(androidx.media3.session.SessionCommand(SHUFFLE_MODE_COMMAND, android.os.Bundle.EMPTY)).build())
+                .setAvailableSessionCommands(commands.build())
                 .setAvailablePlayerCommands(base.availablePlayerCommands)
                 .build()
         }
@@ -563,6 +588,10 @@ class PlaybackService : MediaLibraryService() {
         override fun onCustomCommand(session: MediaSession, controller: MediaSession.ControllerInfo,
                                      customCommand: androidx.media3.session.SessionCommand, args: android.os.Bundle):
             ListenableFuture<androidx.media3.session.SessionResult> {
+            if (customCommand.customAction == LIKE_COMMAND) {
+                toggleLike()
+                return Futures.immediateFuture(androidx.media3.session.SessionResult(androidx.media3.session.SessionResult.RESULT_SUCCESS))
+            }
             val mode = ShuffleMode.entries.getOrNull(args.getInt("mode", -1))
             if (customCommand.customAction != SHUFFLE_MODE_COMMAND || mode == null) return super.onCustomCommand(session, controller, customCommand, args)
             setShuffleMode(mode, fromButton = args.getBoolean("button"))

@@ -22,6 +22,8 @@
 
 **Shuffle on Android works as on the computer.** Turning shuffle on now shuffles the queue itself, with the song that's playing first, so the queue you see is the order the songs play in, and you can drag songs around in it while shuffled. Turning it off puts the order back (songs you added meanwhile go after). Before, Android kept a hidden order of its own, and could stop after a song or two. A Shuffle button on an album or playlist turns shuffle on and keeps the album's order for when you turn it off, and tapping a song plays from there in order, as on the computer. Android also gets **Smart shuffle**: tap shuffle a second time and a song that fits is mixed in after every three, marked with a sparkle in the queue, with a check to keep one. A third tap turns shuffle off and takes the suggestions you didn't play out again. It works over Connect too, both ways.
 
+**A heart in Android's notification.** The music notification (and the lock screen, Android's media controls and the car) now has a heart for the song playing: tap it to add the song to Favourites, or take it out. It fills in for a song that's already there, and it works for music playing on another device you're controlling too. Podcast episodes don't get one.
+
 **Android keeps a listen it couldn't send.** If sending a listen failed because of a network or server problem (some mobile networks put plain-http requests through a proxy), the app now keeps it with the time you played it and sends it later. Only a song the server no longer has drops it. The app's log says why a listen wasn't sent.
 
 ## Shelf 2.1.2: plugins ask first, and their pages are sealed
