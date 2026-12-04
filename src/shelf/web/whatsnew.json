@@ -1,5 +1,25 @@
 [
   {
+    "version": "2.1.3",
+    "date": "2026-12-04",
+    "new": [
+      {"title": "Game controller support", "text": "Press a button on a controller and Shelf switches to console mode: bigger, simpler, with a short menu on the left and a Now Playing laid out for a TV. The stick moves, A picks, B goes back, and a keyboard pops up for search. Touch the mouse and it goes back. Settings are under the cog at the bottom of the menu."},
+      {"title": "Private sessions still count for you", "text": "What you play in a private session now goes into your own history, Home, mixes and stats. Other people and plugins still don’t see it, and it isn’t scrobbled."},
+      {"title": "Album versions first", "text": "Autoplay, radio and your mixes now play the album version of a song and keep live, demo and remix versions back, unless you chose one of those yourself. Autoplay also stays close to the songs you started with instead of drifting into another genre."},
+      {"title": "Shuffle on Android, like on the computer", "text": "Shuffle now shuffles the queue itself, so what you see is what plays next, and you can drag songs while shuffled. Tap it again for Smart shuffle, which mixes in songs that fit, marked with a sparkle."},
+      {"title": "A heart in the notification", "text": "On Android, the music notification and the lock screen now have a heart: tap it to add the song playing to Favourites."}
+    ],
+    "fixed": [
+      "Shelf no longer suddenly shows Home (or the albums grid) while the address says you’re on Settings or another page.",
+      "Songs played on your phone over mobile data now count: a listen that couldn’t be sent is kept and sent later, on Android and in the browser, instead of being lost.",
+      "Android’s Private session setting now says plainly what it does.",
+      "Shuffle on Android no longer stops after a song or two, and you can change the order of the queue while shuffled.",
+      "Autoplay, radio and mixes no longer play two versions of the same song, or one that’s already queued.",
+      "New releases on Home and artist pages no longer say “Requested” when you haven’t asked for them.",
+      "In a private session, plugin pages and panels no longer see what you’re playing."
+    ]
+  },
+  {
     "version": "2.1.2",
     "date": "2026-12-02",
     "new": [

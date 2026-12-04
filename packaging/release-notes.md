@@ -1,4 +1,4 @@
-## Unreleased: use Shelf with a game controller
+## Shelf 2.1.3: use Shelf with a game controller
 
 **Plug in a controller and Shelf turns into console mode.** Press any button and the app changes for the couch: bigger text and covers, a short menu down the left (Home, Albums, Artists, Search, Playlists, Podcasts and a Controller page), and a full-screen Now Playing laid out sideways so the cover and the buttons both fit on a TV. Touch the mouse, tap the screen or press a key and it goes back to the normal layout. It only switches on in a window wider than a phone, and it keeps the page you were on. Pages made for a desk (Admin, the plugin store, Requests, your stats and the full Settings) aren't offered in console mode; they're a mouse click away.
 
@@ -23,6 +23,8 @@
 **Shuffle on Android works as on the computer.** Turning shuffle on now shuffles the queue itself, with the song that's playing first, so the queue you see is the order the songs play in, and you can drag songs around in it while shuffled. Turning it off puts the order back (songs you added meanwhile go after). Before, Android kept a hidden order of its own, and could stop after a song or two. A Shuffle button on an album or playlist turns shuffle on and keeps the album's order for when you turn it off, and tapping a song plays from there in order, as on the computer. Android also gets **Smart shuffle**: tap shuffle a second time and a song that fits is mixed in after every three, marked with a sparkle in the queue, with a check to keep one. A third tap turns shuffle off and takes the suggestions you didn't play out again. It works over Connect too, both ways.
 
 **A heart in Android's notification.** The music notification (and the lock screen, Android's media controls and the car) now has a heart for the song playing: tap it to add the song to Favourites, or take it out. It fills in for a song that's already there, and it works for music playing on another device you're controlling too. Podcast episodes don't get one.
+
+**Smaller fixes.** New releases on Home and artist pages no longer say "Requested" when you haven't asked for them. Android's Private session setting now says plainly what it does.
 
 **Android keeps a listen it couldn't send.** If sending a listen failed because of a network or server problem (some mobile networks put plain-http requests through a proxy), the app now keeps it with the time you played it and sends it later. Only a song the server no longer has drops it. The app's log says why a listen wasn't sent.
 
