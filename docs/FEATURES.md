@@ -255,6 +255,11 @@ Redmi 9.
   were checked on the Redmi on 2026-11-12.)
 - **Waiting on the owner:** Last.fm API key and secret; whether AcoustID auto-tagging is wanted
   and how far it may go; whether admins should be told when a request comes in.
+- **Unreleased (on main, 2026-12-04): controllers in the Linux Flatpak.** The Flatpak saw no
+  controller: it had only `--device=dri`, and Chromium finds gamepads through udev's data. It now
+  has `--device=all` (Ubuntu's Flatpak in the release job is older than 1.15.6, which added
+  `input`) and `--filesystem=/run/udev:ro`. Tried on the owner's PC (DualSense) with the same
+  as an override. The .deb and other players need nothing.
 - **2.1.3 (released 2026-12-04): controller support and console mode** (spec
   `docs/superpowers/specs/2026-12-02-controller-support-design.md`, incl. "Additions after the first
   build"; plan `docs/superpowers/plans/2026-12-02-controller-support.md`, incl. "Round 2"). Web, desktop

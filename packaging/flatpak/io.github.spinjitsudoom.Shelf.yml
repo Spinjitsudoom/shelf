@@ -17,7 +17,10 @@ finish-args:
   - --socket=wayland
   - --socket=fallback-x11
   - --socket=pulseaudio      # playing music
-  - --device=dri             # drawing with the graphics card
+  # The graphics card, and game controllers (/dev/input). "all" rather than "input": the
+  # release builds with Ubuntu's Flatpak, older than 1.15.6, which doesn't know "input".
+  - --device=all
+  - --filesystem=/run/udev:ro  # which input devices are controllers (Chromium finds them by it)
   - --talk-name=org.freedesktop.Notifications
   - --own-name=org.mpris.MediaPlayer2.chromium.*  # the desktop's player controls
   - --talk-name=org.freedesktop.Flatpak  # to install its own updates (flatpak-spawn --host)
