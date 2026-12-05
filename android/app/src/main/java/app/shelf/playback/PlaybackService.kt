@@ -573,17 +573,8 @@ class PlaybackService : MediaLibraryService() {
 
     private inner class Callback : MediaLibrarySession.Callback {
         /** This app's own screens may also set the shuffle mode (off, shuffle, smart shuffle). */
-        override fun onConnect(session: MediaSession, controller: MediaSession.ControllerInfo): MediaSession.ConnectionResult {
-            val base = super.onConnect(session, controller)
-            if (!base.isAccepted) return base
-            // Everyone (the notification, the system's controls, the car) may press the heart.
-            val commands = base.availableSessionCommands.buildUpon().add(likeCommand)
-            if (controller.packageName == packageName) commands.add(androidx.media3.session.SessionCommand(SHUFFLE_MODE_COMMAND, android.os.Bundle.EMPTY))
-            return MediaSession.ConnectionResult.AcceptedResultBuilder(session)
-                .setAvailableSessionCommands(commands.build())
-                .setAvailablePlayerCommands(base.availablePlayerCommands)
-                .build()
-        }
+        override fun onConnect(session: MediaSession, controller: MediaSession.ControllerInfo): MediaSession.ConnectionResult =
+            acceptController(session, own = controller.packageName == packageName)
 
         override fun onCustomCommand(session: MediaSession, controller: MediaSession.ControllerInfo,
                                      customCommand: androidx.media3.session.SessionCommand, args: android.os.Bundle):
