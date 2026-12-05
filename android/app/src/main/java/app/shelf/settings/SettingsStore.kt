@@ -25,6 +25,7 @@ data class Settings(
     val autoplay: Boolean = true,          // similar songs when the queue runs out
     val privateSession: Boolean = false,   // this phone's listening kept out of friend activity
     val spinDisc: Boolean = true,
+    val spinAnyway: Boolean = false,       // the disc turns even when the phone asks for less motion (animations off)
     val visualizer: Boolean = true,        // the ring of bars around the disc on Now Playing
     val deviceName: String = "",           // empty: the phone's own name
     val downloadQuality: String = "original",

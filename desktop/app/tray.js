@@ -72,6 +72,7 @@ function setOpenAtLogin(on) {
 function create({ getWindow, show, quit, readSettings, writeSettings, command }) {
   const settings = () => ({ ...DEFAULTS, ...readSettings().app, openAtLogin: getOpenAtLogin() });
   let now = null; // what's playing, from the web app: { title, artist, playing }
+  let update = null; // a downloaded update: { version, install }
   let tray = null;
 
   const set = (key, value) => {
@@ -105,6 +106,7 @@ function create({ getWindow, show, quit, readSettings, writeSettings, command })
       { label: "Previous", enabled: !!now, click: () => command("prev") },
       { type: "separator" },
       { label: "Show Shelf", click: show },
+      ...(update ? [{ label: `Restart to update to Shelf ${update.version}`, click: update.install }] : []),
       { type: "separator" },
       { label: "Open after signing in to the computer", submenu: [start("Minimised", "minimized"), start("Yes", "yes"), start("No", "no")] },
       toggle("Close button minimises to the tray", "closeToTray"),
@@ -143,6 +145,8 @@ function create({ getWindow, show, quit, readSettings, writeSettings, command })
     /** Whether there's a tray to hide in (some Linux desktops have none). */
     get available() { return !!tray; },
     nowPlaying(state) { now = state; refresh(); },
+    /** A downloaded update: the menu offers to restart into it. */
+    updateReady(version, install) { update = { version, install }; refresh(); },
   };
 }
 

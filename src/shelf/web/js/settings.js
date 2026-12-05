@@ -72,6 +72,7 @@ const DEFAULTS = {
   balance: 0,
   privateSession: false,
   spinDisc: true,
+  spinAnyway: false, // the disc turns even when the device asks for less motion
   shelfFormat: "cd", // "cd": jewel cases and a CD; "vinyl": record sleeves and an LP
   deviceName: "", // empty: named after the browser, e.g. "Firefox on Linux"
   downloadQuality: "veryhigh",

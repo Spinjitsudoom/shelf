@@ -255,6 +255,20 @@ Redmi 9.
   were checked on the Redmi on 2026-11-12.)
 - **Waiting on the owner:** Last.fm API key and secret; whether AcoustID auto-tagging is wanted
   and how far it may go; whether admins should be told when a request comes in.
+- **Unreleased (on main, 2026-12-05): Spin anyway.** Owner: at work the disc never turned, with
+  Spinning disc on. The stylesheet stops it when the device asks for less motion (Windows with
+  Animation effects off). Display now shows "Spin anyway" (`spinAnyway`, body `spin-anyway`) on
+  such a device only; Spinning disc off still wins. Android the same when animations are off
+  (`Settings.spinAnyway`; Disc.kt turns by the frame clock, which the animation scale doesn't
+  stop). `tests/browser/spin_check.py`.
+- **Unreleased (on main, 2026-12-05): updates reach a page left open.** Owner: the desktop app
+  "updated" but nothing new showed. Two causes: closing the window hides it in the tray, so the
+  downloaded installer (which runs on quit) never ran; and the page kept the app it loaded days
+  before, while new features come from the server. Desktop: the update notification (click) and
+  the tray's "Restart to update to Shelf X" call `quitAndInstall` (updater.js `onReady`,
+  `beforeInstall` lets the window close). Web: `freshness.js` asks `/api/ping` (on reconnect, back
+  in view, a pause, every 10 min) and reloads once the server's version differs, with nothing
+  playing here and the page untouched for 2 minutes (`tests/js/freshness.test.mjs`).
 - **Unreleased (on main, 2026-12-04): controllers in the Linux Flatpak.** The Flatpak saw no
   controller: it had only `--device=dri`, and Chromium finds gamepads through udev's data. It now
   has `--device=all` (Ubuntu's Flatpak in the release job is older than 1.15.6, which added

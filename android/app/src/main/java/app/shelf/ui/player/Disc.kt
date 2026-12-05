@@ -52,7 +52,7 @@ import coil3.compose.AsyncImage
  * on its label, as on the web app.
  */
 @Composable
-private fun reduceMotion() = Settings.Global.getFloat(LocalContext.current.contentResolver, Settings.Global.ANIMATOR_DURATION_SCALE, 1f) == 0f
+internal fun reduceMotion() = Settings.Global.getFloat(LocalContext.current.contentResolver, Settings.Global.ANIMATOR_DURATION_SCALE, 1f) == 0f
 
 /**
  * Now Playing's cover: the case (or sleeve) with its disc. A CD sits half out to the right. A
@@ -123,10 +123,23 @@ fun Disc(labelUrl: String?, spinning: Boolean, modifier: Modifier = Modifier, la
     val reduceMotion = reduceMotion()
     val turn = if (vinyl) 1800 else 7000 // a record turns at 33⅓ a minute; a CD, slowly enough to see
     val spin = LocalSettings.current.spinDisc
-    val angle by if (spinning && spin && !reduceMotion) rememberInfiniteTransition(label = "disc")
+    val turns = spinning && spin && (!reduceMotion || LocalSettings.current.spinAnyway)
+    val angle by if (turns && !reduceMotion) rememberInfiniteTransition(label = "disc")
         .animateFloat(0f, 360f, infiniteRepeatable(tween(turn, easing = LinearEasing), RepeatMode.Restart), label = "spin")
+    else if (turns) turning(turn) // Spin anyway: Compose's animations stand still with animations off, frames don't
     else remember { mutableFloatStateOf(0f) }
     if (vinyl) Record(labelUrl, labelColor, angle, modifier) else Cd(angle, modifier)
+}
+
+/** An angle that goes round once every [period] ms, by the frame clock (which the phone's animation scale doesn't touch). */
+@Composable
+private fun turning(period: Int): androidx.compose.runtime.State<Float> {
+    val angle = remember { mutableFloatStateOf(0f) }
+    androidx.compose.runtime.LaunchedEffect(period) {
+        val start = androidx.compose.runtime.withFrameNanos { it }
+        while (true) androidx.compose.runtime.withFrameNanos { now -> angle.floatValue = ((now - start) / 1_000_000f / period * 360f) % 360f }
+    }
+    return angle
 }
 
 @Composable

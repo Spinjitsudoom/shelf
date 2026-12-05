@@ -1725,6 +1725,13 @@ body.no-spin .disc-face { animation: none; }
   *, *::before, *::after { animation-duration: .001s !important; transition-duration: .001s !important; }
   .disc-face { animation: none !important; }
   .eq i { animation: none; height: 60%; }
+  /* Display → Spin anyway: the person wants the disc to turn all the same */
+  body.spin-anyway:not(.no-spin) .disc-face {
+    animation-name: spin !important; animation-duration: 7s !important; animation-timing-function: linear !important;
+    animation-iteration-count: infinite !important; animation-play-state: paused !important;
+  }
+  body.spin-anyway.vinyl:not(.no-spin) .disc-face { animation-duration: 1.8s !important; }
+  body.spin-anyway:not(.no-spin) .deck[data-playing="true"] .disc-face { animation-play-state: running !important; }
 }
 
 /* ---------- liked songs ---------- */

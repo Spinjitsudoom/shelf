@@ -1,8 +1,10 @@
 // Keeping the desktop player up to date, in the background.
 //
 // Every six hours (and shortly after starting) it looks at Shelf's latest GitHub release.
-// - Windows installer and .deb: electron-updater downloads the new version quietly and installs
-//   it when Shelf is closed (the .deb asks for your password then, as installing a package does).
+// - Windows installer and .deb: electron-updater downloads the new version quietly. Closing the
+//   window only hides Shelf in the tray, so the notification (click it) and the tray menu offer to
+//   restart into it now; otherwise it installs when Shelf quits (the .deb asks for your password
+//   then, as installing a package does).
 // - Flatpak: the app can't replace itself from inside its sandbox, so it downloads the new
 //   bundle and asks Flatpak on the computer to install it (flatpak-spawn --host). The new
 //   version starts the next time Shelf is opened.
@@ -29,24 +31,32 @@ function notify(title, body, onClick) {
   n.show();
 }
 
-function start() {
+/** `onReady(version, install)`: a downloaded update is waiting (Windows, .deb); `install()` restarts into it. */
+function start({ onReady = () => {}, beforeInstall = () => {} } = {}) {
   if (!app.isPackaged || process.env.SHELF_NO_UPDATES) return;
-  const check = process.platform === "darwin" ? macCheck : FLATPAK ? flatpakCheck : nativeCheck();
+  const check = process.platform === "darwin" ? macCheck : FLATPAK ? flatpakCheck : nativeCheck(onReady, beforeInstall);
   setTimeout(check, 15_000);
   setInterval(check, CHECK_MS);
 }
 
 /** Windows (NSIS) and .deb: electron-updater, from the release's latest*.yml. */
-function nativeCheck() {
+function nativeCheck(onReady, beforeInstall) {
   const { autoUpdater } = require("electron-updater");
   autoUpdater.autoDownload = true;
   autoUpdater.autoInstallOnAppQuit = true;
   autoUpdater.logger = null;
   let told = "";
+  // Restarts into the new version: the window must really close, not hide in the tray.
+  const install = () => {
+    beforeInstall();
+    setImmediate(() => autoUpdater.quitAndInstall(true, true)); // quietly, then open Shelf again
+  };
+  autoUpdater.on("before-quit-for-update", beforeInstall);
   autoUpdater.on("update-downloaded", (info) => {
     if (told === info.version) return;
     told = info.version;
-    notify(`Shelf ${info.version} is ready`, "It installs when you close Shelf.");
+    onReady(info.version, install);
+    notify(`Shelf ${info.version} is ready`, "Click to restart Shelf and update now. Or use the tray menu, or quit Shelf, later.", install);
   });
   autoUpdater.on("error", (e) => console.warn("Update check failed:", e?.message || e));
   return () => autoUpdater.checkForUpdates().catch(() => {});

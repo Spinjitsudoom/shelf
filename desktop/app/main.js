@@ -268,7 +268,10 @@ if (!app.requestSingleInstanceLock()) {
       readSettings, writeSettings, command,
     });
     createWindow();
-    updater.start();
+    updater.start({
+      onReady: (version, install) => tray?.updateReady(version, install),
+      beforeInstall: () => { quitting = true; },
+    });
   });
   app.on("before-quit", () => { quitting = true; });
   // Mac: clicking the Dock icon brings the window back.

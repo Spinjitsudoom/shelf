@@ -19,6 +19,7 @@ import { nativeApp as android, currentServer, nativeChangeServer, switchServer }
 import { manageLinks, shareLink } from "./sharelinks.js";
 import { manageKeys } from "./apikeys.js";
 import { maybeShowWhatsNew, showWhatsNew } from "./whatsnew.js";
+import { watchServerVersion } from "./freshness.js";
 import { clearNative, mountNative } from "./native.js";
 import { mountSearchDrop } from "./searchdrop.js";
 import { applyPluginTheme, clearPluginEntries, fillSidebars, mountScreenPanels, pluginMenuItems, pluginPageView, pluginScreenOpened, refreshPluginActions, startPluginTheme, storeView } from "./plugins.js";
@@ -73,10 +74,11 @@ let pluginTimer = null; // checks for plugin menu entries now and then
 
 const applyDisplay = () => {
   document.body.classList.toggle("no-spin", !settings.get("spinDisc"));
+  document.body.classList.toggle("spin-anyway", !!settings.get("spinAnyway"));
   document.body.classList.toggle("vinyl", settings.get("shelfFormat") === "vinyl");
 };
 applyDisplay();
-settings.onChange((patch) => { if ("spinDisc" in patch || "shelfFormat" in patch) applyDisplay(); });
+settings.onChange((patch) => { if ("spinDisc" in patch || "spinAnyway" in patch || "shelfFormat" in patch) applyDisplay(); });
 
 // ---------- routing ----------
 
@@ -2254,7 +2256,14 @@ async function showApp() {
   firstRender = false;
   if (!isOffline) cameOnline().catch(() => {});
   if (!isOffline) maybeShowWhatsNew({ version: session.version, admin: !!session.user?.admin });
+  // The server updated while this page stayed open: load its new app when nothing plays here.
+  if (!isOffline && !serverWatch) {
+    serverWatch = watchServerVersion({ version: session.version, playing: () => local.playing || !!video?.active });
+    player.addEventListener("devices", () => serverWatch.check()); // the connection came back (a restart, for one)
+    player.addEventListener("state", () => serverWatch.check());
+  }
 }
+let serverWatch = null;
 
 setUnauthorizedHandler(() => showLogin());
 

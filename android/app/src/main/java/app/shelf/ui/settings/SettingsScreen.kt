@@ -132,6 +132,10 @@ fun SettingsScreen(container: AppContainer, appVersion: String, onChangeServer: 
         }
         item { Segmented("Shelf", s.format, listOf("cd" to "CDs", "vinyl" to "Vinyl")) { v -> set { it.copy(format = v) } } }
         item { Toggle("Spin the disc", "The CD or record turns on Now Playing while the music plays.", s.spinDisc) { v -> set { it.copy(spinDisc = v) } } }
+        item {
+            if (s.spinDisc && app.shelf.ui.player.reduceMotion()) Toggle("Spin anyway",
+                "This phone has animations turned off, so the disc stays still. Turn this on to let it turn anyway.", s.spinAnyway) { v -> set { it.copy(spinAnyway = v) } }
+        }
         item { Section("This device") }
         item { DeviceName(s.deviceName) { v -> set { it.copy(deviceName = v) } } }
         item { Section("Plugins") }

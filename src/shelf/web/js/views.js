@@ -1308,7 +1308,10 @@ export async function settingsView(el, player, { user, version }) {
       <div id="plugin-theme-row"></div>
       ${row("Format", "Your shelf as CDs in jewel cases, or as records in their sleeves.",
         seg("shelfFormat", [["cd", "CD"], ["vinyl", "Vinyl"]], "Format"))}
-      ${row("Spinning disc", "The CD (or record) turns on Now Playing while music plays.", sw("spinDisc", "Spinning disc"))}`, { scope: DEVICE })}
+      ${row("Spinning disc", "The CD (or record) turns on Now Playing while music plays.", sw("spinDisc", "Spinning disc"))}
+      ${matchMedia("(prefers-reduced-motion: reduce)").matches ? row("Spin anyway",
+        "This device asks for less motion (on Windows, Animation effects is off), so the disc stays still. Turn this on to let it turn anyway.",
+        sw("spinAnyway", "Spin anyway"), 'data-requires="spinDisc"') : ""}`, { scope: DEVICE })}
 
     ${group("device", "This device", `
       ${row("Device name", "How this device appears when you pick where to play from another one.",
