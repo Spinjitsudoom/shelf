@@ -255,6 +255,20 @@ Redmi 9.
   were checked on the Redmi on 2026-11-12.)
 - **Waiting on the owner:** Last.fm API key and secret; whether AcoustID auto-tagging is wanted
   and how far it may go; whether admins should be told when a request comes in.
+- **Unreleased (on main, 2026-12-05): Server speed (Admin).** Owner asked for optimizations;
+  most requests answered in ~2 ms on the Windows server, but three froze 0.4–1.8 s, even trivial
+  ones: something holding up the event loop. `pauses.py` ticks on the loop every 50 ms; a watcher
+  thread notices when it's 0.3 s late and records the loop's stack and what other threads were
+  busy with (`sys._current_frames`). Requests over 1 s are listed too (the `timed` middleware).
+  `GET /api/admin/pauses`; Admin → Server speed lists them, with "Copy details" (a dialog to
+  copy by hand on plain http). In memory, the last 30 since start. Android's Admin is this page.
+  Next: read what the owner's server records, then fix the cause. `tests/test_pauses.py`.
+- **Unreleased (on main, 2026-12-05): text travels compressed.** Nothing was gzipped: the app is
+  970 KB (288 KB gzipped) and the JSON lists likewise. `compress.py` (outermost middleware)
+  gzips only what's known to be text (text/*, JSON, JS, SVG, +json/+xml), level 6, bodies over
+  128 KB off the loop; never a Range request, a 206, HEAD, event streams, or anything already
+  encoded, so songs and seeking are untouched. ETags turn weak when packed (StaticFiles still
+  answers 304). `tests/test_compress.py`.
 - **Unreleased (on main, 2026-12-05): Spin anyway.** Owner: at work the disc never turned, with
   Spinning disc on. The stylesheet stops it when the device asks for less motion (Windows with
   Animation effects off). Display now shows "Spin anyway" (`spinAnyway`, body `spin-anyway`) on

@@ -18,6 +18,7 @@ const ADMIN_GROUPS = [
   ["services", "Services"],
   ["storage", "Storage and backups"],
   ["plugins", "Plugins"],
+  ["speed", "Server speed"],
   ["updates", "Updates"],
 ];
 
@@ -195,6 +196,39 @@ function healthHtml(r) {
         <p class="health-note">${note}</p>
         <ul class="health-list">${items}${more(k, r[k].length)}</ul>
       </details>`).join("") : `<p class="people-note">All clear: every album has a cover, no gaps, no doubles, and every file reads.</p>`}`;
+}
+
+/** The pauses as text, to copy and send to whoever looks after Shelf. */
+function pausesText(p) {
+  const when = (ts) => new Date(ts * 1000).toLocaleString();
+  return [
+    `Shelf server pauses since ${when(p.since)}`,
+    ...p.pauses.map((x) => [`\n${when(x.at)}: stopped for ${x.seconds} s`, ...x.stack.map((l) => `  ${l}`),
+      ...x.others.map((o) => `  meanwhile ${o.thread}: ${o.where}${o.innermost !== o.where ? ` (${o.innermost})` : ""}`)].join("\n")),
+    ...(p.slow.length ? ["\nSlow requests", ...p.slow.map((r) => `${when(r.at)}: ${r.method} ${r.path} took ${r.seconds} s`)] : []),
+  ].join("\n");
+}
+
+/** Server speed: moments the server stopped answering, and slow requests (pauses.py). */
+function speedHtml(p) {
+  if (!p) return `<p class="people-note">Loading…</p>`;
+  const since = ago(p.since);
+  if (!p.pauses.length && !p.slow.length) {
+    return `<p class="people-note">No pauses since the server started (${esc(since)}). If the server ever stops answering for ${p.after} s or more, it’s listed here with what it was doing.</p>`;
+  }
+  const pause = (x, i) => `
+    <details class="health" data-kind="pause-${i}">
+      <summary><span class="health-count">${x.seconds} s</span><span class="health-title">${esc(ago(x.at))}</span><span class="health-by">${esc(x.where || "somewhere Shelf couldn’t see")}</span></summary>
+      <pre class="pause-stack">${esc(x.stack.join("\n"))}${x.others.length ? `\n\nMeanwhile:\n${esc(x.others.map((o) => `${o.thread}: ${o.where}`).join("\n"))}` : ""}</pre>
+    </details>`;
+  return `
+    <div class="people-head people-intro">
+      <p class="people-note">Times since the server started (${esc(since)}) that it stopped answering for ${p.after} s or more, and what it was doing. Everything waits during one, so they’re worth sending to whoever looks after Shelf.</p>
+      <button class="btn" type="button" data-admin="pauses-copy">Copy details</button>
+    </div>
+    ${p.pauses.map(pause).join("")}
+    ${p.slow.length ? `<h3 class="row-title-plain">Slow requests</h3><ul class="health-list">${p.slow.map((r) =>
+      `<li><b>${r.seconds} s</b> <span class="health-path">${esc(r.method)} ${esc(r.path)}</span> <span class="health-by">${esc(ago(r.at))}</span></li>`).join("")}</ul>` : ""}`;
 }
 
 /** Pick a cover for an album from what MusicBrainz has. */
@@ -379,6 +413,8 @@ function page(o, dirs, me) {
 
     ${group("plugins", "Plugins", `<div id="plugins-slot"></div>`)}
 
+    ${group("speed", "Server speed", `<div id="speed-slot"></div>`)}
+
     ${group("updates", "Updates", `
       ${row(`Shelf server ${esc(o.version)}`, o.update?.available ? `Shelf ${esc(o.update.latest)} is out: see Overview to update.`
         : o.update?.checkedAt ? `Up to date, checked ${esc(ago(o.update.checkedAt))}.` : "Shelf checks GitHub for a new version every few hours.",
@@ -421,6 +457,19 @@ export async function adminView(el, session, { dialog }) {
   const hooksBox = document.createElement("section");
   hooksBox.className = "hooks-box";
   mountWebhooks(hooksBox);
+  // Server speed: kept across redraws (an open pause stays open), loaded with the numbers.
+  const speedBox = document.createElement("section");
+  speedBox.className = "speed-box";
+  let pausesNow = null;
+  const drawSpeed = (p) => {
+    const open = [...speedBox.querySelectorAll("details[open]")].map((d) => d.dataset.kind);
+    pausesNow = p;
+    speedBox.innerHTML = speedHtml(p);
+    for (const k of open) speedBox.querySelector(`details[data-kind="${k}"]`)?.setAttribute("open", "");
+  };
+  const loadSpeed = () => api.adminPauses().then(drawSpeed).catch(() => {});
+  drawSpeed(null);
+  loadSpeed();
   // The menu and search are drawn once; the groups are redrawn as the numbers change.
   el.innerHTML = shell("Admin", ADMIN_GROUPS, { cls: "admin" });
   const nav = wire(el, el);
@@ -436,6 +485,7 @@ export async function adminView(el, session, { dialog }) {
     el.querySelector("#secure-slot")?.replaceWith(secureBox);
     el.querySelector("#hooks-slot")?.replaceWith(hooksBox);
     el.querySelector("#plugins-slot")?.replaceWith(pluginsBox);
+    el.querySelector("#speed-slot")?.replaceWith(speedBox);
     nav.apply();
     el.scrollTop = top;
     shown = html;
@@ -446,6 +496,7 @@ export async function adminView(el, session, { dialog }) {
     try {
       [o, dirs] = await Promise.all([api.adminOverview(), api.folders().catch(() => dirs)]);
       draw();
+      loadSpeed();
     } catch { /* offline for a moment: try again next time */ }
   };
   // Keep the numbers live, but don't redraw under an open menu or dialog.
@@ -897,6 +948,22 @@ export async function adminView(el, session, { dialog }) {
     const b = e.target.closest("[data-admin]");
     if (!b || !el.contains(b)) return;
     if (b.dataset.admin === "upload") uploadDialog();
+    if (b.dataset.admin === "pauses-copy" && pausesNow) {
+      const text = pausesText(pausesNow);
+      Promise.resolve(navigator.clipboard?.writeText(text) ?? Promise.reject())
+        .then(() => toast("Copied"), () => {
+          // No clipboard (plain http): show the text to copy by hand.
+          const d = document.createElement("dialog");
+          d.className = "dialog";
+          d.innerHTML = `<form method="dialog"><h2>Server pauses</h2><textarea class="pause-copy" readonly rows="12"></textarea>
+            <div class="dialog-actions"><button class="btn btn-primary" value="ok">Done</button></div></form>`;
+          d.querySelector("textarea").value = text;
+          document.body.append(d);
+          d.addEventListener("close", () => d.remove());
+          d.showModal();
+          d.querySelector("textarea").select();
+        });
+    }
     if (b.dataset.admin === "unlock" || b.dataset.admin === "unlock-all") {
       const address = b.dataset.admin === "unlock" ? b.dataset.address : null;
       api.clearSignins(address)

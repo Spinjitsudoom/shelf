@@ -604,6 +604,8 @@ body.q-dragging .track-row[data-queue-index]:not(.q-lifted) { transition: transf
 .health-path { color: var(--ink-2); font-size: 13px; overflow-wrap: anywhere; }
 .health-more { color: var(--ink-2); font-size: 14px; }
 .health-copies { width: 100%; margin: 0; padding-left: 18px; font-size: 14px; }
+.pause-stack { margin: 0 0 12px; padding: 10px 12px; border-radius: 8px; background: var(--tray); color: var(--ink-2); font-size: 12px; line-height: 1.5; white-space: pre-wrap; overflow-wrap: anywhere; }
+.pause-copy { width: min(560px, calc(100vw - 64px)); font: 12px/1.5 ui-monospace, monospace; }
 .cover-dialog { width: min(640px, calc(100vw - 32px)); }
 .cover-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); gap: 12px; max-height: 56vh; overflow-y: auto; }
 .cover-pick { display: flex; flex-direction: column; gap: 6px; padding: 6px; border-radius: 10px; text-align: left; font-size: 13px; color: var(--ink-2); }

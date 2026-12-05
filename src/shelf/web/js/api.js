@@ -115,6 +115,7 @@ export const api = {
   signOutUser: (id) => request("POST", `users/${id}/signout`),
   deleteUser: (id) => request("DELETE", `users/${id}`),
   adminOverview: () => request("GET", "admin/overview"),
+  adminPauses: () => request("GET", "admin/pauses"),
   checkUpdate: () => request("POST", "admin/update/check"),
   updateServer: () => request("POST", "admin/update"),
   setWatchFolder: (path) => request("PATCH", "admin/watch", { path }),

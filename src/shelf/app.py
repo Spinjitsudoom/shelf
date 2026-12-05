@@ -25,6 +25,8 @@ from pydantic import BaseModel, Field
 from typing import Literal
 
 from . import procs
+from .compress import Compress
+from .pauses import Pauses
 from . import analysis, autoplay, background, fuzzy, backups, coverfix, covers, health, smart, subsonic, credits, feedback, genres, lastfm, updates, dj, folders, local_llm, loudness, fingerprint, follows, home as home_rows, lossy, lyrics, imports, missing, webhooks, mixes, moods, party, peaks, playlist_maker, podcasts, releases, requests as wishlist, resume, ripper, secure, shares, scrobble, sound, stats, together, transcode, uploads, videos, watch
 from . import artists as artist_info
 from . import versions
@@ -614,6 +616,7 @@ def create_app(cfg: Config, start_scanner: bool = True) -> FastAPI:
     @asynccontextmanager
     async def lifespan(_app):
         app.state.loop = asyncio.get_running_loop()  # for work started from other threads
+        pauses.start(app.state.loop)
         if not cfg.music_dirs:
             log.warning("No music folders yet; add them in Settings (or music_dirs in config.toml)")
         if not auth.has_users():
@@ -630,6 +633,7 @@ def create_app(cfg: Config, start_scanner: bool = True) -> FastAPI:
             threading.Thread(target=_warm_search, name="shelf-search-index", daemon=True).start()
         yield
         warm_stop.set()
+        pauses.stop()
         new_version.stop()
         scanner.stop()
         scrobbler.stop()
@@ -687,6 +691,7 @@ def create_app(cfg: Config, start_scanner: bool = True) -> FastAPI:
         return session(cfg.db_path)
 
     app.state.slow_after = 3.0  # seconds: slower requests are named in the log
+    pauses = app.state.pauses = Pauses()  # moments the server stops answering (Admin, Server speed)
     with db() as conn:
         app.state.secure_url = secure.get_url(conn)  # the https address everyone should use, if any
     handoffs = secure.Handoffs()
@@ -697,8 +702,10 @@ def create_app(cfg: Config, start_scanner: bool = True) -> FastAPI:
         start = time.monotonic()
         response = await call_next(request)
         took = time.monotonic() - start
-        if took >= app.state.slow_after and not request.url.path.startswith("/api/stream"):
-            log.warning("Slow request: %s %s took %.1f s", request.method, request.url.path, took)
+        if took >= 1.0 and not request.url.path.endswith("/stream"):
+            pauses.slow_request(request.method, request.url.path, took)
+            if took >= app.state.slow_after:
+                log.warning("Slow request: %s %s took %.1f s", request.method, request.url.path, took)
         return response
 
     @app.exception_handler(OverflowError)
@@ -1340,6 +1347,12 @@ def create_app(cfg: Config, start_scanner: bool = True) -> FastAPI:
             "watch": {"path": str(_watch_dir()) if _watch_dir() else None},
             "backups": _backups_view(),
         }
+
+    @app.get("/api/admin/pauses")
+    def admin_pauses():
+        """Moments the server stopped answering since it started, and slow requests (pauses.py)."""
+        admin_only()
+        return pauses.report()
 
     @app.post("/api/admin/update/check")
     def update_check():
@@ -5314,6 +5327,7 @@ def create_app(cfg: Config, start_scanner: bool = True) -> FastAPI:
         return RedirectResponse(to, status_code=307, headers={"Cache-Control": "no-store"})
 
     # The web app itself: last, so the addresses above come first.
+    app.add_middleware(Compress)  # outermost: text answers travel gzipped (compress.py)
     app.mount("/", StaticFiles(directory=WEB_DIR, html=True), name="web")
 
     return app
