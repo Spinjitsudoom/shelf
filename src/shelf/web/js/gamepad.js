@@ -529,7 +529,7 @@ export function mountGamepad(actions) {
     last = now;
     const dpadMoves = keyboard.keyboardOpen() || menuOpen() || !!document.querySelector("dialog[open]");
     const { actions: todo, used } = reader.step(p, now, { moveWith: settings.get("padMove"), dpadMoves });
-    if (used) { markPad(now); setConsole(true); }
+    if (used) { markPad(now); setConsole(true, "a controller press"); }
     if (used || todo.length) lastUsed = now; // a held direction's repeats are the controller in use too
     for (const action of todo) act(action, seconds);
   }

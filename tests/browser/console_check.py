@@ -1505,5 +1505,23 @@ def test_no_heavy_links_in_console(shelf):
     assert not any(found.values()), found
 
 
+def test_controller_page_says_what_switched_console_mode(shelf):
+    """What made console mode switch, and the controllers seen, are on the Controller page: what a
+    controller sends alongside its presses differs by machine (owner, 2026-12-05: a DualSense in
+    Edge on Windows moved and played, but console mode didn't stay on)."""
+    b = open_app(shelf)
+    tap(b, A)  # the stand-in controller: console mode on
+    b.wait("console mode on", lambda: b.eval(IS_ON), 3)
+    b.pump(0.3)
+    click(b, 700, 300)
+    b.wait("console mode off after a click", lambda: b.eval(f"!{IS_ON}"), 3)
+    go(b, "#/console-settings")
+    changes = b.eval("document.getElementById('console-changes').innerText")
+    print("\nconsole mode lately:", changes)
+    lines = changes.splitlines()
+    assert "Off: a mouse press" in lines[0] and "On: a controller press" in lines[1], lines
+    b.wait("the controller listed", lambda: "standard" in b.eval("document.getElementById('pad-seen').innerText"), 3)
+
+
 if __name__ == "__main__":
     raise SystemExit(pytest.main(["-q", "-p", "no:cacheprovider", "-s", __file__]))

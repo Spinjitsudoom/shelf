@@ -18,11 +18,25 @@ let mounted = false;
 
 export const consoleOn = () => document.body.classList.contains("console");
 
-/** Console mode on or off; on only in a wide window. Says "shelf:console" when it changes. */
-export function setConsole(on) {
+// The last few times console mode switched (or wouldn't), newest first, with what did it: shown on
+// the Controller page, since what a controller sends alongside its presses differs by machine.
+const changes = [];
+
+function note(text) {
+  if (changes[0]?.text === text) changes[0].at = new Date();
+  else changes.unshift({ at: new Date(), text });
+  changes.length = Math.min(changes.length, 8);
+  showChanges();
+}
+
+/** Console mode on or off; on only in a wide window. Says "shelf:console" when it changes.
+ *  [why] says what did it, for the Controller page. */
+export function setConsole(on, why = "") {
   const next = !!on && WIDE.matches;
+  if (on && !next && !consoleOn()) note(`Not on: the page is ${innerWidth} px wide (console mode needs over 760)`);
   if (next === consoleOn()) return;
   document.body.classList.toggle("console", next);
+  note(`${next ? "On" : "Off"}${why ? `: ${why}` : ""}`);
   dispatchEvent(new CustomEvent("shelf:console", { detail: { on: next } }));
 }
 
@@ -50,7 +64,7 @@ export function fromPad(e) {
 export function mountConsole() {
   if (mounted) return;
   mounted = true;
-  if (settings.get("consoleStart")) setConsole(true);
+  if (settings.get("consoleStart")) setConsole(true, "Start in console mode");
 
   // The controller already did what this event would do: it goes no further.
   const doubled = (e) => {
@@ -73,15 +87,15 @@ export function mountConsole() {
     swallow = false;
     if (doubled(e)) return;
     if (!e.isTrusted || !["mouse", "pen", "touch"].includes(e.pointerType) || !consoleOn()) return;
-    setConsole(false);
+    setConsole(false, `a ${e.pointerType} press`);
     swallow = true;
   }, true);
   addEventListener("keydown", (e) => {
     swallow = false; // a key's own click (Enter on a button) isn't the pointer's
     if (doubled(e)) return;
-    if (e.isTrusted && !MODIFIERS.has(e.key)) setConsole(false);
+    if (e.isTrusted && !MODIFIERS.has(e.key)) setConsole(false, `the key ${e.key === " " ? "Space" : e.key}${e.code && e.code !== e.key ? ` (${e.code})` : ""}`);
   }, true);
-  WIDE.addEventListener("change", () => { if (!WIDE.matches) setConsole(false); });
+  WIDE.addEventListener("change", () => { if (!WIDE.matches) setConsole(false, "the page got narrow"); });
 }
 
 // A select like Settings' own; `attr` is data-setting (the app stores it) or data-console (this page does).
@@ -105,10 +119,37 @@ export function consoleSettingsView(view) {
           ${row("Seek step", "How far one press seeks.", choice("data-console", "seekStep", [["10", "10 s"], ["30", "30 s"]], "Seek step"))}
           ${row("Mixer", "The equalizer, balance and crossfade.", `<a class="btn" href="#/mixer"><svg><use href="#i-eq"/></svg>Open the Mixer</a>`)}`,
           { scope: "This device only" })}
+        ${group("controller-seen", "What Shelf sees", `
+          ${row("Controllers", "The first one is the one Shelf reads.", `<span class="pad-seen" id="pad-seen"></span>`)}
+          ${row("Console mode lately", "When it switched, and what did it.", `<span class="pad-seen" id="console-changes"></span>`)}`,
+          { scope: "This device only" })}
       </div>
     </div>`;
+  showChanges();
+  showPads();
+  const timer = setInterval(() => { if (!view.querySelector("#pad-seen")) clearInterval(timer); else showPads(); }, 1000);
   // The seek step is a number of seconds (the app's own select handler would keep it as text).
   view.querySelector('[data-console="seekStep"]').addEventListener("change", (e) => {
     settings.set({ seekStep: Number(e.target.value) });
   });
+}
+
+const clock = (d) => d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" });
+
+function showChanges() {
+  const el = document.getElementById("console-changes");
+  if (!el) return;
+  el.innerHTML = changes.length
+    ? changes.map((c) => `<span>${esc(clock(c.at))}  ${esc(c.text)}</span>`).join("")
+    : "<span>No switches since Shelf opened.</span>";
+}
+
+function showPads() {
+  const el = document.getElementById("pad-seen");
+  if (!el) return;
+  const pads = [...(navigator.getGamepads?.() ?? [])].filter(Boolean);
+  const html = pads.length
+    ? pads.map((p) => `<span>${esc(p.id)} · ${esc(p.mapping || "non-standard buttons")}${padHeld(p) ? " · pressed" : ""}</span>`).join("")
+    : "<span>None yet (press a button: browsers show a controller only after one).</span>";
+  if (el.innerHTML !== html) el.innerHTML = html;
 }

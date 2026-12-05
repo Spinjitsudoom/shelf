@@ -2969,3 +2969,6 @@ body.console dialog .osk { zoom: 1; }
 .osk .osk-key { flex: 0 1 62px; min-width: 0; height: var(--osk-key); padding: 0; justify-content: center; font-size: 21px; font-weight: 700; }
 .osk .osk-wide { flex-basis: 120px; font-size: 17px; }
 .osk .osk-space { flex-basis: 260px; font-size: 17px; }
+
+/* Controller page: the controllers Shelf sees and console mode's last switches, one per line. */
+.pad-seen { display: flex; flex-direction: column; gap: 4px; font-variant-numeric: tabular-nums; color: var(--ink-2); text-align: right; white-space: pre-wrap; overflow-wrap: anywhere; }
