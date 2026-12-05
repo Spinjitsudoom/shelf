@@ -118,7 +118,7 @@ def test_home_redraw_does_not_take_the_songs_of_the_page_after(shelf):
     go(b, "#/album/1")
     b.pump(SLOW + 1)
     assert b.eval("document.querySelector('#view .album-page') !== null"), "Home drew over the album"
-    assert b.eval("import('/js/views.js').then(({ ctx }) => ctx.tracks.length)") == 2
+    assert b.eval("import(new URL('views.js', document.querySelector('script[type=module]').src).href).then(({ ctx }) => ctx.tracks.length)") == 2
     assert b.eval("document.querySelector('#view .sticky-head') !== null"), "the album's bar went"
     assert b.eval("document.querySelectorAll('#view .sticky-head').length") == 1
 

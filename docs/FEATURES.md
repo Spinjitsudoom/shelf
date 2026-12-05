@@ -255,6 +255,18 @@ Redmi 9.
   were checked on the Redmi on 2026-11-12.)
 - **Waiting on the owner:** Last.fm API key and secret; whether AcoustID auto-tagging is wanted
   and how far it may go; whether admins should be told when a request comes in.
+- **Unreleased (on main, 2026-12-05): opening Shelf asks only for the page.** Each open
+  revalidated all ~50 shell files (`no-cache`): instant at home, a wait over the internet.
+  `shell.py`: `/` and `/index.html` are served with js/, fonts/ and style.css renamed to
+  `v/<build>/…`, where `<build>` is 12 hex of a sha256 over the web folder's files (rechecked by
+  stat at most once a second, so editing in dev works). `/v/<build>/…` answers `public,
+  max-age=31536000, immutable`; an old build gets today's file, `no-cache`. Modules import
+  relatively, so they stay under one prefix. index.html keeps its ETag/`no-cache` (304s).
+  sw.js v107 precaches the fingerprinted names (reads the build from `./`) and drops other
+  builds' copies once it sees a new one. Browser checks must import the page's own modules
+  (`new URL('x.js', document.querySelector('script[type=module]').src)`), not `/js/x.js`, which
+  is a second copy. `tests/test_shell.py`, `tests/browser/shell_check.py` (nothing but `/` reaches
+  the server on a second open; opens with the server gone).
 - **Unreleased (on main, 2026-12-05): Server speed (Admin).** Owner asked for optimizations;
   most requests answered in ~2 ms on the Windows server, but three froze 0.4–1.8 s, even trivial
   ones: something holding up the event loop. `pauses.py` ticks on the loop every 50 ms; a watcher

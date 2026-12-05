@@ -74,7 +74,7 @@ addEventListener("unhandledrejection", (e) => { window.__errors.push(String(e.re
 A, B, X, Y, LB, RB, LT, RT, SELECT, START, UP, DOWN, LEFT, RIGHT = 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 12, 13, 14, 15
 LEFT_X, LEFT_Y = 0, 1
 
-CONSOLE = "import('/js/console.js')"
+CONSOLE = "import(new URL('console.js', document.querySelector('script[type=module]').src).href)"
 IS_ON = "document.body.classList.contains('console')"
 
 
@@ -324,7 +324,7 @@ def test_console_settings_page(shelf):
 
 def open_track_menu(b):
     """Opens the first song's ⋯ menu on the album page; the menu's box and its opener's."""
-    b.eval("import('/js/menu.js').then((m) => m.closeMenu())")
+    b.eval("import(new URL('menu.js', document.querySelector('script[type=module]').src).href).then((m) => m.closeMenu())")
     b.eval("document.querySelector('.track-row [data-action=\"menu-track\"]').scrollIntoView({ block: 'center' })")
     b.pump(0.3)  # a scroll closes menus: done before it opens
     b.eval("document.querySelector('.track-row [data-action=\"menu-track\"]').click()")
@@ -354,7 +354,7 @@ def test_track_menu_bigger_in_console(shelf):
     for got in (normal, big):
         m, o = got["menu"], got["opener"]
         assert abs(m["right"] - o["right"]) <= 0.035 * m["width"], ("not beside its opener", m, o)
-    b.eval("import('/js/menu.js').then((m) => m.closeMenu())")
+    b.eval("import(new URL('menu.js', document.querySelector('script[type=module]').src).href).then((m) => m.closeMenu())")
 
 
 def test_start_in_console(shelf):
@@ -810,7 +810,7 @@ def test_rail_only_by_left(shelf):
 
 # ---------- edges: row ends, uneven rows, page jumps, scrolling, Now Playing, B ----------
 
-IN_STOP = "import('/js/gamepad.js').then((m) => !!document.activeElement.closest(m.STOP))"  # on a card or song row
+IN_STOP = "import(new URL('gamepad.js', document.querySelector('script[type=module]').src).href).then((m) => !!document.activeElement.closest(m.STOP))"  # on a card or song row
 
 
 def test_row_end_stays(shelf):
@@ -1417,7 +1417,7 @@ def test_text_readable_at_1080(shelf):
     set_console(b, True)
     window(b, 1920, 1080)
     push(b, LEFT_Y, 0.9)  # the controller in use
-    pid = b.eval("import('/js/api.js').then(async ({ api }) => { const p = await api.createPlaylist({ name: 'Readable' }); "
+    pid = b.eval("import(new URL('api.js', document.querySelector('script[type=module]').src).href).then(async ({ api }) => { const p = await api.createPlaylist({ name: 'Readable' }); "
                  "await api.addToPlaylist(p.id, [3, 4, 5]); return p.id; })")
     artist = b.eval("document.querySelector('#view a[href^=\"#/artist/\"]').getAttribute('href')")
     small = {}
@@ -1448,7 +1448,7 @@ def test_no_heavy_links_in_console(shelf):
     """Your listening, Requests, Admin, the plugin store and playlist editing are a mouse away: none
     of them shows on the console pages (in the normal layout they all do)."""
     b = open_app(shelf)
-    pid = b.eval("import('/js/api.js').then(async ({ api }) => { const p = await api.createPlaylist({ name: 'Console' }); "
+    pid = b.eval("import(new URL('api.js', document.querySelector('script[type=module]').src).href).then(async ({ api }) => { const p = await api.createPlaylist({ name: 'Console' }); "
                  "await api.addToPlaylist(p.id, [3, 4, 5]); return p.id; })")
     go(b, f"#/playlist/{pid}")
     b.wait("Recommended", lambda: b.eval("!!document.querySelector('#pl-recs-list [data-action=\"pl-add\"], #pl-recs-list .page-sub:not(:empty)')"), 5)
@@ -1459,7 +1459,7 @@ def test_no_heavy_links_in_console(shelf):
     go(b, "#/albums")
     artist = artist or b.eval("document.querySelector('#view a[href^=\"#/artist/\"]').getAttribute('href')")
     # Your artists' releases not on the shelf (MusicBrainz, so made up here): each card has Request
-    b.eval("import('/js/api.js').then(({ api }) => { api.requests = async () => ({ requests: [] }); "
+    b.eval("import(new URL('api.js', document.querySelector('script[type=module]').src).href).then(({ api }) => { api.requests = async () => ({ requests: [] }); "
            "const day = (n) => new Date(Date.now() - n * 86400000).toISOString().slice(0, 10); "
            "api.releases = async () => ({ checkedAt: Date.now() / 1000, releases: ["
            "{ mbid: 'm1', title: 'Far Shore', artist: 'Harbour Gulls', date: day(20), type: 'Album' }, "

@@ -282,7 +282,7 @@ def test_sealed_pages_in_chromium():
 
         # ---- a second hello closes an overlay ----
         before = lefts()
-        b.eval("import('/js/overlay.js').then((m) => m.showOverlay({plugin: 'sealer', page: 'twice.html'}))")
+        b.eval("import(new URL('overlay.js', document.querySelector('script[type=module]').src).href).then((m) => m.showOverlay({plugin: 'sealer', page: 'twice.html'}))")
         b.wait("the second hello to close the overlay", lambda: lefts() == before + 1 and b.eval("!document.querySelector('.plugin-overlay')"), 10)
         assert any("said hello again" in c for c in b.console), b.console
 
@@ -336,7 +336,7 @@ def test_sealed_pages_in_chromium():
         # ---- an overlay that ends itself with shelf.close() ----
         b.send("Page.navigate", {"url": server.base + "/#/albums"}, session=b.page)
         b.wait("the albums page", lambda: b.eval("location.hash === '#/albums' && !document.querySelector('.plugin-page')"))
-        b.eval("import('/js/overlay.js').then((m) => m.showOverlay({plugin: 'sealer', page: 'close.html'}))")
+        b.eval("import(new URL('overlay.js', document.querySelector('script[type=module]').src).href).then((m) => m.showOverlay({plugin: 'sealer', page: 'close.html'}))")
         b.wait("the close.html overlay", lambda: b.in_frame("/close.html", "document.title"))
         b.wait("shelf.close() to close the overlay", lambda: b.eval("!document.querySelector('.plugin-overlay')"), 10)
 
@@ -401,14 +401,14 @@ def test_sealed_pages_in_chromium():
         assert b.eval("window.__npFrame === document.querySelector('#npv-panels iframe') && window.__npFrame.isConnected"), "the panel was remounted"
         assert nctx["id"], nctx  # opened on the playing song
         # In a private session it's opened anew on nothing (a page with "network" could send the song out).
-        b.eval("import('/js/settings.js').then((m) => m.settings.set({ privateSession: true }))")
+        b.eval("import(new URL('settings.js', document.querySelector('script[type=module]').src).href).then((m) => m.settings.set({ privateSession: true }))")
         b.wait("the panel opened anew", lambda: b.eval(
             "(() => { const f = document.querySelector('#npv-panels iframe'); return !!f && f !== window.__npFrame; })()"))
         pnp = b.wait("the private Now Playing panel's context", lambda: (lambda t: json.loads(t) if t else None)(
             b.in_frame("/panel.html", "document.title", ok=lambda t: bool(t) and '"now_playing"' in t and '"id":null' in t)))
         assert pnp["id"] is None, pnp
         b.eval("window.__npFrame = document.querySelector('#npv-panels iframe'), true")
-        b.eval("import('/js/settings.js').then((m) => m.settings.set({ privateSession: false }))")
+        b.eval("import(new URL('settings.js', document.querySelector('script[type=module]').src).href).then((m) => m.settings.set({ privateSession: false }))")
         b.wait("the panel opened anew again", lambda: b.eval(
             "(() => { const f = document.querySelector('#npv-panels iframe'); return !!f && f !== window.__npFrame; })()"))
         back = b.wait("the panel on the song again", lambda: (lambda t: json.loads(t) if t else None)(
@@ -428,7 +428,7 @@ def test_sealed_pages_in_chromium():
             print("flip side index.html:", shown)
             assert not shown["error"] and "Storm" in shown["pills"] and "Flip" in shown["pills"], shown
             assert shown["kicker"] == "from the other side · album"
-            b.eval("import('/js/overlay.js').then((m) => m.showOverlay({plugin: 'flip-side', page: 'overlay.html'}))")
+            b.eval("import(new URL('overlay.js', document.querySelector('script[type=module]').src).href).then((m) => m.showOverlay({plugin: 'flip-side', page: 'overlay.html'}))")
             card = b.wait("the overlay's title card", lambda: b.in_frame(
                 "/overlay.html", "document.querySelector('#card .kicker')?.textContent"))
             print("flip side overlay.html card:", card)

@@ -19,7 +19,7 @@ from contextvars import ContextVar
 from pathlib import Path
 
 from fastapi import FastAPI, HTTPException, Query, Request, Response, WebSocket
-from fastapi.responses import FileResponse, JSONResponse, StreamingResponse, RedirectResponse
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, StreamingResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 from typing import Literal
@@ -27,6 +27,8 @@ from typing import Literal
 from . import procs
 from .compress import Compress
 from .pauses import Pauses
+from .shell import Shell
+from . import shell as shell_files
 from . import analysis, autoplay, background, fuzzy, backups, coverfix, covers, health, smart, subsonic, credits, feedback, genres, lastfm, updates, dj, folders, local_llm, loudness, fingerprint, follows, home as home_rows, lossy, lyrics, imports, missing, webhooks, mixes, moods, party, peaks, playlist_maker, podcasts, releases, requests as wishlist, resume, ripper, secure, shares, scrobble, sound, stats, together, transcode, uploads, videos, watch
 from . import artists as artist_info
 from . import versions
@@ -702,8 +704,9 @@ def create_app(cfg: Config, start_scanner: bool = True) -> FastAPI:
         start = time.monotonic()
         response = await call_next(request)
         took = time.monotonic() - start
-        if took >= 1.0 and not request.url.path.endswith("/stream"):
-            pauses.slow_request(request.method, request.url.path, took)
+        if not request.url.path.endswith("/stream"):
+            if took >= 1.0:
+                pauses.slow_request(request.method, request.url.path, took)  # Admin, Server speed
             if took >= app.state.slow_after:
                 log.warning("Slow request: %s %s took %.1f s", request.method, request.url.path, took)
         return response
@@ -5327,6 +5330,32 @@ def create_app(cfg: Config, start_scanner: bool = True) -> FastAPI:
         return RedirectResponse(to, status_code=307, headers={"Cache-Control": "no-store"})
 
     # The web app itself: last, so the addresses above come first.
+    # ---------- the app itself ----------
+
+    app_files = Shell(WEB_DIR)
+
+    @app.api_route("/", methods=["GET", "HEAD"], include_in_schema=False)
+    @app.api_route("/index.html", methods=["GET", "HEAD"], include_in_schema=False)
+    def app_index(request: Request):
+        """index.html, naming the app's files under their fingerprint (shell.py). Checked each time."""
+        html, etag = app_files.index()
+        asked = request.headers.get("if-none-match", "")
+        headers = {"ETag": etag, "Cache-Control": "no-cache"}
+        if etag in (t.strip().removeprefix("W/") for t in asked.split(",")):
+            return Response(status_code=304, headers=headers)
+        return HTMLResponse(html, headers=headers)
+
+    @app.get("/v/{build}/{rel:path}", include_in_schema=False)
+    def app_file(build: str, rel: str):
+        """One of the app's files. Under today's fingerprint it's kept for good; under another (a page
+        open since before an update) it's today's file, checked again next time."""
+        path = app_files.file(rel)
+        if path is None:
+            raise HTTPException(404, "Not found")
+        kept = build == app_files.build()
+        return FileResponse(path, media_type=shell_files.TYPES.get(path.suffix),
+                            headers={"Cache-Control": shell_files.KEEP if kept else "no-cache"})
+
     app.add_middleware(Compress)  # outermost: text answers travel gzipped (compress.py)
     app.mount("/", StaticFiles(directory=WEB_DIR, html=True), name="web")
 
