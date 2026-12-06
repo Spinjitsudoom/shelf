@@ -172,12 +172,24 @@ _cache: dict = {"key": None, "vectors": {}}
 _lock = threading.Lock()
 
 
+def values(x) -> "object | None":
+    """A song's sound numbers as an array: from the database's JSON text, a list, or the
+    catalog's numbers (catalog.Song["sound"]). None when it isn't measured."""
+    import numpy as np
+
+    if x is None:
+        return None
+    if isinstance(x, (str, bytes)):
+        x = json.loads(x)
+    return np.asarray(x, dtype=float)
+
+
 def vectors(rows) -> dict[int, "object"]:
     """Every measured song's fingerprint, each number scaled against the library (z-scores)
     and the whole made unit length, by track id. Cached until the library changes."""
     import numpy as np
 
-    measured = [r for r in rows if r["sound"]]
+    measured = [r for r in rows if r["sound"] is not None]
     key = (len(measured), sum(r["id"] for r in measured))
     with _lock:
         if _cache["key"] == key:
@@ -186,7 +198,7 @@ def vectors(rows) -> dict[int, "object"]:
         out: dict = {}
     else:
         ids = [r["id"] for r in measured]
-        m = np.array([json.loads(r["sound"]) for r in measured], dtype=float)
+        m = np.array([values(r["sound"]) for r in measured], dtype=float)
         m = (m - m.mean(axis=0)) / (m.std(axis=0) + 1e-9)
         m /= np.linalg.norm(m, axis=1, keepdims=True) + 1e-9
         out = dict(zip(ids, m))
@@ -200,14 +212,10 @@ def vectors(rows) -> dict[int, "object"]:
 
 
 def library_vectors(db_path) -> dict[int, "object"]:
-    """vectors() for the whole library, read from the database only when it's changed."""
-    with session(db_path) as conn:
-        key = tuple(conn.execute("SELECT COUNT(*), COALESCE(SUM(id), 0) FROM tracks WHERE sound IS NOT NULL").fetchone())
-        with _lock:
-            if _cache["key"] == key:
-                return _cache["vectors"]
-        rows = conn.execute("SELECT id, sound FROM tracks WHERE sound IS NOT NULL").fetchall()
-    return vectors(rows)
+    """vectors() for the whole library, from the catalog (catalog.py)."""
+    from . import catalog
+
+    return vectors(catalog.get(db_path).songs)
 
 
 def ranked(vecs: dict, seed_id: int) -> tuple[list[int], "object"]:
@@ -297,14 +305,14 @@ def energy(rows) -> dict[int, float]:
     rest of the library. Cached until the library changes."""
     import numpy as np
 
-    measured = [r for r in rows if r["sound"]]
+    measured = [r for r in rows if r["sound"] is not None]
     key = (len(measured), sum(r["id"] for r in measured))
     with _lock:
         if _energy_cache["key"] == key:
             return _energy_cache["energy"]
     out: dict[int, float] = {}
     if len(measured) >= 10:
-        m = np.array([json.loads(r["sound"]) for r in measured], dtype=float)
+        m = np.array([values(r["sound"]) for r in measured], dtype=float)
         bpm = np.array([r["bpm"] or 0 for r in measured], dtype=float)
         bpm[bpm == 0] = np.median(bpm[bpm > 0]) if (bpm > 0).any() else 120
         z = lambda col: (col - col.mean()) / (col.std() + 1e-9)

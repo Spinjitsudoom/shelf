@@ -22,11 +22,11 @@ changes the next. No artist or album takes more than two places, and a song is t
 
 from __future__ import annotations
 
-import json
 import random
 import re
 from typing import Callable, NamedTuple
 
+from . import sound
 from .videos import fold
 
 _CENTROID, _FLATNESS, _DANCE = 26, 30, 50  # positions in the sound fingerprint
@@ -182,10 +182,10 @@ def _scale(key: str | None) -> str | None:
 def features(rows, energy: dict[int, float], genres_of: Callable | None = None) -> dict[int, Song]:
     """Each measured song's mood features, ranked against the rest of the library. Empty when
     too little of the library is measured to say. `genres_of(row)`: the song's genres."""
-    measured = [r for r in rows if r["sound"] and r["id"] in energy]
+    measured = [r for r in rows if r["sound"] is not None and r["id"] in energy]
     if len(measured) < MIN_MEASURED:
         return {}
-    vecs = {r["id"]: json.loads(r["sound"]) for r in measured}
+    vecs = {r["id"]: sound.values(r["sound"]) for r in measured}
     dance = _rank({i: v[_DANCE] for i, v in vecs.items()})
     bright = _rank({i: v[_CENTROID] for i, v in vecs.items()})
     noisy = _rank({i: v[_FLATNESS] for i, v in vecs.items()})
@@ -200,7 +200,7 @@ def _sounds(rows, ids) -> dict:
 
     ids = list(ids)
     by = {r["id"]: r for r in rows}
-    m = np.array([json.loads(by[i]["sound"]) for i in ids], dtype=float)
+    m = np.array([sound.values(by[i]["sound"]) for i in ids], dtype=float)
     m = (m - m.mean(axis=0)) / (m.std(axis=0) + 1e-9)
     m /= np.linalg.norm(m, axis=1, keepdims=True) + 1e-9
     return dict(zip(ids, m))

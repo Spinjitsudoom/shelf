@@ -240,3 +240,42 @@ def test_a_restore_drops_the_catalog_whatever_its_counter(cfg, tmp_path):
         conn.execute("UPDATE library_rev SET songs = 0, albums = 0")  # this server's history is shorter
     b.restore(made.name)
     assert str(cfg.db_path) not in catalog._current
+
+
+# ---------- sound, energy and moods from catalog songs ----------
+
+from shelf import moods, sound  # noqa: E402
+
+
+def _measured(cfg, n=24):
+    """Give the fixture's songs (and copies of them) sound measurements."""
+    import random
+    rng = random.Random(4)
+    with session(cfg.db_path) as conn:
+        base = conn.execute("SELECT * FROM tracks LIMIT 1").fetchone()
+        for i in range(n):
+            conn.execute("INSERT INTO tracks(path, mtime, size, title, artist, album, album_key, added_at, bpm, musical_key, sound, sound_checked)"
+                         " VALUES(?, 0, 1, ?, ?, ?, ?, 0, ?, 'A minor', ?, 1)",
+                         (f"/m/x{i}.mp3", f"S{i}", f"Artist {i % 5}", base["album"], base["album_key"], 90 + i,
+                          json.dumps([rng.random() for _ in range(52)])))
+
+
+def test_energy_and_moods_take_catalog_songs(cfg):
+    _measured(cfg)
+    songs = catalog.get(cfg.db_path).songs
+    rows = list(_rows(cfg).values())
+    assert sound.energy(songs) == sound.energy(rows)
+    vs, vr = sound.vectors(songs), sound.vectors(rows)
+    assert vs.keys() == vr.keys() and all((vs[i] == vr[i]).all() for i in vs)
+    e = sound.energy(rows)
+    assert moods.features(songs, e) == moods.features(rows, e)
+
+
+def test_a_new_measurement_reaches_sounds_like(cfg):
+    _measured(cfg)
+    before = sound.library_vectors(cfg.db_path)
+    tid = next(s["id"] for s in catalog.get(cfg.db_path).songs if s["sound"] is None)
+    with session(cfg.db_path) as conn:
+        conn.execute("UPDATE tracks SET sound = ?, sound_checked = 1 WHERE id = ?", (json.dumps([0.5] * 52), tid))
+    after = sound.library_vectors(cfg.db_path)
+    assert tid not in before and tid in after
