@@ -16,10 +16,20 @@ _IMAGE_EXTS = {".jpg", ".jpeg", ".png", ".webp"}
 _PREFERRED = ("cover", "folder", "front", "album", "albumart", "albumartlarge")
 
 
+def _is_file(entry: os.DirEntry) -> bool:
+    try:
+        return entry.is_file()
+    except OSError:
+        return False
+
+
 def find_folder_image(folder: Path) -> Path | None:
     """Pick the most likely front cover image sitting next to the tracks."""
     try:
-        images = [p for p in folder.iterdir() if p.is_file() and p.suffix.lower() in _IMAGE_EXTS]
+        with os.scandir(folder) as it:
+            images = sorted((Path(e.path) for e in it
+                             if os.path.splitext(e.name)[1].lower() in _IMAGE_EXTS and _is_file(e)),
+                            key=lambda p: p.name)
     except OSError:
         return None
     if not images:

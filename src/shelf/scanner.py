@@ -61,19 +61,40 @@ def _root_for(path: Path, roots: list[Path]) -> Path | None:
 
 
 def _walk(roots: list[Path]):
+    """Every song under the roots, with its date and size, read from the folder listings.
+
+    On Windows a listing already carries each file's date and size, so this asks the drive
+    once per folder instead of once per song (36,000 songs took minutes a scan)."""
     for root in roots:
-        for dirpath, dirnames, filenames in os.walk(root, followlinks=True):
-            dirnames[:] = sorted(d for d in dirnames if not d.startswith("."))
-            for name in filenames:
-                if name.startswith("."):
-                    continue
-                if os.path.splitext(name)[1].lower() in AUDIO_EXTS:
-                    p = Path(dirpath) / name
-                    try:
-                        st = p.stat()
-                    except OSError:
-                        continue
-                    yield p, st.st_mtime, st.st_size
+        yield from _walk_folder(str(root))
+
+
+def _walk_folder(folder: str):
+    try:
+        with os.scandir(folder) as it:
+            entries = sorted(it, key=lambda e: e.name)
+    except OSError:
+        return
+    subdirs = []
+    for e in entries:
+        if e.name.startswith("."):
+            continue
+        try:
+            if e.is_dir():  # follows links, like os.walk(followlinks=True)
+                subdirs.append(e.path)
+                continue
+            if os.path.splitext(e.name)[1].lower() not in AUDIO_EXTS:
+                continue
+            st = e.stat()
+        except OSError:
+            continue
+        yield Path(e.path), st.st_mtime, st.st_size
+    for d in subdirs:
+        yield from _walk_folder(d)
+
+
+# A listing's date can differ from the file's own by a fraction of a millisecond on Windows.
+SAME_TIME = 0.01
 
 
 # A scan reads songs' tags with no lock held, and writes what it read in one quick step at
@@ -141,7 +162,7 @@ def scan(cfg: Config, progress=None) -> ScanResult:
             key = str(path)
             seen.add(key)
             prev = known.get(key)
-            if prev and prev[1] == mtime and prev[2] == size and not full_rescan:
+            if prev and abs(prev[1] - mtime) < SAME_TIME and prev[2] == size and not full_rescan:
                 continue
             info = read_tags(path)
             if info is None:
@@ -219,7 +240,9 @@ def _pick_cover(rows: list[sqlite3.Row], found_dir: Path | None = None, key: str
         if found.is_file():
             return f"file:{found}"
     first = Path(rows[0]["path"])
-    folder_img = covers.find_folder_image(first.parent) or covers.find_folder_image(album_dir(first))
+    folder_img = covers.find_folder_image(first.parent)
+    if not folder_img and album_dir(first) != first.parent:  # a disc folder: look one up too
+        folder_img = covers.find_folder_image(album_dir(first))
     if folder_img:
         return f"file:{folder_img}"
     with_art = next((r for r in rows if r["has_art"]), None)
