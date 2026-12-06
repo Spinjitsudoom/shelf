@@ -22,7 +22,7 @@ const ADMIN_GROUPS = [
   ["updates", "Updates"],
 ];
 
-const REFRESH_MS = 15_000;
+const REFRESH_MS = 30_000;
 
 function ago(ts) {
   if (!ts) return null;
@@ -492,12 +492,17 @@ export async function adminView(el, session, { dialog }) {
   };
   draw();
 
+  let refreshing = false;  // one at a time: on a busy server they piled up, each slower than the last
   const refresh = async () => {
+    if (refreshing) return;
+    refreshing = true;
     try {
       [o, dirs] = await Promise.all([api.adminOverview(), api.folders().catch(() => dirs)]);
       draw();
       loadSpeed();
-    } catch { /* offline for a moment: try again next time */ }
+    } catch { /* offline for a moment: try again next time */ } finally {
+      refreshing = false;
+    }
   };
   // Keep the numbers live, but don't redraw under an open menu or dialog.
   const timer = setInterval(() => {

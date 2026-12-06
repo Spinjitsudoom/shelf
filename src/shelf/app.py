@@ -218,6 +218,22 @@ def album_artists(rows) -> list[dict]:
              "cover": _cover_version(a["cover"][2]) if a["cover"] else None} for a in group_album_artists(rows)]
 
 
+# The library's numbers in one read of the small tracks_numbers index (db.py), not of every song:
+# Admin and Library ask for them often, and the songs table is ~140 MB on a big library.
+LIBRARY_NUMBERS = (
+    "SELECT COUNT(*) AS tracks, COALESCE(SUM(duration), 0) AS duration, COALESCE(SUM(size), 0) AS bytes, "
+    "COALESCE(SUM(loud_checked = 1), 0) AS loud, COALESCE(SUM(rhythm_checked >= ?), 0) AS rhythm, "
+    "COALESCE(SUM(sound_checked = ?), 0) AS sound FROM tracks"
+)
+
+
+def _library_numbers(conn) -> dict:
+    n = dict(conn.execute(LIBRARY_NUMBERS, (analysis.VERSION, sound.version())).fetchone())
+    n["albums"] = conn.execute("SELECT COUNT(*) FROM albums").fetchone()[0]
+    n["artists"] = _artist_count(conn)
+    return n
+
+
 def _artist_count(conn) -> int:
     """How many artists have albums, each artist of a shared album counted once."""
     return len({videos.fold(n) for (a,) in conn.execute("SELECT artist FROM albums") for n in credits.names(a)})
@@ -1317,13 +1333,8 @@ def create_app(cfg: Config, start_scanner: bool = True) -> FastAPI:
         admin_only()
         now = time.time()
         with db() as conn:
-            counts = conn.execute(
-                "SELECT (SELECT COUNT(*) FROM albums) AS albums, "
-                "(SELECT COUNT(*) FROM tracks) AS tracks, "
-                "(SELECT COALESCE(SUM(duration), 0) FROM tracks) AS duration, "
-                "(SELECT COALESCE(SUM(size), 0) FROM tracks) AS bytes"
-            ).fetchone()
-            counts = dict(counts) | {"artists": _artist_count(conn)}
+            n = _library_numbers(conn)
+            counts = {k: n[k] for k in ("albums", "tracks", "duration", "bytes", "artists")}
             week = conn.execute(
                 "SELECT COUNT(*) AS n, COALESCE(SUM(t.duration), 0) AS secs, COUNT(DISTINCT p.user_id) AS people "
                 "FROM plays p JOIN tracks t ON t.id = p.track_id WHERE p.played_at > ?", (now - 7 * 86400,),
@@ -1332,9 +1343,7 @@ def create_app(cfg: Config, start_scanner: bool = True) -> FastAPI:
                 "SELECT CAST((? - played_at) / 86400 AS INTEGER) AS d, COUNT(*) AS n FROM plays "
                 "WHERE played_at > ? GROUP BY d", (now, now - 14 * 86400),
             ).fetchall()
-            measured = conn.execute("SELECT COUNT(*) FROM tracks WHERE loud_checked = 1").fetchone()[0]
-            rhythm = conn.execute(f"SELECT COUNT(*) FROM tracks WHERE rhythm_checked >= {analysis.VERSION}").fetchone()[0]
-            sounded = conn.execute("SELECT COUNT(*) FROM tracks WHERE sound_checked = ?", (sound.version(),)).fetchone()[0]
+            measured, rhythm, sounded = n["loud"], n["rhythm"], n["sound"]
             last_scan = get_meta(conn, "last_scan")
             users = _users_json(conn)
         per_day = [0] * 14
@@ -1395,15 +1404,10 @@ def create_app(cfg: Config, start_scanner: bool = True) -> FastAPI:
     @app.get("/api/library")
     def library():
         with db() as conn:
-            counts = conn.execute(
-                "SELECT (SELECT COUNT(*) FROM albums) AS albums, "
-                "(SELECT COUNT(*) FROM tracks) AS tracks, "
-                "(SELECT COALESCE(SUM(duration), 0) FROM tracks) AS duration"
-            ).fetchone()
-            counts = dict(counts) | {"artists": _artist_count(conn)}
+            n = _library_numbers(conn)
+            counts = {k: n[k] for k in ("albums", "tracks", "duration", "artists")}
             last_scan = get_meta(conn, "last_scan")
-            measured = conn.execute("SELECT COUNT(*) FROM tracks WHERE loud_checked = 1").fetchone()[0]
-            rhythm = conn.execute(f"SELECT COUNT(*) FROM tracks WHERE rhythm_checked >= {analysis.VERSION}").fetchone()[0]
+            measured, rhythm = n["loud"], n["rhythm"]
         return {
             **dict(counts),
             "lastScan": float(last_scan) if last_scan else None,
@@ -3686,7 +3690,8 @@ def create_app(cfg: Config, start_scanner: bool = True) -> FastAPI:
         your likes or what you've turned down change. Songs removed since never come back."""
         now = time.time()
         with db() as conn:
-            count, measured = conn.execute("SELECT COUNT(*), SUM(sound IS NOT NULL) / 500 FROM tracks").fetchone()
+            count, measured = conn.execute("SELECT COUNT(*), COALESCE(SUM(sound_checked = ?), 0) / 500 FROM tracks",
+                                           (sound.version(),)).fetchone()  # from the small tracks_numbers index
             mine = conn.execute("SELECT (SELECT COUNT(*) FROM likes WHERE user_id = ?), (SELECT COUNT(*) FROM feedback WHERE user_id = ? AND kind != 'skip')",
                                 (me_id, me_id)).fetchone()
         key = (me_id, mixes.day_seed(me_id, now), mixes.week_seed(me_id, now), mixes.library_stamp(count), measured, tuple(mine))

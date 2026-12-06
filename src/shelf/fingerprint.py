@@ -124,7 +124,8 @@ def groups(fps: dict[int, np.ndarray], durations: dict[int, float]) -> list[list
 
 def refresh_groups(conn) -> list[list[int]]:
     fps, durations = {}, {}
-    for r in conn.execute("SELECT id, duration, fp FROM tracks WHERE fp IS NOT NULL"):
+    for r in conn.execute("SELECT t.id, t.duration, f.fp FROM fingerprints f JOIN tracks t ON t.id = f.track_id"
+                          " WHERE t.fp_checked = 1"):  # not a changed song's old one
         fps[r["id"]] = decode(r["fp"])
         durations[r["id"]] = r["duration"] or 0
     found = groups(fps, durations)
@@ -163,7 +164,12 @@ def check_pending(db_path: Path, stop=None, workers: int = 2) -> int:
                 break
             blob = fut.result()
             with session(db_path) as conn:
-                conn.execute("UPDATE tracks SET fp = ?, fp_checked = 1 WHERE id = ?", (blob, futures[fut]))
+                tid = futures[fut]
+                if blob is None:
+                    conn.execute("DELETE FROM fingerprints WHERE track_id = ?", (tid,))
+                else:
+                    conn.execute("INSERT OR REPLACE INTO fingerprints (track_id, fp) VALUES (?, ?)", (tid, blob))
+                conn.execute("UPDATE tracks SET fp_checked = 1 WHERE id = ?", (tid,))
             done += 1
     if done or missing:
         with session(db_path) as conn:

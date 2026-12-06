@@ -5,7 +5,22 @@ import logging
 __version__ = "2.1.4"
 
 
+# numpy's maths library spreads each sum over every core, and on a 4-core server that took
+# about twice the processor time for the same answer (Home: 4.1 s of CPU in 2.0 s, against 2.3 s
+# in 2.3 s on one). Shelf serves several people and measures songs alongside: one each is plenty.
+MATHS_THREADS = ("OPENBLAS_NUM_THREADS", "OMP_NUM_THREADS", "MKL_NUM_THREADS")
+
+
+def one_maths_thread() -> None:
+    """Before numpy loads: one maths thread, unless set otherwise in the environment."""
+    import os
+
+    for name in MATHS_THREADS:
+        os.environ.setdefault(name, "1")
+
+
 def main() -> None:
+    one_maths_thread()
     import sys
 
     # The packaged app runs its measuring helpers as itself: `shelf --module shelf.sound ...`.

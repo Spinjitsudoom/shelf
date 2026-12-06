@@ -35,6 +35,13 @@ CREATE TABLE IF NOT EXISTS tracks (
 );
 CREATE INDEX IF NOT EXISTS tracks_album_key ON tracks(album_key);
 
+-- Each song's audio fingerprint (~2 KB), for finding the same recording twice (fingerprint.py).
+-- Kept out of tracks, so reading every song doesn't read these too.
+CREATE TABLE IF NOT EXISTS fingerprints (
+    track_id INTEGER PRIMARY KEY REFERENCES tracks(id) ON DELETE CASCADE,
+    fp       BLOB NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS albums (
     id          INTEGER PRIMARY KEY,
     key         TEXT NOT NULL UNIQUE,
@@ -398,9 +405,8 @@ def connect(db_path: Path) -> sqlite3.Connection:
     return conn
 
 
-# Every column of tracks but fp (the duplicate finder's fingerprint, ~2 KB a song, read only by
-# fingerprint.py): what queries over many songs select, so a big library's pages don't carry it.
-# tests/test_scale.py checks this matches the table.
+# Every column of tracks: what queries over many songs select. tests/test_scale.py checks this
+# matches the table.
 TRACK_COLUMNS = (
     "id, path, mtime, size, title, artist, album_artist, album, album_key, track_no, disc_no, year, genre, "
     "duration, codec, mime, bitrate, sample_rate, bits, lufs, peak, loud_checked, has_art, added_at, bpm, "
@@ -427,11 +433,15 @@ def init_db(db_path: Path) -> None:
             ("sound_checked", "INTEGER NOT NULL DEFAULT 0"),
             ("cutoff", "REAL"),  # Hz where a lossless file's sound stops dead (made from an MP3?), see lossy.py
             ("cutoff_checked", "INTEGER NOT NULL DEFAULT 0"),
-            ("fp", "BLOB"),  # the first minute's audio fingerprint, for finding the same recording twice (fingerprint.py)
-            ("fp_checked", "INTEGER NOT NULL DEFAULT 0"),
+            ("fp_checked", "INTEGER NOT NULL DEFAULT 0"),  # fingerprinted (the fingerprints table)
             ("extra", "TEXT"),  # the less common tags: MusicBrainz ids, composers, ISRCs, labels (JSON, see tags.extras_from)
         ):
             _add_column(conn, "tracks", cols, name, decl)
+        if "fp" in cols:
+            _move_fingerprints(conn)
+        # The library's numbers (Admin, Library) read this instead of every song.
+        conn.execute("CREATE INDEX IF NOT EXISTS tracks_numbers ON tracks"
+                     "(loud_checked, rhythm_checked, sound_checked, duration, size)")
         cols = {r["name"] for r in conn.execute("PRAGMA table_info(albums)")}
         _add_column(conn, "albums", cols, "extra", "TEXT")  # the album's share of them (scanner.album_extra)
         cols = {r["name"] for r in conn.execute("PRAGMA table_info(shares)")}
@@ -485,6 +495,15 @@ def init_db(db_path: Path) -> None:
         cols = {r["name"] for r in conn.execute("PRAGMA table_info(playlist_tracks)")}
         # How this song hands over to the next one in Mix: auto, blend, swap, rise, fade or cut.
         _add_column(conn, "playlist_tracks", cols, "transition", "TEXT")
+
+
+def _move_fingerprints(conn) -> None:
+    """Fingerprints used to sit in tracks (63 MB of a 36,000-song library's 141 MB songs table):
+    move them to their own table, and give the space back."""
+    conn.execute("INSERT OR IGNORE INTO fingerprints (track_id, fp) SELECT id, fp FROM tracks WHERE fp IS NOT NULL")
+    conn.execute("ALTER TABLE tracks DROP COLUMN fp")
+    conn.commit()
+    conn.execute("VACUUM")
 
 
 def _add_column(conn, table: str, existing: set[str], name: str, decl: str) -> None:
