@@ -242,6 +242,25 @@ async function chooseCover(albumId, title, done) {
   d.addEventListener("close", () => d.remove());
   d.showModal();
   const status = d.querySelector(".cover-status");
+  // Listening from the start: "Use the album's own" works while MusicBrainz is still being asked
+  // (slow when it's busy, or while Find missing covers is running).
+  d.addEventListener("click", async (e) => {
+    const own = e.target.closest('[data-cover="own"]');
+    const pick = e.target.closest(".cover-pick");
+    if (!own && !pick) return;
+    status.textContent = own ? "Going back to the album’s own cover…" : "Downloading the cover…";
+    try {
+      if (own) {
+        const album = await api.dropFoundCover(albumId);
+        toast(album.hadFound ? "Back to the album’s own cover" : "This album already uses its own cover");
+      } else {
+        await api.useCover(albumId, pick.dataset.mbid);
+        toast(`New cover for ${title}`);
+      }
+      d.close();
+      done?.();
+    } catch (err) { status.textContent = err.message; }
+  });
   try {
     const found = await api.coverCandidates(albumId);
     status.textContent = found.length ? "Pick the one that’s this album. It’s downloaded at full size." : "MusicBrainz has nothing under that title and artist.";
@@ -250,19 +269,7 @@ async function chooseCover(albumId, title, done) {
         <img src="${esc(c.image)}" alt="" loading="lazy" onerror="this.closest('.cover-pick').hidden = true">
         <span><b>${esc(c.title)}</b>${esc(c.artist)}${c.year ? `, ${c.year}` : ""}${c.type ? ` (${esc(c.type)})` : ""}</span>
       </button>`).join("");
-  } catch (err) { status.textContent = err.message; }
-  d.addEventListener("click", async (e) => {
-    const own = e.target.closest('[data-cover="own"]');
-    const pick = e.target.closest(".cover-pick");
-    if (!own && !pick) return;
-    status.textContent = own ? "Going back to the album’s own cover…" : "Downloading the cover…";
-    try {
-      if (own) await api.dropFoundCover(albumId); else await api.useCover(albumId, pick.dataset.mbid);
-      toast(own ? "Back to the album’s own cover" : `New cover for ${title}`);
-      d.close();
-      done?.();
-    } catch (err) { status.textContent = err.message; }
-  });
+  } catch (err) { if (d.open) status.textContent = err.message; }
 }
 
 /** Copies of the database: accounts, likes, playlists and play history, which a rescan can't bring back. */

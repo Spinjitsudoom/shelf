@@ -178,3 +178,16 @@ def test_found_cover_wins_in_the_scanner(tmp_path):
     rows = [{"path": "/music/a/1.mp3", "has_art": 1}]
     assert scanner._pick_cover(rows, found, key) == f"file:{coverfix.override_path(found, key)}"
     assert scanner._pick_cover(rows, found, "other") == "embedded:/music/a/1.mp3"
+
+
+def test_going_back_says_whether_there_was_a_found_cover(client, monkeypatch):
+    """"Use the album's own" on an album that never had a found cover changes nothing: the
+    page says so instead of claiming it went back."""
+    web = FakeWeb()
+    monkeypatch.setattr(coverfix, "_get", web)
+    login(client)
+    second = next(a for a in client.get("/api/admin/health").json()["noCover"] if a["title"] == "Second")
+    assert client.delete(f"/api/admin/covers/{second['id']}").json()["hadFound"] is False
+    mbid = client.get(f"/api/admin/covers/{second['id']}/candidates").json()[0]["mbid"]
+    client.post(f"/api/admin/covers/{second['id']}", json={"mbid": mbid})
+    assert client.delete(f"/api/admin/covers/{second['id']}").json()["hadFound"] is True

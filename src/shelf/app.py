@@ -1041,13 +1041,15 @@ def create_app(cfg: Config, start_scanner: bool = True) -> FastAPI:
         """Go back to the album's own cover (or none)."""
         admin_only()
         row = _album_row(album_id)
-        coverfix.override_path(cfg.found_cover_dir, row["key"]).unlink(missing_ok=True)
+        found = coverfix.override_path(cfg.found_cover_dir, row["key"])
+        had_found = found.is_file()
+        found.unlink(missing_ok=True)
         with db() as conn:
             tracks = conn.execute("SELECT path, has_art FROM tracks WHERE album_key = ? ORDER BY COALESCE(disc_no, 1),"
                                   " COALESCE(track_no, 9999), path", (row["key"],)).fetchall()
             src = scanner_mod._pick_cover(tracks) if tracks else None
             conn.execute("UPDATE albums SET cover_src = ?, color = NULL WHERE id = ?", (src, album_id))
-        return album_json(_album_row(album_id))
+        return album_json(_album_row(album_id)) | {"hadFound": had_found}
 
     # ---------- Subsonic apps ----------
 
