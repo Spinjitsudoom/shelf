@@ -90,3 +90,51 @@ def test_release_matching():
     assert not owns(shelf, "Black Sabbath", "Master of Reality")
     assert not owns(shelf, "Yung", "One More Time")  # a whole name, not part of one
     assert base_title("Vol. 4 [Deluxe Edition]") == base_title("Vol 4")
+
+
+def _counting_mixes(monkeypatch, wait=0.0):
+    """daily_mixes made of every song, counting how often mixes are made."""
+    import random
+    import time as _time
+    made = []
+
+    def fake(rows, score, recommend, seed):
+        made.append(seed)
+        _time.sleep(wait)
+        return [{"key": "daily-1", "kind": "daily", "name": "Shelf Mix 1", "description": "", "artists": ["Band"],
+                 "color": "#000", "_own": list(rows), "_others": [], "_rng": random.Random(1)}]
+    monkeypatch.setattr(mixes, "daily_mixes", fake)
+    return made
+
+
+def test_mixes_keep_while_songs_trickle_in(client, monkeypatch):
+    # The owner's server added ~15 songs every 15 minutes, and each scan threw the day's mixes away.
+    from shelf.db import session
+    made = _counting_mixes(monkeypatch)
+    login(client)
+    first = client.get("/api/mixes/daily-1").json()
+    db = client.app.state.cfg.db_path
+    with session(db) as conn:
+        conn.execute("INSERT INTO tracks(path, mtime, size, title, artist, album_artist, album, album_key, added_at) "
+                     "SELECT path || '.new', mtime, size, 'New Song', artist, album_artist, album, album_key, added_at FROM tracks LIMIT 1")
+    again = client.get("/api/mixes/daily-1").json()
+    assert len(made) == 1  # a new song or two: the same mixes
+    gone = first["tracks"][0]["id"]
+    with session(db) as conn:
+        conn.execute("DELETE FROM tracks WHERE id = ?", (gone,))
+    after = client.get("/api/mixes/daily-1").json()
+    assert len(made) == 1 and gone not in [t["id"] for t in after["tracks"]]  # a removed song never plays
+    assert len(after["tracks"]) == len(again["tracks"]) - 1
+
+
+def test_people_opening_mixes_at_once_share_one_making(client, monkeypatch):
+    import threading
+    made = _counting_mixes(monkeypatch, wait=0.5)
+    login(client)
+    answers = []
+    ts = [threading.Thread(target=lambda: answers.append(client.get("/api/mixes").status_code)) for _ in range(3)]
+    for t in ts:
+        t.start()
+    for t in ts:
+        t.join()
+    assert answers == [200, 200, 200] and len(made) == 1

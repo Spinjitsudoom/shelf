@@ -2469,6 +2469,8 @@ def create_app(cfg: Config, start_scanner: bool = True) -> FastAPI:
         return out
 
     _like_cache: dict[tuple, list[int]] = {}
+    home_lock = threading.Lock()
+    home_making: dict[int, threading.Lock] = {}  # one maker of Home's rows per person at a time
 
     def _taste_rows(conn, me_id: int, now: float) -> dict:
         """The rows of Home that come from your taste (see home.py)."""
@@ -2481,24 +2483,27 @@ def create_app(cfg: Config, start_scanner: bool = True) -> FastAPI:
         seed = mixes.day_seed(me_id, now)
 
         likes_rows = []
-        stamp = (len(tracks), max((t["id"] for t in tracks), default=0))
+        stamp = mixes.library_stamp(len(tracks))  # not every song a scan finds (see library_stamp)
         by_album = None
-        for name in home_rows.seed_artists(taste, seed):
-            key = (me_id, seed, videos.fold(name), stamp)
-            ids = _like_cache.get(key)
-            if ids is None:
-                theirs = [t for t in tracks if credits.credited(t["album_artist_name"], name) or credits.credited(t["artist"], name)]
-                own = {x["id"] for x in theirs}
-                others = [t for t in tracks if t["id"] not in own]
-                picks = _recommend(theirs, others, random.Random(seed).randrange(1, 10**6), 150)
-                ids = home_rows.like_albums(picks, name)
-                if len(_like_cache) > 200:
-                    _like_cache.clear()
-                _like_cache[key] = ids
-            if len(ids) >= 4:
-                if by_album is None:
-                    by_album = {r["id"]: r for r in conn.execute("SELECT * FROM albums")}
-                likes_rows.append((name, [album_json(by_album[i]) for i in ids if i in by_album]))
+        with home_lock:
+            making = home_making.setdefault(me_id, threading.Lock())
+        with making:  # several devices opening Home at once: the rows are made once, then shared
+            for name in home_rows.seed_artists(taste, seed):
+                key = (me_id, seed, videos.fold(name), stamp)
+                ids = _like_cache.get(key)
+                if ids is None:
+                    theirs = [t for t in tracks if credits.credited(t["album_artist_name"], name) or credits.credited(t["artist"], name)]
+                    own = {x["id"] for x in theirs}
+                    others = [t for t in tracks if t["id"] not in own]
+                    picks = _recommend(theirs, others, random.Random(seed).randrange(1, 10**6), 150)
+                    ids = home_rows.like_albums(picks, name)
+                    if len(_like_cache) > 200:
+                        _like_cache.clear()
+                    _like_cache[key] = ids
+                if len(ids) >= 4:
+                    if by_album is None:
+                        by_album = {r["id"]: r for r in conn.execute("SELECT * FROM albums")}
+                    likes_rows.append((name, [album_json(by_album[i]) for i in ids if i in by_album]))
 
         following = []
         if mine:
@@ -3672,27 +3677,38 @@ def create_app(cfg: Config, start_scanner: bool = True) -> FastAPI:
 
     _mix_cache: dict[tuple, dict] = {}
     mix_lock = threading.Lock()
+    mix_making: dict[int, threading.Lock] = {}
 
     def _made_for_you(me_id: int) -> dict[str, dict]:
         """Every mix for this person, by key, with its songs. Made once a day (they're daily
-        mixes), again sooner if the library, your likes or what you've turned down change."""
+        mixes), again sooner if the library changes by a few percent (mixes.library_stamp), or
+        your likes or what you've turned down change. Songs removed since never come back."""
         now = time.time()
         with db() as conn:
-            lib = conn.execute("SELECT COUNT(*), MAX(id), SUM(sound IS NOT NULL) / 500 FROM tracks").fetchone()
+            count, measured = conn.execute("SELECT COUNT(*), SUM(sound IS NOT NULL) / 500 FROM tracks").fetchone()
             mine = conn.execute("SELECT (SELECT COUNT(*) FROM likes WHERE user_id = ?), (SELECT COUNT(*) FROM feedback WHERE user_id = ? AND kind != 'skip')",
                                 (me_id, me_id)).fetchone()
-        key = (me_id, mixes.day_seed(me_id, now), mixes.week_seed(me_id, now), tuple(lib), tuple(mine))
+        key = (me_id, mixes.day_seed(me_id, now), mixes.week_seed(me_id, now), mixes.library_stamp(count), measured, tuple(mine))
         with mix_lock:
             got = _mix_cache.get(key)
+            making = mix_making.setdefault(me_id, threading.Lock())
         if got is None:
-            got = _make_mixes(me_id, now)
-            with mix_lock:  # the background maker and a person opening Mixes can both be here
-                for k in [k for k in _mix_cache if k[0] == me_id]:
-                    del _mix_cache[k]
-                if len(_mix_cache) > 100:
-                    _mix_cache.clear()
-                _mix_cache[key] = got
-        return got
+            # Phone, desktop and the background maker can all ask at once: one makes them, the
+            # others wait for those.
+            with making:
+                with mix_lock:
+                    got = _mix_cache.get(key)
+                if got is None:
+                    got = _make_mixes(me_id, now)
+                    with mix_lock:
+                        for k in [k for k in _mix_cache if k[0] == me_id]:
+                            del _mix_cache[k]
+                        if len(_mix_cache) > 100:
+                            _mix_cache.clear()
+                        _mix_cache[key] = got
+        with db() as conn:
+            have = {r[0] for r in conn.execute("SELECT id FROM tracks")}
+        return {k: m | {"tracks": [t for t in m["tracks"] if t["id"] in have]} for k, m in got.items()}
 
     warm_stop = threading.Event()
 

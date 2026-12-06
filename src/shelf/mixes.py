@@ -53,6 +53,13 @@ def _names(artists: list[str]) -> str:
     return f"{artists[0]}, {artists[1]} and {artists[2]}"
 
 
+def library_stamp(count: int) -> int:
+    """The library's size, coarsely: it moves once about 2% of songs (at least 50) come or go,
+    so daily mixes and Home's rows aren't made again for every few songs a scan finds (the
+    owner's server found ~15 every 15 minutes, all day)."""
+    return count // max(50, count // 50)
+
+
 def daily_mixes(tracks: list, score: dict[int, float], recommend: Recommend, seed: str) -> list[dict]:
     by_artist: dict[str, list] = defaultdict(list)
     display: dict[str, str] = {}
