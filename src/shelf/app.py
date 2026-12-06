@@ -31,7 +31,7 @@ from .compress import Compress
 from .pauses import Pauses
 from .shell import Shell
 from . import shell as shell_files
-from . import analysis, autoplay, background, dirsize, fuzzy, searchrank, backups, coverfix, covers, health, smart, subsonic, credits, feedback, genres, lastfm, updates, dj, folders, local_llm, loudness, fingerprint, follows, home as home_rows, lossy, lyrics, imports, missing, webhooks, mixes, moods, party, peaks, playlist_maker, podcasts, releases, requests as wishlist, resume, ripper, secure, shares, scrobble, sound, stats, together, transcode, uploads, videos, watch
+from . import analysis, autoplay, background, catalog, dirsize, fuzzy, searchrank, backups, coverfix, covers, health, smart, subsonic, credits, feedback, genres, lastfm, updates, dj, folders, local_llm, loudness, fingerprint, follows, home as home_rows, lossy, lyrics, imports, missing, webhooks, mixes, moods, party, peaks, playlist_maker, podcasts, releases, requests as wishlist, resume, ripper, secure, shares, scrobble, sound, stats, together, transcode, uploads, videos, watch
 from . import artists as artist_info
 from . import versions
 from . import subsonic_more
@@ -3249,7 +3249,7 @@ def create_app(cfg: Config, start_scanner: bool = True) -> FastAPI:
         me_id = uid()
         now = time.time()
         with db() as conn:
-            rows = conn.execute(TRACK_SELECT).fetchall()
+            rows = catalog.get(cfg.db_path).songs
             plays = [(r[0], r[1]) for r in conn.execute(
                 "SELECT track_id, played_at FROM plays WHERE user_id = ? AND played_at > ?", (me_id, now - 400 * 86400))]
             liked = {r[0] for r in conn.execute("SELECT track_id FROM likes WHERE user_id = ?", (me_id,))}
@@ -3275,7 +3275,7 @@ def create_app(cfg: Config, start_scanner: bool = True) -> FastAPI:
                 return []
             mine = conn.execute(f"{TRACK_SELECT} WHERE t.id IN ({','.join('?' * len(ids))})", ids).fetchall()
             skip = set(body.exclude) | set(ids)
-            pool = [r for r in conn.execute(TRACK_SELECT).fetchall() if r["id"] not in skip]
+            pool = [r for r in catalog.get(cfg.db_path).songs if r["id"] not in skip]
         return _recommend(mine, pool, body.seed, body.limit)
 
     def _turned_down(playlist_id: int | None):
@@ -3632,7 +3632,7 @@ def create_app(cfg: Config, start_scanner: bool = True) -> FastAPI:
                 raise HTTPException(404, "No such person")
             if not other["share_activity"]:
                 raise HTTPException(403, f"{other['username']} keeps their listening to themselves")
-            rows = conn.execute(TRACK_SELECT).fetchall()
+            rows = catalog.get(cfg.db_path).songs
 
             def taste(user_id):  # private plays left out on both sides: the other person sees it too
                 plays = [(r[0], r[1]) for r in conn.execute(
@@ -3794,7 +3794,7 @@ def create_app(cfg: Config, start_scanner: bool = True) -> FastAPI:
         Different each time it's started."""
         rng = random.Random()
         with db() as conn:
-            rows = conn.execute(TRACK_SELECT).fetchall()
+            rows = catalog.get(cfg.db_path).songs
         if track is not None:
             seed = next((r for r in rows if r["id"] == track), None)
             if not seed:
@@ -4162,7 +4162,7 @@ def create_app(cfg: Config, start_scanner: bool = True) -> FastAPI:
             return []  # after an episode, nothing plays by itself
         me_id = uid()
         with db() as conn:
-            rows = conn.execute(TRACK_SELECT).fetchall()
+            rows = catalog.get(cfg.db_path).songs
             lately = {r[0] for r in conn.execute("SELECT track_id FROM plays WHERE user_id = ? AND played_at > ?",
                                                  (me_id, time.time() - 48 * 3600))}
         by_id = {r["id"]: r for r in rows}
