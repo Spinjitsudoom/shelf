@@ -414,14 +414,40 @@ def connect(db_path: Path) -> sqlite3.Connection:
     return conn
 
 
-# Every column of tracks: what queries over many songs select. tests/test_scale.py checks this
-# matches the table.
+# Every column of tracks but rev (the catalog's change stamp): what queries over many songs select.
+# tests/test_scale.py checks this matches the table.
 TRACK_COLUMNS = (
     "id, path, mtime, size, title, artist, album_artist, album, album_key, track_no, disc_no, year, genre, "
     "duration, codec, mime, bitrate, sample_rate, bits, lufs, peak, loud_checked, has_art, added_at, bpm, "
     "musical_key, rhythm_checked, mix_points, sound, sound_checked, cutoff, cutoff_checked, fp_checked, extra"
 )
 T_COLUMNS = ", ".join("t." + c.strip() for c in TRACK_COLUMNS.split(","))
+
+
+# The tracks columns the library catalog (catalog.py) holds: changing one stamps the song with the
+# change counter (library_rev), so the catalog reads just the songs that changed.
+CATALOG_FIELDS = ("title", "artist", "album_artist", "album", "album_key", "track_no", "disc_no", "year", "genre",
+                  "duration", "codec", "mime", "bitrate", "sample_rate", "bits", "lufs", "peak", "added_at", "bpm",
+                  "musical_key", "mix_points", "sound")
+
+
+def _change_counter(conn) -> None:
+    """library_rev: one row counting changes to songs and to albums, kept by triggers."""
+    conn.execute("CREATE TABLE IF NOT EXISTS library_rev (songs INTEGER NOT NULL, albums INTEGER NOT NULL)")
+    if conn.execute("SELECT COUNT(*) FROM library_rev").fetchone()[0] == 0:
+        conn.execute("INSERT INTO library_rev(songs, albums) VALUES(0, 0)")
+    stamp = ("UPDATE library_rev SET songs = songs + 1;"
+             " UPDATE tracks SET rev = (SELECT songs FROM library_rev) WHERE id = NEW.id;")
+    album = "UPDATE library_rev SET albums = albums + 1;"
+    changed = " OR ".join(f"OLD.{c} IS NOT NEW.{c}" for c in ("id", "key", "title", "artist", "cover_src"))
+    conn.executescript(f"""
+        CREATE TRIGGER IF NOT EXISTS tracks_rev_insert AFTER INSERT ON tracks BEGIN {stamp} END;
+        CREATE TRIGGER IF NOT EXISTS tracks_rev_update AFTER UPDATE OF {", ".join(CATALOG_FIELDS)} ON tracks BEGIN {stamp} END;
+        CREATE TRIGGER IF NOT EXISTS tracks_rev_delete AFTER DELETE ON tracks BEGIN UPDATE library_rev SET songs = songs + 1; END;
+        CREATE TRIGGER IF NOT EXISTS albums_rev_insert AFTER INSERT ON albums BEGIN {album} END;
+        CREATE TRIGGER IF NOT EXISTS albums_rev_delete AFTER DELETE ON albums BEGIN {album} END;
+        CREATE TRIGGER IF NOT EXISTS albums_rev_update AFTER UPDATE ON albums WHEN {changed} BEGIN {album} END;
+    """)
 
 
 def init_db(db_path: Path) -> None:
@@ -444,10 +470,12 @@ def init_db(db_path: Path) -> None:
             ("cutoff_checked", "INTEGER NOT NULL DEFAULT 0"),
             ("fp_checked", "INTEGER NOT NULL DEFAULT 0"),  # fingerprinted (the fingerprints table)
             ("extra", "TEXT"),  # the less common tags: MusicBrainz ids, composers, ISRCs, labels (JSON, see tags.extras_from)
+            ("rev", "INTEGER NOT NULL DEFAULT 0"),  # the change counter when a catalog field last changed
         ):
             _add_column(conn, "tracks", cols, name, decl)
         if "fp" in cols:
             _move_fingerprints(conn)
+        _change_counter(conn)
         # The library's numbers (Admin, Library) read this instead of every song.
         conn.execute("CREATE INDEX IF NOT EXISTS tracks_numbers ON tracks"
                      "(loud_checked, rhythm_checked, sound_checked, duration, size)")
