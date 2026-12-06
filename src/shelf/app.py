@@ -2466,7 +2466,7 @@ def create_app(cfg: Config, start_scanner: bool = True) -> FastAPI:
 
     def _taste_rows(conn, me_id: int, now: float) -> dict:
         """The rows of Home that come from your taste (see home.py)."""
-        tracks = conn.execute(TRACK_SELECT).fetchall()
+        tracks = catalog.get(cfg.db_path).songs
         plays = [(r[0], r[1]) for r in conn.execute(
             "SELECT track_id, played_at FROM plays WHERE user_id = ? AND played_at > ?", (me_id, now - 400 * 86400))]
         liked = {r[0] for r in conn.execute("SELECT track_id FROM likes WHERE user_id = ?", (me_id,))}
@@ -3676,9 +3676,9 @@ def create_app(cfg: Config, start_scanner: bool = True) -> FastAPI:
         mixes), again sooner if the library changes by a few percent (mixes.library_stamp), or
         your likes or what you've turned down change. Songs removed since never come back."""
         now = time.time()
+        snap = catalog.get(cfg.db_path)
+        count, measured = len(snap.songs), len(snap.sound_ids) // 500
         with db() as conn:
-            count, measured = conn.execute("SELECT COUNT(*), COALESCE(SUM(sound_checked = ?), 0) / 500 FROM tracks",
-                                           (sound.version(),)).fetchone()  # from the small tracks_numbers index
             mine = conn.execute("SELECT (SELECT COUNT(*) FROM likes WHERE user_id = ?), (SELECT COUNT(*) FROM feedback WHERE user_id = ? AND kind != 'skip')",
                                 (me_id, me_id)).fetchone()
         key = (me_id, mixes.day_seed(me_id, now), mixes.week_seed(me_id, now), mixes.library_stamp(count), measured, tuple(mine))
@@ -3727,7 +3727,7 @@ def create_app(cfg: Config, start_scanner: bool = True) -> FastAPI:
 
     def _make_mixes(me_id: int, now: float) -> dict[str, dict]:
         with db() as conn:
-            rows = conn.execute(TRACK_SELECT).fetchall()
+            rows = catalog.get(cfg.db_path).songs
             plays = [(r[0], r[1]) for r in conn.execute(
                 "SELECT track_id, played_at FROM plays WHERE user_id = ? AND played_at > ?", (me_id, now - 400 * 86400))]
             liked = {r[0] for r in conn.execute("SELECT track_id FROM likes WHERE user_id = ?", (me_id,))}

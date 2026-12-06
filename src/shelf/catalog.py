@@ -78,27 +78,26 @@ class Snapshot:
         self.songs: tuple[Song, ...] = tuple(by_id[i] for i in sorted(by_id))
         self.songs_rev, self.albums_rev = songs_rev, albums_rev
         self.albums = albums  # album key -> (id, title, artist, cover_src)
-        self._sound: tuple | None = None
-
-    def _sounds(self) -> tuple:
-        if self._sound is None:
-            import numpy as np
-
-            have = [s for s in self.songs if s._sound is not None]
-            ids = [s.id for s in have]
-            m = np.frombuffer(b"".join(s._sound for s in have), dtype=np.float64).reshape(len(have), -1) if have else None
-            self._sound = (ids, m)
-        return self._sound
+        self._ids: list[int] | None = None
+        self._matrix = None
 
     @property
     def sound_ids(self) -> list[int]:
         """The measured songs, in the order of sound_matrix's rows."""
-        return self._sounds()[0]
+        if self._ids is None:
+            self._ids = [s.id for s in self.songs if s._sound is not None]
+        return self._ids
 
     @property
     def sound_matrix(self):
-        """The measured songs' sound numbers as they're stored (one row each), or None."""
-        return self._sounds()[1]
+        """The measured songs' sound numbers as they're stored (one row each), or None. Made
+        the first time it's asked for."""
+        if self._matrix is None and self.sound_ids:
+            import numpy as np
+
+            raw = b"".join(self.by_id[i]._sound for i in self.sound_ids)
+            self._matrix = np.frombuffer(raw, dtype=np.float64).reshape(len(self.sound_ids), -1)
+        return self._matrix
 
 
 _lock = threading.Lock()

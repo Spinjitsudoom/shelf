@@ -279,3 +279,18 @@ def test_a_new_measurement_reaches_sounds_like(cfg):
         conn.execute("UPDATE tracks SET sound = ?, sound_checked = 1 WHERE id = ?", (json.dumps([0.5] * 52), tid))
     after = sound.library_vectors(cfg.db_path)
     assert tid not in before and tid in after
+
+
+def test_an_empty_library_has_nothing_to_offer(cfg, client):
+    assert client.post("/api/login", json={"username": "admin", "password": "hunter2"}).status_code == 200
+    old = catalog.get(cfg.db_path).songs[0]["id"]
+    with session(cfg.db_path) as conn:
+        conn.execute("DELETE FROM tracks")
+        conn.execute("DELETE FROM albums")
+    home = client.get("/api/home")
+    assert home.status_code == 200
+    mixes = client.get("/api/mixes")
+    assert mixes.status_code == 200 and all(m["trackCount"] == 0 for m in mixes.json()) or mixes.json() == []
+    assert client.get("/api/radio", params={"artist": "Band"}).status_code == 404
+    similar = client.get(f"/api/tracks/{old}/similar")
+    assert similar.status_code in (200, 404) and (similar.status_code == 404 or similar.json() == [])
