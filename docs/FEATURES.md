@@ -267,6 +267,30 @@ Redmi 9.
   (`new URL('x.js', document.querySelector('script[type=module]').src)`), not `/js/x.js`, which
   is a second copy. `tests/test_shell.py`, `tests/browser/shell_check.py` (nothing but `/` reaches
   the server on a second open; opens with the server gone).
+- **Unreleased (2.1.5-test builds): lighter on old machines.** The owner's Windows server
+  scanned for 200–585 s every 10 min and kept C: at 100%: their Robocopy G:→H: copy flooded
+  Windows' file cache (restarted with `/J`), and an open Admin page read the 141 MB songs table
+  six times every 15 s, refreshes piling up. Scans list folders with `os.scandir` and check
+  covers by name (`scanner._walk`, `covers.find_folder_image`), mtimes within 0.01 s count as
+  the same, and the "Scan:" log line says where the time went (`ScanResult.parts`); now 3–5 s.
+  Fingerprints live in their own table (`fingerprints`; songs table 141→42 MB on the owner's
+  library); Admin/Library/Mixes counts read the covering index `tracks_numbers`; Admin refreshes
+  every 30 s, one at a time; numpy uses one maths thread (`shelf.one_maths_thread`, about half the
+  CPU for the same answer); covers' sizes are kept (`cover_sizes`, `covers.size_of`, measured after
+  scans) so Library health no longer reads every cover after a restart (was 272 s). **Library
+  catalog** (`catalog.py`; spec `docs/superpowers/specs/2026-12-06-library-catalog-design.md`, plan
+  `docs/superpowers/plans/2026-12-06-library-catalog.md`): one compact copy of the songs in memory
+  (`Song`, `song["field"]` like a row; sound numbers as bytes) for Home, Mixes, Autoplay, radio,
+  similar, suggestions, making a playlist and Blend; triggers count changes (`library_rev`) and
+  stamp changed songs (`tracks.rev`, `db.CATALOG_FIELDS`), so a refresh reads one row when nothing
+  changed (0.4 ms) and only the changed songs otherwise; restores drop it. Same answers on the
+  owner's library copy (33 recorded, fixed time and seeds). Measured there: memory after Home and
+  Mixes 562→431 MB (peak 697→434), Mixes 4.3→3.3 s CPU, Home 2.0→1.9 s; the catalog holds 53 MB.
+  Targets missed (under 300 MB, half the CPU, catalog under 25 MB): the scoring loop over every
+  song, not loading, is most of the CPU, and the sound numbers alone are 16 MB of the catalog.
+  Also: Shelf's own 502 (MusicBrainz busy) is shown as its message instead of "Can't reach the
+  server" and offline mode (`web/js/unreachable.js`); "Use the album's own" works while MusicBrainz
+  is still being asked and says when there was nothing to undo (`hadFound`).
 - **2.1.4 (released 2026-12-06): Server speed (Admin).** Owner asked for optimizations;
   most requests answered in ~2 ms on the Windows server, but three froze 0.4–1.8 s, even trivial
   ones: something holding up the event loop. `pauses.py` ticks on the loop every 50 ms; a watcher
