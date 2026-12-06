@@ -76,6 +76,9 @@ class ShelfApi(private val base: HttpUrl, private val tokenProvider: () -> Strin
     suspend fun podcastSearch(q: String, live: Boolean = false): PodcastSearch =
         call(url("api/podcasts/search").newBuilder().addQueryParameter("q", q).apply { if (live) addQueryParameter("live", "1") }.build(),
             PodcastSearch.serializer(), method = "GET")
+    /** A show from search, to see and play its episodes before following it. */
+    suspend fun previewPodcast(feedUrl: String): PodcastShow =
+        call("api/podcasts/preview", PodcastShow.serializer(), buildJsonObject { put("feedUrl", feedUrl) }.toString().toRequestBody(JSON))
     suspend fun followPodcast(feedUrl: String): PodcastShow =
         call("api/podcasts", PodcastShow.serializer(), buildJsonObject { put("feedUrl", feedUrl) }.toString().toRequestBody(JSON))
     suspend fun unfollowPodcast(id: Int) = send("DELETE", "api/podcasts/$id")

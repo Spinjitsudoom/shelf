@@ -148,6 +148,7 @@ export const api = {
   podcasts: () => request("GET", "podcasts"),
   podcast: (id) => request("GET", `podcasts/${id}`),
   podcastSearch: (q, { live = false } = {}) => request("GET", `podcasts/search?q=${encodeURIComponent(q)}${live ? "&live=1" : ""}`),
+  previewPodcast: (feedUrl) => request("POST", "podcasts/preview", { feedUrl }),
   followPodcast: (feedUrl) => request("POST", "podcasts", { feedUrl }).then((r) => { podcastsChanged(); return r; }),
   unfollowPodcast: (id) => request("DELETE", `podcasts/${id}`).then((r) => { podcastsChanged(); return r; }),
   refreshPodcast: (id) => request("POST", `podcasts/${id}/refresh`),

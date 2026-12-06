@@ -295,6 +295,20 @@ def unfollow(conn, user_id: int, pid: int) -> None:
         conn.execute("DELETE FROM podcasts WHERE id = ?", (pid,))
 
 
+LOOKED_AT_KEEP = 86400  # a show someone only looked at (podcast previews), kept this long
+
+
+def tidy(conn, now: float | None = None) -> int:
+    """Shows someone looked at but nobody followed or kept an episode of go a day after the last
+    look. Returns how many went."""
+    gone = conn.execute(
+        """DELETE FROM podcasts WHERE COALESCE(checked_at, added_at, 0) < ?
+           AND NOT EXISTS (SELECT 1 FROM podcast_subs s WHERE s.podcast_id = podcasts.id)
+           AND NOT EXISTS (SELECT 1 FROM episode_saves v JOIN episodes e ON e.id = v.episode_id
+                           WHERE e.podcast_id = podcasts.id)""", ((now or time.time()) - LOOKED_AT_KEEP,))
+    return gone.rowcount
+
+
 def following(conn, user_id: int) -> set[int]:
     return {r[0] for r in conn.execute("SELECT podcast_id FROM podcast_subs WHERE user_id = ?", (user_id,))}
 
@@ -482,6 +496,7 @@ class Refresher:
         self._stop.wait(90)
         while not self._stop.is_set():
             with session(self.db_path) as conn:
+                tidy(conn)
                 due = [r[0] for r in conn.execute(
                     """SELECT p.id FROM podcasts p WHERE EXISTS (SELECT 1 FROM podcast_subs s WHERE s.podcast_id = p.id)
                        AND COALESCE(p.checked_at, 0) < ?""", (time.time() - CHECK_EVERY,))]

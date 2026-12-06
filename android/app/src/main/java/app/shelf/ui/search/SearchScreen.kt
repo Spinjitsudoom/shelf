@@ -236,13 +236,20 @@ fun SearchScreen(api: ShelfApi, onPlay: (List<Track>, Int, PlayContext) -> Unit,
                     if (shows("podcasts") && toFollow.isNotEmpty()) item { SectionTitle("Podcasts to follow") }
                     if (shows("podcasts")) items(toFollow, key = { "f" + it.feedUrl }) { p ->
                         Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 7.dp), verticalAlignment = Alignment.CenterVertically) {
-                            Box(Modifier.size(52.dp)) { CaseCover(p.image, p.title, albumColor(null, p.title)) }
-                            Spacer(Modifier.width(14.dp))
-                            Column(Modifier.weight(1f)) {
-                                Text(p.title, style = MaterialTheme.typography.titleMedium, color = Shelf.colors.ink, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                Text(listOf("Podcast", p.author).filter { it.isNotBlank() }.joinToString(", "), style = MaterialTheme.typography.bodySmall,
-                                    color = Shelf.colors.ink2, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            // The show itself opens it: its episodes, to play before following.
+                            Row(Modifier.weight(1f).clickable(enabled = adding == null, onClickLabel = "See the episodes") {
+                                adding = "open:" + p.feedUrl
+                                scope.launch { remember(query); app.shelf.ui.browse.previewShow(api, p, onShow, say); adding = null }
+                            }, verticalAlignment = Alignment.CenterVertically) {
+                                Box(Modifier.size(52.dp)) { CaseCover(p.image, p.title, albumColor(null, p.title)) }
+                                Spacer(Modifier.width(14.dp))
+                                Column(Modifier.weight(1f)) {
+                                    Text(p.title, style = MaterialTheme.typography.titleMedium, color = Shelf.colors.ink, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    Text(if (adding == "open:" + p.feedUrl) "Opening…" else listOf("Podcast", p.author).filter { it.isNotBlank() }.joinToString(", "),
+                                        style = MaterialTheme.typography.bodySmall, color = Shelf.colors.ink2, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                }
                             }
+                            Spacer(Modifier.width(8.dp))
                             androidx.compose.material3.OutlinedButton(enabled = adding == null, onClick = {
                                 adding = p.feedUrl
                                 scope.launch {

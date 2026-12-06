@@ -2753,21 +2753,35 @@ def create_app(cfg: Config, start_scanner: bool = True) -> FastAPI:
                 "SELECT p.feed_url, p.id FROM podcasts p JOIN podcast_subs s ON s.podcast_id = p.id AND s.user_id = ?", (uid(),))}
         return {"results": [r | {"following": r["feedUrl"] in have, "id": have.get(r["feedUrl"])} for r in results]}
 
-    @app.post("/api/podcasts")
-    async def add_podcast(body: PodcastBody):
-        """Follow a show by its feed."""
-        feed = body.feedUrl.strip()
+    async def _read_show(feed: str) -> dict:
+        """A show's feed, read; what went wrong, said plainly."""
         try:
-            show = await asyncio.to_thread(podcasts.fetch_show, feed)
+            return await asyncio.to_thread(podcasts.fetch_show, feed)
         except podcasts.FeedError as e:
             raise HTTPException(400, str(e))
         except urllib.error.HTTPError as e:
             raise HTTPException(400, "That show’s feed is gone." if e.code in (404, 410) else f"The podcast’s host said no ({e.code}).")
         except (OSError, ValueError):
             raise HTTPException(502, "Couldn’t reach that podcast. Try again in a moment.")
+
+    @app.post("/api/podcasts")
+    async def add_podcast(body: PodcastBody):
+        """Follow a show by its feed."""
+        feed = body.feedUrl.strip()
+        show = await _read_show(feed)
         with db() as conn:
             pid = podcasts.store(conn, feed, show)
             podcasts.follow(conn, uid(), pid)
+        return _podcast_page(pid)
+
+    @app.post("/api/podcasts/preview")
+    async def preview_podcast(body: PodcastBody):
+        """A show from search, to look at and play before following it: read and kept like a
+        followed one, but nobody follows it (podcasts.tidy clears it a day after the last look)."""
+        feed = body.feedUrl.strip()
+        show = await _read_show(feed)
+        with db() as conn:
+            pid = podcasts.store(conn, feed, show)
         return _podcast_page(pid)
 
     def _podcast_page(pid: int, limit: int = 300) -> dict:

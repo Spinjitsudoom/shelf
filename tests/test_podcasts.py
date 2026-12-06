@@ -2,6 +2,7 @@
 kept), and they never count as music plays."""
 
 import io
+import time
 
 import pytest
 
@@ -229,3 +230,35 @@ def test_your_episodes(client, feeds):
     assert client.get(f"/api/podcasts/{show['id']}").status_code == 200
     client.delete(f"/api/podcasts/episodes/{one['episodeId']}/saved")
     assert client.get(f"/api/podcasts/{show['id']}").status_code == 404
+
+
+def test_look_at_a_show_before_following_it(client, feeds):
+    # Owner: "I want to be able to see what the episodes are and preview them before I follow"
+    login(client)
+    show = client.post("/api/podcasts/preview", json={"feedUrl": FEED}).json()
+    assert show["title"] == "Some Show" and show["following"] is False and show["episodes"] == 2
+    assert [e["title"] for e in show["episodeList"]] == ["Episode 2: Again", "Episode 1: Hello"]
+    assert client.get("/api/podcasts").json()["shows"] == []  # not one of your shows
+    assert client.get(f"/api/podcasts/{show['id']}").json()["following"] is False
+    tid = show["episodeList"][0]["id"]
+    assert client.put(f"/api/tracks/{tid}/resume", json={"position": 60}).status_code == 200  # it plays
+    followed = client.post("/api/podcasts", json={"feedUrl": FEED}).json()
+    assert followed["id"] == show["id"] and followed["following"]
+    assert [s["title"] for s in client.get("/api/podcasts").json()["shows"]] == ["Some Show"]
+
+
+def test_shows_only_looked_at_are_tidied_away(client, feeds):
+    login(client)
+    seen = client.post("/api/podcasts/preview", json={"feedUrl": FEED}).json()
+    db = client.app.state.cfg.db_path
+    with session(db) as conn:
+        podcasts.tidy(conn)  # looked at just now: kept, someone may be listening
+        assert conn.execute("SELECT COUNT(*) FROM podcasts").fetchone()[0] == 1
+        podcasts.tidy(conn, now=time.time() + 2 * 86400)
+        assert conn.execute("SELECT COUNT(*) FROM podcasts").fetchone()[0] == 0
+    kept = client.post("/api/podcasts/preview", json={"feedUrl": FEED}).json()
+    client.put(f"/api/podcasts/episodes/{kept['episodeList'][0]['episodeId']}/saved")
+    with session(db) as conn:
+        podcasts.tidy(conn, now=time.time() + 2 * 86400)  # an episode kept: the show stays
+        assert conn.execute("SELECT COUNT(*) FROM podcasts").fetchone()[0] == 1
+    assert seen["title"] == kept["title"]

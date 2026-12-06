@@ -288,6 +288,12 @@ fun YourEpisodesCover(modifier: Modifier = Modifier) {
 }
 
 /** Podcasts: find shows by name or link, go on with episodes, new ones, and your shows. */
+/** Open a show from search without following it (the server keeps it a day). */
+suspend fun previewShow(api: ShelfApi, r: PodcastResult, onShow: (Int) -> Unit, say: (String) -> Unit) {
+    try { onShow(api.previewPodcast(r.feedUrl).id) }
+    catch (e: ShelfError) { say(e.message ?: "Couldn’t open that show") }
+}
+
 @Composable
 fun PodcastsScreen(api: ShelfApi, source: LibrarySource, onShow: (Int) -> Unit, onPlay: OnPlay, signedOut: SignedOutHandler, say: (String) -> Unit) {
     var reload by remember { mutableIntStateOf(0) }
@@ -345,13 +351,20 @@ fun PodcastsScreen(api: ShelfApi, source: LibrarySource, onShow: (Int) -> Unit, 
         results?.let { list ->
             items(list, key = { "r" + it.feedUrl }) { r ->
                 Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 7.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Box(Modifier.size(52.dp)) { CaseCover(r.image, r.title, albumColor(null, r.title)) }
-                    Spacer(Modifier.width(12.dp))
-                    Column(Modifier.weight(1f)) {
-                        Text(r.title, style = MaterialTheme.typography.titleMedium, color = Theme.colors.ink, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        Text(listOfNotNull(r.author.ifBlank { null }, r.episodes?.let { plural(it, "episode") }).joinToString(" · "),
-                            style = MaterialTheme.typography.bodySmall, color = Theme.colors.ink2, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    // The show itself opens it: its episodes, to play before following.
+                    Row(Modifier.weight(1f).clickable(enabled = adding == null, onClickLabel = "See the episodes") {
+                        if (r.following && r.id != null) onShow(r.id)
+                        else { adding = "open:" + r.feedUrl; scope.launch { previewShow(api, r, onShow, say); adding = null } }
+                    }, verticalAlignment = Alignment.CenterVertically) {
+                        Box(Modifier.size(52.dp)) { CaseCover(r.image, r.title, albumColor(null, r.title)) }
+                        Spacer(Modifier.width(12.dp))
+                        Column(Modifier.weight(1f)) {
+                            Text(r.title, style = MaterialTheme.typography.titleMedium, color = Theme.colors.ink, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Text(if (adding == "open:" + r.feedUrl) "Opening…" else listOfNotNull(r.author.ifBlank { null }, r.episodes?.let { plural(it, "episode") }).joinToString(" · "),
+                                style = MaterialTheme.typography.bodySmall, color = Theme.colors.ink2, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        }
                     }
+                    Spacer(Modifier.width(8.dp))
                     if (r.following && r.id != null) OutlinedButton(onClick = { onShow(r.id) }) { Text("Following", color = Theme.colors.cobalt) }
                     else Button(enabled = adding == null, onClick = {
                         adding = r.feedUrl
@@ -436,7 +449,7 @@ fun PodcastScreen(id: Int, api: ShelfApi, source: LibrarySource, onPlay: OnPlay,
                                 scope.launch {
                                     try {
                                         if (s.following) { api.unfollowPodcast(s.id); say("Stopped following ${s.title}"); onBack() }
-                                        else { api.followPodcast(s.feedUrl); reload++ }
+                                        else { api.followPodcast(s.feedUrl); say("Following ${s.title}"); reload++ }
                                     } catch (e: ShelfError) { say(e.message ?: "Couldn’t reach the server") }
                                 }
                             }) { Text(if (s.following) "Following" else "Follow", color = if (s.following) Theme.colors.cobalt else Theme.colors.ink) }

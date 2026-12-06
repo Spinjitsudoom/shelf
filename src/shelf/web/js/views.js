@@ -7,7 +7,7 @@ import { currentServer } from "./server.js";
 import { detectDevice } from "./connect.js";
 import { likeButton, likes } from "./likes.js";
 import { gripHtml } from "./queuedrag.js";
-import { episodeRow, wireEpisodes } from "./podcasts.js";
+import { episodeRow, previewShow, wireEpisodes } from "./podcasts.js";
 import { group, shell, wire } from "./settingsnav.js";
 import { applyPluginTheme, mountMyPlugins, pluginClick, pluginSection } from "./plugins.js";
 import { STYLE_LABEL, describe as describeTransition, isCustom, normalize as normalizeTransition } from "./transitions.js";
@@ -1000,12 +1000,16 @@ export async function searchView(el, query, player) {
     online.innerHTML = found.length ? `<h2 class="section-title">Podcasts to follow</h2>
       <ul class="pod-result-list">${found.map((x, i) => `
         <li class="pod-result">
-          <span class="pod-result-art" aria-hidden="true">${x.image ? `<img src="${esc(x.image)}" alt="" loading="lazy" referrerpolicy="no-referrer" onerror="this.remove()">` : ""}</span>
-          <span class="pod-result-text"><b>${esc(x.title)}</b><span>${esc(["Podcast", x.author].filter(Boolean).join(" · "))}</span></span>
+          <button class="pod-result-open" type="button" data-preview-pod="${i}" aria-label="${esc(`See the episodes of ${x.title}`)}">
+            <span class="pod-result-art" aria-hidden="true">${x.image ? `<img src="${esc(x.image)}" alt="" loading="lazy" referrerpolicy="no-referrer" onerror="this.remove()">` : ""}</span>
+            <span class="pod-result-text"><b>${esc(x.title)}</b><span>${esc(["Podcast", x.author].filter(Boolean).join(" · "))}</span></span>
+          </button>
           <button class="btn btn-small" type="button" data-follow-pod="${i}">Follow</button>
         </li>`).join("")}</ul>` : "";
   };
   online.addEventListener("click", async (e) => {
+    const open = e.target.closest("[data-preview-pod]");
+    if (open) { previewShow(found[Number(open.dataset.previewPod)], open); return; }
     const b = e.target.closest("[data-follow-pod]");
     if (!b) return;
     b.disabled = true;

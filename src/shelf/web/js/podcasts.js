@@ -118,11 +118,29 @@ function showCard(s) {
 function resultRow(r, i) {
   return `
     <li class="pod-result">
-      <span class="pod-result-art" aria-hidden="true">${r.image ? `<img src="${esc(r.image)}" alt="" loading="lazy" referrerpolicy="no-referrer" onerror="this.remove()">` : ""}</span>
-      <span class="pod-result-text"><b>${esc(r.title)}</b><span>${esc([r.author, r.episodes ? plural(r.episodes, "episode") : null].filter(Boolean).join(" · "))}</span></span>
+      <button class="pod-result-open" type="button" data-preview="${i}" aria-label="${esc(`See the episodes of ${r.title}`)}">
+        <span class="pod-result-art" aria-hidden="true">${r.image ? `<img src="${esc(r.image)}" alt="" loading="lazy" referrerpolicy="no-referrer" onerror="this.remove()">` : ""}</span>
+        <span class="pod-result-text"><b>${esc(r.title)}</b><span>${esc([r.author, r.episodes ? plural(r.episodes, "episode") : null].filter(Boolean).join(" · "))}</span></span>
+      </button>
       ${r.following ? `<a class="btn btn-small" href="#/podcast/${r.id}">Following</a>`
     : `<button class="btn btn-small btn-primary" type="button" data-follow="${i}">Follow</button>`}
     </li>`;
+}
+
+/** Open a show from search, to see and play its episodes before following it. */
+export async function previewShow(r, button) {
+  if (r.following && r.id) { location.hash = `#/podcast/${r.id}`; return; }
+  button.disabled = true;
+  button.setAttribute("aria-busy", "true");
+  try {
+    const show = await api.previewPodcast(r.feedUrl);
+    location.hash = `#/podcast/${show.id}`;
+  } catch (err) {
+    toast(err.message);
+  } finally {
+    button.disabled = false;
+    button.removeAttribute("aria-busy");
+  }
 }
 
 /** The Podcasts page: find shows, what to go on with, new episodes, and your shows. */
@@ -173,6 +191,8 @@ export async function podcastsView(el, player, { q = "" } = {}) {
   };
   form.addEventListener("submit", (e) => { e.preventDefault(); find(); });
   out.addEventListener("click", async (e) => {
+    const open = e.target.closest("[data-preview]");
+    if (open) { previewShow(results[Number(open.dataset.preview)], open); return; }
     const b = e.target.closest("[data-follow]");
     if (!b) return;
     b.disabled = true;
@@ -211,7 +231,7 @@ export async function podcastView(el, id, player, { unheard = false } = {}) {
             <p class="album-facts">${esc(facts)}${s.error ? `<br>The last check didn’t work: ${esc(s.error)}` : ""}</p>
             <div class="album-actions">
               ${next ? `<button class="btn btn-album" type="button" data-pod="play"><svg><use href="#i-play"/></svg>${next.position > 0 ? "Resume" : "Play latest"}</button>` : ""}
-              <button class="btn follow-btn" type="button" data-pod="follow" aria-pressed="${s.following}">${s.following ? "Following" : "Follow"}</button>
+              <button class="btn follow-btn${s.following ? "" : " btn-primary"}" type="button" data-pod="follow" aria-pressed="${s.following}">${s.following ? "Following" : "Follow"}</button>
               ${s.following ? `<button class="icon-btn" type="button" data-pod="refresh" aria-label="Check for new episodes" title="Check for new episodes"><svg><use href="#i-refresh"/></svg></button>` : ""}
               ${s.link ? `<a class="btn" href="${esc(s.link)}" target="_blank" rel="noopener">Website</a>` : ""}
             </div>
@@ -253,6 +273,7 @@ export async function podcastView(el, id, player, { unheard = false } = {}) {
             location.hash = "#/podcasts";
           } else {
             await api.followPodcast(s.feedUrl);
+            toast(`Following ${s.title}`);
             redraw();
           }
           break;
