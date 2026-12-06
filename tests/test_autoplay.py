@@ -371,3 +371,38 @@ def test_artist_era_is_the_earliest_album_year():
     assert eras["smokie"] == 1975 and "various artists" not in eras
     assert autoplay.era_key(row("Smokie", 1975, "Various Artists")) == "smokie"
     assert autoplay.era_key(row("Eminem feat. Rihanna", 2010, "Eminem")) == "eminem"
+
+
+def test_fence_ignores_common_genres():
+    w = genres.words
+    s = autoplay.Specific(frozenset({"rock"}), frozenset({"rock"}))
+    metal, rock = frozenset({"heavy metal", "rock"}), frozenset({"rock"})
+    emo = frozenset({"emo", "rock"})
+    # sharing only "rock" with metal isn't enough any more
+    assert autoplay.in_fence(emo, metal, w(metal), 0.0, w)
+    assert not autoplay.in_fence(emo, metal, w(metal), 0.0, w, specific=s)
+    # a context of only common genres has nothing to go on: genre doesn't decide
+    assert autoplay.in_fence(emo, rock, w(rock), 0.0, w, specific=s)
+    assert autoplay.in_fence(frozenset({"thrash metal", "rock"}), metal, w(metal), 0.0, w, specific=s)  # "metal"
+
+
+def test_anchor_keeps_to_the_era():
+    w = genres.words
+    s = autoplay.Specific(frozenset({"rock"}), frozenset({"rock"}))
+    rock = frozenset({"rock"})
+    seger = autoplay.Anchor(None, rock, w(rock), eras=frozenset({1966}))
+    near = lambda g, era, a: autoplay.near_anchor(g, None, 0.0, w, a, specific=s, era=era)
+    assert not near(frozenset({"heavy metal", "rock"}), 1983, seger)   # 17 years, only "rock" shared
+    assert near(frozenset({"glam rock", "rock"}), 1975, seger)
+    assert near(frozenset({"rock and roll", "rock"}), 1956, seger)
+    assert near(frozenset({"rock"}), None, seger)                       # no era: not held back
+    metal = frozenset({"heavy metal", "metal", "rock"})
+    metallica = autoplay.Anchor(None, metal, w(metal), eras=frozenset({1983}))
+    assert near(frozenset({"nu metal", "metal"}), 2000, metallica)
+    assert near(frozenset({"power metal", "heavy metal"}), 2008, metallica)
+    assert not near(frozenset({"power metal", "heavy metal"}), 2015, metallica)  # 32 years
+    assert not near(frozenset({"emo", "rock"}), 2002, metallica)               # nothing specific shared
+    assert not near(frozenset({"emo", "rock"}), 2002, autoplay.Anchor(None, metal, w(metal)))  # no eras: genre alone
+    # the energy and anchor rules still apply through fits()
+    assert not autoplay.fits(frozenset({"glam rock"}), rock, w(rock), 0.0, w, energy=0.5, target=0.5,
+                             anchor=seger, specific=s, era=1999)

@@ -119,49 +119,68 @@ def _get(row, key: str):
 
 class Anchor(NamedTuple):
     """The songs the person chose, where Autoplay started: their mean energy (None when none is
-    measured), their genres and those genres' words."""
+    measured), their genres and those genres' words, and their artists' eras."""
     energy: float | None
     genres: frozenset[str]
     words: frozenset[str]
+    eras: frozenset[int] = frozenset()
+
+
+def _shares(song_genres: frozenset[str], genres: frozenset[str], words: frozenset[str],
+            words_of: Callable[[frozenset[str]], frozenset[str]], specific: Specific) -> tuple[bool, bool]:
+    """(whether there's anything to compare, whether a genre or genre word is shared), common
+    genres and words left out of both sides."""
+    mine, theirs = specific.of(song_genres), specific.of(genres)
+    if not mine or not theirs:
+        return False, False
+    shared = bool(mine & theirs) or bool(specific.words_of(mine, words_of) & (words - specific.common_words))
+    return True, shared
 
 
 def in_fence(song_genres: frozenset[str], context_genres: frozenset[str], context_words: frozenset[str],
-             sounds_like: float, words_of: Callable[[frozenset[str]], frozenset[str]]) -> bool:
+             sounds_like: float, words_of: Callable[[frozenset[str]], frozenset[str]],
+             specific: Specific | None = None) -> bool:
     """Whether a song fits the music Autoplay is following. No genres to go on (the music
-    followed, or the song: most songs in a real library have no genre tag): it fits."""
-    if not context_genres or not song_genres:
-        return True
-    if song_genres & context_genres:
-        return True
-    if words_of(song_genres) & context_words:
-        return True
-    return sounds_like >= SOUNDS_VERY_LIKE
+    followed, or the song: most songs in a real library have no genre tag, and common genres
+    like "rock" don't count): it fits."""
+    known, shared = _shares(song_genres, context_genres, context_words, words_of, specific or Specific())
+    return not known or shared or sounds_like >= SOUNDS_VERY_LIKE
 
 
 def fits(song_genres: frozenset[str], context_genres: frozenset[str], context_words: frozenset[str],
          sounds_like: float, words_of: Callable[[frozenset[str]], frozenset[str]], *,
          energy: float | None, target: float | None, anchor: Anchor | None = None,
-         sounds_like_anchor: float = 0.0) -> bool:
+         sounds_like_anchor: float = 0.0, specific: Specific | None = None, era: int | None = None) -> bool:
     """Whether a song may follow: by energy when both it and the songs just played are measured,
     else by genre (in_fence); and, given the `anchor`, only when it's near where Autoplay
-    started (near_anchor; `sounds_like_anchor`: sound.nearest to the chosen songs)."""
+    started (near_anchor; `sounds_like_anchor`: sound.nearest to the chosen songs; `era`: when
+    the song's artist started)."""
     if energy is not None and target is not None:
         follows = abs(energy - target) <= ENERGY_STEP + 1e-9
     else:
-        follows = in_fence(song_genres, context_genres, context_words, sounds_like, words_of)
-    return follows and (anchor is None or near_anchor(song_genres, energy, sounds_like_anchor, words_of, anchor))
+        follows = in_fence(song_genres, context_genres, context_words, sounds_like, words_of, specific)
+    return follows and (anchor is None or near_anchor(song_genres, energy, sounds_like_anchor, words_of, anchor,
+                                                      specific=specific, era=era))
 
 
 def near_anchor(song_genres: frozenset[str], energy: float | None, sounds_like_anchor: float,
-                words_of: Callable[[frozenset[str]], frozenset[str]], anchor: Anchor) -> bool:
+                words_of: Callable[[frozenset[str]], frozenset[str]], anchor: Anchor, *,
+                specific: Specific | None = None, era: int | None = None) -> bool:
     """Whether a song is within reach of the songs the person chose: its energy within
-    ANCHOR_REACH of theirs (when both are measured), and a genre or genre word in common with
-    them, or a sound close to theirs (when both have genres)."""
+    ANCHOR_REACH of theirs (when both are measured); a genre or genre word in common with them
+    that isn't common in the library, or a sound close to theirs (when both have such genres);
+    and its artist's era within ERA_GAP of theirs, ERA_GAP_SHARED with a genre in common (when
+    both are known)."""
     if energy is not None and anchor.energy is not None and abs(energy - anchor.energy) > ANCHOR_REACH + 1e-9:
         return False
-    if not anchor.genres or not song_genres or song_genres & anchor.genres or words_of(song_genres) & anchor.words:
-        return True
-    return sounds_like_anchor >= ANCHOR_SOUND - 1e-9
+    known, shared = _shares(song_genres, anchor.genres, anchor.words, words_of, specific or Specific())
+    if known and not shared and sounds_like_anchor < ANCHOR_SOUND - 1e-9:
+        return False
+    if era is not None and anchor.eras:
+        gap = min(abs(era - e) for e in anchor.eras)
+        if gap > (ERA_GAP_SHARED if shared else ERA_GAP):
+            return False
+    return True
 
 
 def artist_key(t: dict) -> str:
