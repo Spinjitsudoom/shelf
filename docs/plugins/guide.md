@@ -69,7 +69,7 @@ permissions = ["history"]         # what it may do, see "Permissions" below (too
 [[settings]]                      # each person's own settings
 key = "skip_recent_days"
 label = "Don't pick songs I played in the last"
-type = "number"                   # text, secret, number, switch, choice, multiline
+type = "number"                   # text, secret, number, switch, choice, multiline, playlists
 default = 30
 unit = "days"
 min = 1
@@ -94,6 +94,22 @@ Settings types:
 - `number`: with optional `unit`, `min` and `max`.
 - `switch`: on or off.
 - `choice`: one of `choices = ["a", "b"]`.
+- `playlists` (toolkit 1.5): the person ticks any of their own playlists. Your code gets their ids
+  as a list, `ctx.settings["play_on"] == [3, 12]`, empty until they tick one. It starts empty (a
+  `default` is ignored), and it's only for `[[settings]]`: the server has no playlists of its own.
+  A playlist that was deleted stays in the list until the person saves again, so match ids
+  rather than assume each one is there.
+
+  ```toml
+  [[settings]]
+  key = "play_on"
+  label = "Play the effect when I open"
+  type = "playlists"
+  help = "Tick the playlists that get the effect every time you open them."
+  ```
+
+  A plugin with a `playlists` setting needs toolkit 1.5 (`toolkit = ">=1.5, <2"`): older servers
+  refuse a setting type they don't know.
 
 Every app draws these forms itself, including Android's native settings, so a plugin needs no
 app update.
@@ -526,7 +542,7 @@ Every call returns a promise. A call this Shelf doesn't have rejects with "not i
 
 | Call | What it does | Needs |
 |---|---|---|
-| `shelf.version` | `"1.4"` | |
+| `shelf.version` | `"1.5"` | |
 | `shelf.can("play")` | true if the page may: takes a call or a permission name | |
 | `shelf.context` | `{slot, kind, item, user, theme}`: where it's shown (`page`, `overlay`, `panel`), what it's on, the person's name and the app's colours | |
 | `shelf.call(method, path, body)` | the plugin's own routes | |
@@ -600,8 +616,9 @@ older still refuse an unknown name and the plugin won't load, so guard a newer h
 
 ## Toolkit versions
 
-This is toolkit **1.4**. 1.1 added overlays and `open` to menu entries; 1.2 added
+This is toolkit **1.5**. 1.1 added overlays and `open` to menu entries; 1.2 added
 `play.started` and `ctx.actions.overlay`; 1.3 added `screen_opened`; 1.4 added permissions,
-sealed pages and the bridge, panels, sidebar entries, `supports()` and `toolkit_at_least()`. New hooks and fields
+sealed pages and the bridge, panels, sidebar entries, `supports()` and `toolkit_at_least()`; 1.5
+added the `playlists` setting. New hooks and fields
 keep it at 1.x, so a plugin written for 1.0 keeps working. Anything changed or removed would make it 2.0, and Shelf only loads a plugin whose
 `toolkit` range includes its own version. Write `toolkit = ">=1.0, <2"`.

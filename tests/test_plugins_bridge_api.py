@@ -50,7 +50,7 @@ def test_frame_info(client):
     assert info["src"].startswith("/plugins/flip/~") and info["src"].endswith("/index.html")
     assert info["permissions"] == ["playback", "network"]  # the effective set, in PERMISSIONS order
     assert info["missing"] == [{"name": "history", "text": PERMISSION_TEXT["history"]}]
-    assert info["name"] == "flip" and info["toolkit"] == "1.4"
+    assert info["name"] == "flip" and info["toolkit"] == "1.5"
     assert info["coverSig"]
     # the link it hands out opens the page with no cookie at all
     assert TestClient(client.app).get(info["src"]).status_code == 200

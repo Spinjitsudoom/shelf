@@ -1,4 +1,4 @@
-# Shelf plugin toolkit 1.4: reference
+# Shelf plugin toolkit 1.5: reference
 
 Generated from the toolkit's code by `python -m shelf.plugins.reference`; the guide
 (guide.md) explains how the pieces fit together.
@@ -264,7 +264,7 @@ Lines in the plugin's log, shown to the admin in Admin → Plugins.
 A plugin's description file, plugin.toml: who it is, which toolkit versions it works with, what
 it does with your data, and its two settings forms (each person's, and the server's).
 
-Setting types: `text`, `secret`, `number`, `switch`, `choice`, `multiline`.
+Setting types: `text`, `secret`, `number`, `switch`, `choice`, `multiline`, `playlists`.
 
 ## theme.toml
 

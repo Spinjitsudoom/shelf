@@ -9,7 +9,7 @@ from test_plugins_seams import install
 
 
 def test_toolkit_is_1_4():
-    assert shelf.plugins.TOOLKIT == "1.4"
+    assert shelf.plugins.TOOLKIT == "1.5"
 
 
 def test_unknown_event_is_skipped():
@@ -50,8 +50,8 @@ def test_supports():
 
 
 def test_toolkit_at_least():
-    assert toolkit_at_least("1.3") and toolkit_at_least("1.4")
-    assert not toolkit_at_least("1.5")
+    assert toolkit_at_least("1.3") and toolkit_at_least("1.5")
+    assert not toolkit_at_least("1.6")
 
 
 def test_skipped_logged_on_load(client):

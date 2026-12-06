@@ -204,7 +204,7 @@ def test_sealed_pages_in_chromium():
         assert r["can"]["value"] == {"history": True, "playback": False, "my_music": False}
         assert r["context"]["value"]["slot"] == "page" and r["context"]["value"]["user"] == {"name": "admin"}
         assert set(r["context"]["value"]["theme"]) == {"dark", "colors"}
-        assert r["version"]["value"] == "1.4"
+        assert r["version"]["value"] == "1.5"
         assert r["nowPlaying"]["ok"] and set(r["nowPlaying"]["value"]) >= {"song", "playing", "position", "from", "device"}
         assert r["play"] == {"ok": False, "error": 'sealer needs the "playback" permission: add it to plugin.toml',
                              "type": "Error"}, r["play"]

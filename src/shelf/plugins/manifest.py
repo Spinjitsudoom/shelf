@@ -14,7 +14,7 @@ it does with your data, and its two settings forms (each person's, and the serve
     [[settings]]                  # each person's own
     key = "skip_recent_days"
     label = "Don't pick songs I played in the last"
-    type = "number"               # text, secret, number, switch, choice, multiline
+    type = "number"               # text, secret, number, switch, choice, multiline, playlists
     default = 30
     unit = "days"                 # optional: help, choices, unit, min, max
 
@@ -29,7 +29,8 @@ import tomllib
 from dataclasses import dataclass, field
 from pathlib import Path
 
-TYPES = ("text", "secret", "number", "switch", "choice", "multiline")
+TYPES = ("text", "secret", "number", "switch", "choice", "multiline", "playlists")
+MAX_PLAYLISTS = 500   # ids a playlists setting keeps
 ID = re.compile(r"^[a-z0-9][a-z0-9-]{0,62}$")
 # Words Shelf uses for its own addresses under /api/plugins/ (/api/plugins/store/<id>/install …):
 # a plugin with one of these ids would share them.
@@ -58,7 +59,8 @@ class Field:
     max: float | None = None
 
     def json(self) -> dict:
-        return {"key": self.key, "label": self.label, "type": self.type, "default": None if self.type == "secret" else self.default,
+        default = None if self.type == "secret" else "" if self.type == "playlists" else self.default
+        return {"key": self.key, "label": self.label, "type": self.type, "default": default,
                 "help": self.help, "choices": self.choices, "unit": self.unit, "min": self.min, "max": self.max}
 
 
@@ -104,10 +106,12 @@ def _fields(raw, where: str) -> list[Field]:
             raise ManifestError(f"{where} {key} needs a label")
         if kind not in TYPES:
             raise ManifestError(f"{where} {key} has type {kind!r}; it must be one of {', '.join(TYPES)}")
+        if kind == "playlists" and where != "settings":
+            raise ManifestError(f"{where} {key}: playlists is for each person's own settings ([[settings]])")
         choices = [str(c) for c in f.get("choices", [])]
         if kind == "choice" and not choices:
             raise ManifestError(f"{where} {key} is a choice with no choices")
-        out.append(Field(key=key, label=label.strip(), type=kind, default=f.get("default"), help=str(f.get("help", "")),
+        out.append(Field(key=key, label=label.strip(), type=kind, default=[] if kind == "playlists" else f.get("default"), help=str(f.get("help", "")),
                          choices=choices, unit=str(f.get("unit", "")), min=f.get("min"), max=f.get("max")))
     return out
 
@@ -224,6 +228,18 @@ def defaults(fields: list[Field]) -> dict:
     return clean(fields, {})
 
 
+def playlist_ids(v) -> list[int]:
+    """A playlists setting's value as plugin code gets it: positive ids, no repeats, in order, at most
+    MAX_PLAYLISTS. Takes a list (other things in it are dropped) or the text the apps show ("1,3")."""
+    if isinstance(v, str):
+        raw = [int(d) for d in re.findall(r"\d+", v)]
+    elif isinstance(v, (list, tuple)):
+        raw = [int(x) for x in v if isinstance(x, (int, float)) and not isinstance(x, bool) and float(x).is_integer()]
+    else:
+        raw = []
+    return list(dict.fromkeys(i for i in raw if i > 0))[:MAX_PLAYLISTS]
+
+
 def clean(fields: list[Field], values: dict) -> dict:
     """`values` made to fit the form: known keys only, numbers and switches turned into numbers and
     switches, numbers kept within min/max, missing ones from their default. A choice that isn't
@@ -246,6 +262,8 @@ def clean(fields: list[Field], values: dict) -> dict:
                 v = int(v) if float(v).is_integer() else v
         elif f.type == "switch":
             v = v if isinstance(v, bool) else str(v).lower() in ("1", "true", "yes", "on") if v is not None else False
+        elif f.type == "playlists":
+            v = playlist_ids(v)
         elif f.type == "choice":
             v = f.choices[0] if v is None else str(v)
             if v not in f.choices:
