@@ -30,6 +30,7 @@ jobs:
             echo "::error::The tag is ${GITHUB_REF_NAME} but src/shelf/__init__.py says $version"; exit 1
           fi
           IFS=. read -r major minor patch <<< "$version"
+          patch=${patch%%[^0-9]*}  # a test build, 2.1.5-test1: patch 5
           echo "version=$version" >> "$GITHUB_OUTPUT"
           echo "code=$((major * 10000 + minor * 100 + patch))" >> "$GITHUB_OUTPUT"
 

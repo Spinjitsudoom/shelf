@@ -27,6 +27,16 @@ def test_versions_compare_as_numbers():
     assert not updates.newer("v0.5.9", "0.6.0")
 
 
+def test_a_test_build_updates_to_its_release():
+    # a test build ("2.1.5-test1") is older than the release it comes before, and newer than
+    # the one before it; the digits after the dash aren't part of the patch number
+    assert updates.parse("2.1.5-test1") == (2, 1, 5)
+    assert updates.newer("v2.1.5", "2.1.5-test1")
+    assert updates.newer("v2.1.6", "2.1.5-test1")
+    assert not updates.newer("v2.1.4", "2.1.5-test1")
+    assert not updates.newer("v2.1.5-test1", "2.1.5")
+
+
 def test_check_finds_a_newer_release(monkeypatch):
     fake_release(monkeypatch, "v99.0.0", ["Shelf-Server-Setup-99.0.0.exe"])
     u = updates.Updates()

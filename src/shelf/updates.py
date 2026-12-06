@@ -23,6 +23,7 @@ from __future__ import annotations
 import json
 import logging
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -49,11 +50,18 @@ def parse(version: str) -> tuple[int, ...]:
     """'v0.7.1' -> (0, 7, 1). Anything after the numbers ('-beta') is ignored."""
     out = []
     for part in version.strip().lstrip("vV").split("."):
-        digits = "".join(c for c in part if c.isdigit()) if part[:1].isdigit() else ""
+        digits = re.match(r"\d*", part).group()  # "5-test1" is 5
         if not digits:
             break
         out.append(int(digits))
+        if digits != part:  # the rest is a label
+            break
     return tuple(out)
+
+
+def _test_build(version: str) -> bool:
+    """A test build ("2.1.5-test1") comes before the release of its numbers."""
+    return bool(re.search(r"\d[-+~]", version))
 
 
 QUIET = 30 * 60  # nothing played for this long
@@ -71,7 +79,8 @@ def should_install(hour: int, idle: float, pending: float) -> bool:
 
 
 def newer(latest: str, current: str = __version__) -> bool:
-    return parse(latest) > parse(current)
+    a, b = parse(latest), parse(current)
+    return a > b or (a == b and _test_build(current) and not _test_build(latest))
 
 
 def install_kind() -> str:
