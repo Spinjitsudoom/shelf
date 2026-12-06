@@ -5,6 +5,7 @@
 // downloaded albums, playlists and Favourites still open, from what was saved with them.
 
 import { keepForLater, offline } from "./offline.js";
+import { unreachable } from "./unreachable.js";
 
 let onUnauthorized = () => {};
 export const setUnauthorizedHandler = (fn) => { onUnauthorized = fn; };
@@ -35,10 +36,16 @@ async function request(method, path, body) {
     setOffline(true);
     throw new ApiError(0, "You’re offline");
   }
-  // A proxy or the phone itself may answer for an unreachable server.
+  // A proxy or the phone itself may answer for an unreachable server; Shelf's own 502 says why
+  // something it asked didn't answer (unreachable.js).
   if (res.status === 502 || res.status === 503 || res.status === 504) {
-    setOffline(true);
-    throw new ApiError(0, "Can’t reach the server");
+    const text = await res.text().catch(() => "");
+    if (unreachable(res.status, text)) {
+      setOffline(true);
+      throw new ApiError(0, "Can’t reach the server");
+    }
+    setOffline(false);
+    throw new ApiError(res.status, JSON.parse(text).detail);
   }
   setOffline(false);
   if (res.status === 401 && path !== "login" && path !== "logout") {
