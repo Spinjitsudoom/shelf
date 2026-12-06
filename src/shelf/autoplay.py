@@ -9,16 +9,26 @@
   country ends up as rap. Its energy within ANCHOR_REACH of theirs, and, when they have genres,
   a genre or genre word in common with them or a sound close to theirs (ANCHOR_SOUND), so a
   cross-genre surprise that really sounds alike still gets in.
+- Common genres say little: in a library where most artists are "rock" (MusicBrainz gives many
+  artists plain "rock", Bob Seger nothing else), sharing it doesn't make two songs alike. A genre
+  held by more than COMMON_SHARE of the artists is left out of the fence and counts for little.
+- Eras: each artist's era is the earliest album year of theirs in the library (song years are
+  often a compilation's or remaster's), and a song's artist must have started within ERA_GAP
+  years of an artist the person chose, or ERA_GAP_SHARED when they share a genre that isn't
+  common, so Bob Seger leads to Creedence and Smokie, Metallica to Linkin Park and Sabaton, and
+  Elvis never to My Chemical Romance.
 - Spacing: the same artist never twice within a few songs (the songs just played count), and
   at most a couple of songs per artist in one batch.
 """
 
 from __future__ import annotations
 
+import time
 from collections.abc import Callable, Iterable
 from typing import NamedTuple
 
 from . import videos
+from .releases import SKIP as NOT_AN_ARTIST
 
 # How alike two songs' sound must be (sound.nearest: -1..1) to cross the genre fence.
 SOUNDS_VERY_LIKE = 0.8
@@ -28,6 +38,83 @@ ENERGY_STEP = 0.20
 ANCHOR_REACH = 0.30
 # How alike a song from other genres must sound to the songs the person chose (sound.nearest).
 ANCHOR_SOUND = 0.6
+
+
+# A genre (or genre word) held by more than this share of the artists with genres is common...
+COMMON_SHARE = 0.2
+# ...once at least this many artists have genres (fewer can't tell common from chance).
+COMMON_MIN_ARTISTS = 20
+# How far apart (years) the start of a song's artist and of an artist the person chose may be;
+# further when they share a genre that isn't common (metal: Metallica 1983, Sabaton 2008).
+ERA_GAP = 15
+ERA_GAP_SHARED = 25
+# Album years outside these aren't believed (a stray 1900 tag, a typo'd 2999).
+FIRST_YEAR = 1920
+
+
+class Specific(NamedTuple):
+    """The library's common genres and genre words (see COMMON_SHARE)."""
+    common: frozenset[str] = frozenset()
+    common_words: frozenset[str] = frozenset()
+
+    def of(self, genres: frozenset[str]) -> frozenset[str]:
+        """`genres` without the common ones."""
+        return genres - self.common if self.common else genres
+
+    def words_of(self, genres: frozenset[str], words_fn: Callable[[frozenset[str]], frozenset[str]]) -> frozenset[str]:
+        """The words of `genres` without the common ones."""
+        w = words_fn(genres)
+        return w - self.common_words if self.common_words else w
+
+
+def specificity(artist_genres: Iterable[frozenset[str]],
+                words_fn: Callable[[frozenset[str]], frozenset[str]]) -> Specific:
+    """Which genres and genre words are common, from each artist's genres (artists without any
+    don't count)."""
+    held: dict[str, int] = {}
+    worded: dict[str, int] = {}
+    n = 0
+    for gs in artist_genres:
+        if not gs:
+            continue
+        n += 1
+        for g in gs:
+            held[g] = held.get(g, 0) + 1
+        for w in words_fn(frozenset(gs)):
+            worded[w] = worded.get(w, 0) + 1
+    if n < COMMON_MIN_ARTISTS:
+        return Specific()
+    return Specific(frozenset(g for g, k in held.items() if k > COMMON_SHARE * n),
+                    frozenset(w for w, k in worded.items() if k > COMMON_SHARE * n))
+
+
+def era_key(row) -> str:
+    """Whose era a song has: its album's artist, or its own artist on a various-artists album."""
+    album_artist = videos.fold(_get(row, "album_artist_name") or "")
+    if album_artist and album_artist not in NOT_AN_ARTIST:
+        return album_artist
+    return videos.fold(_get(row, "artist") or "")
+
+
+def artist_eras(rows, this_year: int | None = None) -> dict[str, int]:
+    """{era_key: the earliest believable album year of that artist's songs}."""
+    this_year = this_year or time.localtime().tm_year
+    eras: dict[str, int] = {}
+    for r in rows:
+        y = _get(r, "year")
+        if not y or not FIRST_YEAR <= y <= this_year:
+            continue
+        k = era_key(r)
+        if k and (k not in eras or y < eras[k]):
+            eras[k] = y
+    return eras
+
+
+def _get(row, key: str):
+    try:
+        return row[key]
+    except (KeyError, IndexError):
+        return None
 
 
 class Anchor(NamedTuple):

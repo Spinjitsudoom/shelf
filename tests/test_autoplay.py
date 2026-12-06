@@ -342,3 +342,32 @@ def test_autoplay_with_titles_in_any_script(tmp_path):
         got = [x["title"] for x in similar(c, songs["光"]["id"], limit=10)]
         assert len(got) >= 6 and "Кукушка" in got, got
         assert len(c.post("/api/suggest", json={"trackIds": [songs["光"]["id"]], "limit": 10}).json()) == 8
+
+
+# ---------- how specific a genre is, and when an artist started ----------
+
+def test_common_genres_only_in_a_big_library():
+    w = genres.words
+    artists = [frozenset({"rock"})] * 17 + [frozenset({"rock", "rockabilly"})] * 3 + [frozenset({"hip hop"})] * 5
+    s = autoplay.specificity(artists, w)
+    assert s.common == {"rock"} and "rockabilly" not in s.common
+    assert s.of(frozenset({"rock", "rockabilly"})) == {"rockabilly"}
+    assert "rock" in s.common_words and "hip" not in s.common_words
+    small = autoplay.specificity([frozenset({"rock"})] * 10, w)  # too few artists to tell
+    assert not small.common and small.of(frozenset({"rock"})) == {"rock"}
+    assert not autoplay.specificity([], w).common
+
+
+def row(artist, year, album_artist=None):
+    return {"artist": artist, "album_artist_name": album_artist or artist, "year": year}
+
+
+def test_artist_era_is_the_earliest_album_year():
+    eras = autoplay.artist_eras([row("Bob Seger", 2018), row("Bob Seger", 1966), row("Bob Seger", 1905),
+                                 row("Bob Seger", 2999), row("Elvis Presley", None),
+                                 row("Smokie", 1975, "Various Artists"), row("Smokie", 1980)])
+    assert eras["bob seger"] == 1966
+    assert "elvis presley" not in eras
+    assert eras["smokie"] == 1975 and "various artists" not in eras
+    assert autoplay.era_key(row("Smokie", 1975, "Various Artists")) == "smokie"
+    assert autoplay.era_key(row("Eminem feat. Rihanna", 2010, "Eminem")) == "eminem"
