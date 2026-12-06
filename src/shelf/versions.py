@@ -147,6 +147,11 @@ def kind(title: str | None, album_title: str | None) -> str | None:
     return _album_kind(album_title) if album_title else None
 
 
+def fold_text(s: str | None) -> str:
+    """Any text folded the way base() folds titles: lowercase words in any script, punctuation gone."""
+    return _fold(s or "")
+
+
 def base(title: str | None) -> str:
     """The song's own name, folded: the title without its version, remaster or feat. parts,
     so "Hurt (Live) [2011 Remaster]" and "Hurt" are the same song but "Song (Part 2)" isn't

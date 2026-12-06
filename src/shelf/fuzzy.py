@@ -236,6 +236,11 @@ def where(ms: list[Match], cols: list[str], artist_cols: list[str] | None = None
     return " AND ".join(clauses), params
 
 
+def hits(ms: list[Match], col: str) -> tuple[str, list]:
+    """SQL counting how many of the words (as typed) are in `col`: to fetch the likeliest first."""
+    return "(" + " + ".join(f"({col} LIKE ? ESCAPE '\\')" for _ in ms) + ")", [_like(m.term) for m in ms]
+
+
 def order(ms: list[Match], cols: list[str]) -> tuple[str, list]:
     """An ORDER BY part that puts plain matches first ("" when nothing was found another way)."""
     if all(m.plain for m in ms):
