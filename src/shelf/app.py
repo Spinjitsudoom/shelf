@@ -49,7 +49,7 @@ from . import __version__
 from .auth import COOKIE, MAX_AGE, Auth, User, check_username, token_from
 from .config import Config
 from .db import T_COLUMNS, get_meta, init_db, session, set_meta
-from .scanner import scan, warm_covers
+from .scanner import measure_cover_sizes, scan, warm_covers
 from . import scanner as scanner_mod
 
 log = logging.getLogger("shelf")
@@ -104,6 +104,7 @@ class ScanManager:
             if result.failed:
                 log.warning("Could not read %d files, e.g. %s", len(result.failed), result.failed[:3])
             warm_covers(self.cfg)
+            measure_cover_sizes(self.cfg)  # for Library health, so opening it doesn't read every cover
             self.state["last"] = {
                 "added": result.added, "updated": result.updated, "removed": result.removed,
                 "failed": len(result.failed), "seconds": result.seconds, "finishedAt": time.time(),
@@ -927,26 +928,10 @@ def create_app(cfg: Config, start_scanner: bool = True) -> FastAPI:
 
     # ---------- library health ----------
 
-    cover_sizes: dict[tuple[str, float], tuple[int, int] | None] = {}
-
     def _cover_size(src: str) -> tuple[int, int] | None:
-        """The size of an album's cover at its source (remembered until the file changes)."""
-        import io
-
-        from PIL import Image
-
-        path = Path(src.partition(":")[2])
-        try:
-            mtime = path.stat().st_mtime
-        except OSError:
-            return None
-        if (src, mtime) not in cover_sizes:
-            raw = covers._load_source_bytes(src)
-            try:
-                cover_sizes[(src, mtime)] = Image.open(io.BytesIO(raw)).size if raw else None
-            except Exception:  # not a picture Pillow can read
-                cover_sizes[(src, mtime)] = None
-        return cover_sizes[(src, mtime)]
+        """The size of an album's cover at its source (kept in the database until the file changes)."""
+        with db() as conn:
+            return covers.size_of(conn, src)
 
     def _use_found_cover(album: dict, data: bytes) -> None:
         coverfix.save(cfg.found_cover_dir, album["key"], data)

@@ -390,6 +390,15 @@ CREATE TABLE IF NOT EXISTS playlist_missing (
 );
 CREATE INDEX IF NOT EXISTS playlist_missing_order ON playlist_missing(playlist_id, position);
 
+-- Each cover's size at its source, for Library health (covers.size_of): measured once, again
+-- only when the picture (or the song carrying it) changes.
+CREATE TABLE IF NOT EXISTS cover_sizes (
+    src    TEXT PRIMARY KEY,
+    mtime  REAL NOT NULL,
+    width  INTEGER,
+    height INTEGER
+);
+
 CREATE TABLE IF NOT EXISTS meta (
     key   TEXT PRIMARY KEY,
     value TEXT

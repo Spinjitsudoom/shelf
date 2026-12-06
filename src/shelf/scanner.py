@@ -357,6 +357,19 @@ def rebuild_albums(conn: sqlite3.Connection, roots: list[Path], found_dir: Path 
     timing.took("albums: credits", t)
 
 
+def measure_cover_sizes(cfg: Config) -> int:
+    """Covers' sizes for Library health, for albums whose cover hasn't been measured, so the
+    health check doesn't read every cover when it's opened. Returns how many were measured."""
+    with session(cfg.db_path) as conn:
+        todo = [r[0] for r in conn.execute(
+            "SELECT DISTINCT cover_src FROM albums WHERE cover_src IS NOT NULL"
+            " AND cover_src NOT IN (SELECT src FROM cover_sizes)")]
+    for src in todo:
+        with session(cfg.db_path) as conn:
+            covers.size_of(conn, src)
+    return len(todo)
+
+
 def warm_covers(cfg: Config) -> int:
     """Pre-render grid thumbnails and pick accent colors for albums that lack one."""
     with session(cfg.db_path) as conn:

@@ -79,6 +79,37 @@ def cache_path(cover_dir: Path, cover_src: str, size: int) -> Path | None:
     return cover_dir / f"{digest}_{size}.webp"
 
 
+def source_size(cover_src: str) -> tuple[int, int] | None:
+    """A cover's width and height at its source, or None if it can't be read. A picture file's
+    header is enough; art inside a song is read from its tags."""
+    path, embedded = _source(cover_src)
+    try:
+        if embedded:
+            raw = embedded_art(path)
+            return Image.open(io.BytesIO(raw)).size if raw else None
+        with Image.open(path) as img:
+            return img.size
+    except Exception:  # gone, or not a picture Pillow can read
+        return None
+
+
+def size_of(conn, cover_src: str) -> tuple[int, int] | None:
+    """source_size(), kept in the cover_sizes table until the file changes."""
+    try:
+        mtime = _source(cover_src)[0].stat().st_mtime
+    except OSError:
+        return None
+    row = conn.execute("SELECT mtime, width, height FROM cover_sizes WHERE src = ?", (cover_src,)).fetchone()
+    if row and row[0] == mtime:
+        return (row[1], row[2]) if row[1] else None
+    size = source_size(cover_src)
+    conn.execute("INSERT INTO cover_sizes(src, mtime, width, height) VALUES(?, ?, ?, ?) ON CONFLICT(src) DO UPDATE"
+                 " SET mtime = excluded.mtime, width = excluded.width, height = excluded.height",
+                 (cover_src, mtime, *(size or (None, None))))
+    conn.commit()
+    return size
+
+
 def get_cover(cover_dir: Path, cover_src: str, size: int) -> Path | None:
     """Return a cached, resized WebP of the cover, generating it on first request."""
     size = snap_size(size)
