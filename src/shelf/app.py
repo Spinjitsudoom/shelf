@@ -31,7 +31,7 @@ from .compress import Compress
 from .pauses import Pauses
 from .shell import Shell
 from . import shell as shell_files
-from . import analysis, autoplay, background, fuzzy, searchrank, backups, coverfix, covers, health, smart, subsonic, credits, feedback, genres, lastfm, updates, dj, folders, local_llm, loudness, fingerprint, follows, home as home_rows, lossy, lyrics, imports, missing, webhooks, mixes, moods, party, peaks, playlist_maker, podcasts, releases, requests as wishlist, resume, ripper, secure, shares, scrobble, sound, stats, together, transcode, uploads, videos, watch
+from . import analysis, autoplay, background, dirsize, fuzzy, searchrank, backups, coverfix, covers, health, smart, subsonic, credits, feedback, genres, lastfm, updates, dj, folders, local_llm, loudness, fingerprint, follows, home as home_rows, lossy, lyrics, imports, missing, webhooks, mixes, moods, party, peaks, playlist_maker, podcasts, releases, requests as wishlist, resume, ripper, secure, shares, scrobble, sound, stats, together, transcode, uploads, videos, watch
 from . import artists as artist_info
 from . import versions
 from . import subsonic_more
@@ -1340,7 +1340,7 @@ def create_app(cfg: Config, start_scanner: bool = True) -> FastAPI:
         for r in days:
             if 0 <= r["d"] < 14:
                 per_day[13 - r["d"]] = r["n"]
-        cover_bytes = sum(p.stat().st_size for p in cfg.cover_dir.glob("*.webp"))
+        cover_bytes = dirsize.size(cfg.cover_dir, ".webp")
         return {
             "library": dict(counts),
             "scan": scanner.state, "lastScan": float(last_scan) if last_scan else None,
@@ -1348,7 +1348,7 @@ def create_app(cfg: Config, start_scanner: bool = True) -> FastAPI:
             "backgroundWork": background.mode(cfg.db_path),
             "week": {"plays": week["n"], "seconds": round(week["secs"]), "people": week["people"]},
             "playsPerDay": per_day,
-            "storage": {"transcodeBytes": transcode.cache_size(cfg.transcode_dir), "coverBytes": cover_bytes,
+            "storage": {"transcodeBytes": dirsize.size(cfg.transcode_dir, ".m4a"), "coverBytes": cover_bytes,
                         "transcodeLimitBytes": cfg.transcode_cache_mb * 1024 * 1024},
             "users": users,
             "signins": auth.failures(),
@@ -4234,14 +4234,16 @@ def create_app(cfg: Config, start_scanner: bool = True) -> FastAPI:
 
     @app.get("/api/storage")
     def storage():
-        cover_bytes = sum(p.stat().st_size for p in cfg.cover_dir.glob("*.webp"))
-        return {"transcodeBytes": transcode.cache_size(cfg.transcode_dir), "coverBytes": cover_bytes,
+        cover_bytes = dirsize.size(cfg.cover_dir, ".webp")
+        return {"transcodeBytes": dirsize.size(cfg.transcode_dir, ".m4a"), "coverBytes": cover_bytes,
                 "transcodeLimitBytes": cfg.transcode_cache_mb * 1024 * 1024}
 
     @app.post("/api/storage/clear")
     def clear_storage():
         admin_only()
-        return {"freedBytes": transcode.clear_cache(cfg.transcode_dir)}
+        freed = transcode.clear_cache(cfg.transcode_dir)
+        dirsize.forget()
+        return {"freedBytes": freed}
 
     # ---------- web app ----------
 
