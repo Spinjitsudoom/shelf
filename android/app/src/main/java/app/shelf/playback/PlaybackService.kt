@@ -213,7 +213,9 @@ class PlaybackService : MediaLibraryService() {
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
         session = MediaLibrarySession.Builder(this, player, Callback()).setSessionActivity(open)
             .setBitmapLoader(artworkLoader(this, app.container.okHttp)).build()
-        setMediaNotificationProvider(DefaultMediaNotificationProvider.Builder(this).build().apply { setSmallIcon(R.drawable.ic_stat) })
+        ensurePlayingChannel(this)
+        setMediaNotificationProvider(DefaultMediaNotificationProvider.Builder(this).setChannelId(PLAYING_CHANNEL)
+            .setChannelName(R.string.playing_channel).build().apply { setSmallIcon(R.drawable.ic_stat) })
         restore(play = false)
         startConnect()
         // The heart beside the notification's buttons follows the song and Favourites (liked here, in the app or elsewhere).
@@ -626,4 +628,26 @@ class PlaybackService : MediaLibraryService() {
             ListenableFuture<MediaItemsWithStartPosition> =
             snapshotItems()?.let { Futures.immediateFuture(it) } ?: Futures.immediateFailedFuture(IllegalStateException("Nothing to resume"))
     }
+}
+
+
+/** The playing notification's channel: Media3 makes its own at low importance, which MIUI sorts
+ * under every other notification (owner: "always be the first thing in the notifications area").
+ * Default importance without a sound or buzz puts it with the others, at the top; made before
+ * Media3 looks, so Media3 keeps it. */
+const val PLAYING_CHANNEL = "now_playing"
+
+fun ensurePlayingChannel(context: Context) {
+    val nm = context.getSystemService(android.app.NotificationManager::class.java) ?: return
+    if (nm.getNotificationChannel(PLAYING_CHANNEL) == null) {
+        nm.createNotificationChannel(android.app.NotificationChannel(PLAYING_CHANNEL, context.getString(R.string.playing_channel),
+            android.app.NotificationManager.IMPORTANCE_DEFAULT).apply {
+            setSound(null, null)
+            enableVibration(false)
+            enableLights(false)
+            setShowBadge(false)
+            lockscreenVisibility = android.app.Notification.VISIBILITY_PUBLIC
+        })
+    }
+    nm.deleteNotificationChannel(DefaultMediaNotificationProvider.DEFAULT_CHANNEL_ID) // the old, low one
 }

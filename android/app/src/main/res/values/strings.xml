@@ -1,5 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="downloads_channel">Downloads</string>
+    <string name="playing_channel">Now playing</string>
     <string name="widget_description">What\'s playing, with play, pause and skip</string>
 </resources>
