@@ -82,3 +82,161 @@ def test_the_counter_survives_another_start(db):
         assert _rev(conn) == before
         _add(conn, path="/m/b.mp3")
         assert _rev(conn)[0] == before[0] + 1  # one trigger each, not two
+
+
+# ---------- the catalog ----------
+
+import json  # noqa: E402
+import threading  # noqa: E402
+
+from shelf import catalog  # noqa: E402
+from shelf.app import TRACK_SELECT  # noqa: E402
+from shelf.db import CATALOG_FIELDS  # noqa: E402
+
+ALBUM_FIELDS = ("album_id", "album_title", "album_artist_name", "cover_src")
+
+
+@pytest.fixture()
+def cfg(client):
+    catalog.forget()
+    yield client.app.state.cfg
+    catalog.forget()
+
+
+def _rows(cfg):
+    with session(cfg.db_path) as conn:
+        return {r["id"]: r for r in conn.execute(TRACK_SELECT)}
+
+
+def test_songs_match_the_database(cfg):
+    snap = catalog.get(cfg.db_path)
+    rows = _rows(cfg)
+    assert [s["id"] for s in snap.songs] == sorted(rows)
+    for s in snap.songs:
+        r = rows[s["id"]]
+        for f in [c for c in CATALOG_FIELDS if c != "sound"] + list(ALBUM_FIELDS):
+            assert s[f] == r[f], f
+        assert snap.by_id[s["id"]] is s
+
+
+def test_a_song_has_only_what_it_carries(cfg):
+    song = catalog.get(cfg.db_path).songs[0]
+    for f in ("path", "extra", "fp_checked"):
+        with pytest.raises(KeyError):
+            song[f]
+    assert "codec" in song.keys() and "path" not in song.keys()
+
+
+def test_nothing_changed_reads_one_row(cfg, monkeypatch):
+    first = catalog.get(cfg.db_path)
+    said = []
+    real = catalog.session
+
+    def traced(path):
+        cm = real(path)
+
+        class Wrap:
+            def __enter__(self):
+                conn = cm.__enter__()
+                conn.set_trace_callback(said.append)
+                return conn
+
+            def __exit__(self, *a):
+                return cm.__exit__(*a)
+        return Wrap()
+    monkeypatch.setattr(catalog, "session", traced)
+    assert catalog.get(cfg.db_path) is first
+    assert len([s for s in said if s.lstrip().upper().startswith("SELECT")]) == 1
+    assert "library_rev" in said[-1] or any("library_rev" in s for s in said)
+
+
+def test_changes_removals_and_album_renames_arrive(cfg):
+    snap = catalog.get(cfg.db_path)
+    a, b = snap.songs[0]["id"], snap.songs[1]["id"]
+    with session(cfg.db_path) as conn:
+        conn.execute("UPDATE tracks SET title = 'Renamed' WHERE id = ?", (a,))
+        conn.execute("DELETE FROM tracks WHERE id = ?", (b,))
+        key = conn.execute("SELECT album_key FROM tracks WHERE id = ?", (a,)).fetchone()[0]
+        conn.execute("UPDATE albums SET title = 'New Album Name' WHERE key = ?", (key,))
+    now = catalog.get(cfg.db_path)
+    assert now.by_id[a]["title"] == "Renamed"
+    assert now.by_id[a]["album_title"] == "New Album Name"
+    assert b not in now.by_id and b not in [s["id"] for s in now.songs]
+    assert snap.by_id[a]["title"] != "Renamed"  # an old snapshot never changes under its reader
+
+
+def test_a_change_while_loading_is_not_lost(cfg, monkeypatch):
+    target = _rows(cfg)
+    tid = min(target)
+    real = catalog._load_songs
+    done = []
+
+    def change_midway(conn, *a, **k):
+        if not done:
+            done.append(1)
+            with session(cfg.db_path) as other:  # someone else writes after the counter was read
+                other.execute("UPDATE tracks SET title = 'Changed Meanwhile' WHERE id = ?", (tid,))
+        return real(conn, *a, **k)
+    monkeypatch.setattr(catalog, "_load_songs", change_midway)
+    catalog.get(cfg.db_path)
+    assert catalog.get(cfg.db_path).by_id[tid]["title"] == "Changed Meanwhile"
+
+
+def test_a_restored_older_database_is_read_again_in_full(cfg):
+    snap = catalog.get(cfg.db_path)
+    tid = snap.songs[0]["id"]
+    with session(cfg.db_path) as conn:
+        conn.execute("DROP TRIGGER tracks_rev_update")
+        conn.execute("UPDATE tracks SET title = 'From The Backup' WHERE id = ?", (tid,))
+        conn.execute("UPDATE library_rev SET songs = 0")
+    init_db(cfg.db_path)
+    assert catalog.get(cfg.db_path).by_id[tid]["title"] == "From The Backup"
+
+
+def test_people_asking_at_once_share_one_refresh(cfg, monkeypatch):
+    catalog.get(cfg.db_path)
+    with session(cfg.db_path) as conn:
+        conn.execute("UPDATE tracks SET title = 'Again' WHERE id = (SELECT MIN(id) FROM tracks)")
+    loads = []
+    real = catalog._load_songs
+    monkeypatch.setattr(catalog, "_load_songs", lambda *a, **k: loads.append(1) or real(*a, **k))
+    got = []
+    threads = [threading.Thread(target=lambda: got.append(catalog.get(cfg.db_path))) for _ in range(8)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+    assert len(loads) == 1 and len({id(s) for s in got}) == 1
+
+
+def test_sound_rows_come_from_the_matrix(cfg):
+    ids = [s["id"] for s in catalog.get(cfg.db_path).songs]
+    with session(cfg.db_path) as conn:
+        conn.execute("UPDATE tracks SET sound = ? WHERE id = ?", (json.dumps([x / 7 for x in range(52)]), ids[0]))
+    snap = catalog.get(cfg.db_path)
+    assert list(snap.by_id[ids[0]]["sound"]) == [x / 7 for x in range(52)]
+    assert snap.by_id[ids[1]]["sound"] is None
+    assert snap.sound_ids == [ids[0]] and snap.sound_matrix.shape == (1, 52)
+
+
+def test_a_restore_through_the_admin_page_shows_the_restored_songs(cfg, client):
+    assert client.post("/api/login", json={"username": "admin", "password": "hunter2"}).status_code == 200
+    name = client.post("/api/admin/backups").json()["backups"][0]["name"]
+    before = len(catalog.get(cfg.db_path).songs)
+    with session(cfg.db_path) as conn:
+        conn.execute("DELETE FROM tracks WHERE id = (SELECT MIN(id) FROM tracks)")
+    assert len(catalog.get(cfg.db_path).songs) == before - 1
+    assert client.post(f"/api/admin/backups/{name}/restore").status_code == 200
+    assert len(catalog.get(cfg.db_path).songs) == before
+
+
+def test_a_restore_drops_the_catalog_whatever_its_counter(cfg, tmp_path):
+    """A backup brought in from another server can have a higher counter than this one's."""
+    from shelf import backups
+    b = backups.Backups(cfg.db_path, lambda: tmp_path / "copies")
+    made = b.make()
+    catalog.get(cfg.db_path)
+    with session(cfg.db_path) as conn:
+        conn.execute("UPDATE library_rev SET songs = 0, albums = 0")  # this server's history is shorter
+    b.restore(made.name)
+    assert str(cfg.db_path) not in catalog._current

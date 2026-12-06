@@ -156,8 +156,10 @@ class Backups:
                 finally:
                     dst.close()
                     src.close()
+        from . import catalog
         from .db import init_db
         init_db(self.db_path)  # an older backup gets the columns added since
+        catalog.forget()  # its change counter may be anything: read the songs again
         log.warning("Restored the database from %s (what was there is in %s)", name, safety.name)
         return safety
 
