@@ -25,6 +25,7 @@ from __future__ import annotations
 
 import re
 import unicodedata
+from functools import lru_cache
 from typing import NamedTuple
 
 # A title's extra parts: bracketed groups (not at the very start) and what follows a spaced dash.
@@ -76,6 +77,7 @@ _ACOUSTIC_ALBUM = re.compile(r"\bacoustic$|^acoustic\s+(?:sessions?|versions?|li
 _GENERIC = re.compile(r"^(?:intro|outro|interlude|skit|untitled|hidden track|bonus track)(?:\s+(?:\d+|[ivx]+))?$")
 
 
+@lru_cache(maxsize=1 << 17)  # titles, artists and albums are folded again on every search
 def _fold(s: str) -> str:
     """Lowercase words in any script, punctuation gone: Latin accents dropped ("Beyoncé" is
     "beyonce"), every other script's marks kept (Japanese が isn't か, Hindi की isn't क)."""

@@ -3367,18 +3367,22 @@ def create_app(cfg: Config, start_scanner: bool = True) -> FastAPI:
         fair_kinds = {versions.of(t) for t in fair} | {None} if fair is not None else versions.common_kinds(mine)
         late: set[int] = set()  # versions that come after every album version
         scored = []
+        genre_fit: dict[frozenset, float] = {}
         for t in pool:
             if t["id"] in banned:
                 continue
             a = max(artist_n.get(fold(t["artist"]), 0), artist_n.get(fold(t["album_artist_name"] or ""), 0))
             s = 3 * min(a, 5) / 5 + (1.2 if a else 0)
             theirs = genres.song_genres(t, known)
-            # A shared genre counts twice what a shared genre word does ("power metal" and
-            # "heavy metal"), and one most of the library has counts for little.
-            shared = max((genre_n.get(g, 0) * (COMMON_WEIGHT if g in specific.common else 1) for g in theirs), default=0)
-            close = max((word_n.get(w, 0) * (COMMON_WEIGHT if w in specific.common_words else 1)
-                         for w in genres.words(theirs)), default=0) if word_n else 0
-            s += max(2 * shared, close) / len(mine)
+            fit = genre_fit.get(theirs)
+            if fit is None:  # songs share genre sets, so each is worked out once
+                # A shared genre counts twice what a shared genre word does ("power metal" and
+                # "heavy metal"), and one most of the library has counts for little.
+                shared = max((genre_n.get(g, 0) * (COMMON_WEIGHT if g in specific.common else 1) for g in theirs), default=0)
+                close = max((word_n.get(w, 0) * (COMMON_WEIGHT if w in specific.common_words else 1)
+                             for w in genres.words(theirs)), default=0) if word_n else 0
+                fit = genre_fit[theirs] = max(2 * shared, close) / len(mine)
+            s += fit
             era = eras.get(autoplay.era_key(t))
             if their_eras and era is not None:
                 fit = era_fit.get(era)
