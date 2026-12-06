@@ -255,7 +255,7 @@ Redmi 9.
   were checked on the Redmi on 2026-11-12.)
 - **Waiting on the owner:** Last.fm API key and secret; whether AcoustID auto-tagging is wanted
   and how far it may go; whether admins should be told when a request comes in.
-- **Unreleased (on main, 2026-12-05): opening Shelf asks only for the page.** Each open
+- **2.1.4 (released 2026-12-06): opening Shelf asks only for the page.** Each open
   revalidated all ~50 shell files (`no-cache`): instant at home, a wait over the internet.
   `shell.py`: `/` and `/index.html` are served with js/, fonts/ and style.css renamed to
   `v/<build>/…`, where `<build>` is 12 hex of a sha256 over the web folder's files (rechecked by
@@ -267,7 +267,7 @@ Redmi 9.
   (`new URL('x.js', document.querySelector('script[type=module]').src)`), not `/js/x.js`, which
   is a second copy. `tests/test_shell.py`, `tests/browser/shell_check.py` (nothing but `/` reaches
   the server on a second open; opens with the server gone).
-- **Unreleased (on main, 2026-12-05): Server speed (Admin).** Owner asked for optimizations;
+- **2.1.4 (released 2026-12-06): Server speed (Admin).** Owner asked for optimizations;
   most requests answered in ~2 ms on the Windows server, but three froze 0.4–1.8 s, even trivial
   ones: something holding up the event loop. `pauses.py` ticks on the loop every 50 ms; a watcher
   thread notices when it's 0.3 s late and records the loop's stack and what other threads were
@@ -275,19 +275,19 @@ Redmi 9.
   `GET /api/admin/pauses`; Admin → Server speed lists them, with "Copy details" (a dialog to
   copy by hand on plain http). In memory, the last 30 since start. Android's Admin is this page.
   Next: read what the owner's server records, then fix the cause. `tests/test_pauses.py`.
-- **Unreleased (on main, 2026-12-05): text travels compressed.** Nothing was gzipped: the app is
+- **2.1.4 (released 2026-12-06): text travels compressed.** Nothing was gzipped: the app is
   970 KB (288 KB gzipped) and the JSON lists likewise. `compress.py` (outermost middleware)
   gzips only what's known to be text (text/*, JSON, JS, SVG, +json/+xml), level 6, bodies over
   128 KB off the loop; never a Range request, a 206, HEAD, event streams, or anything already
   encoded, so songs and seeking are untouched. ETags turn weak when packed (StaticFiles still
   answers 304). `tests/test_compress.py`.
-- **Unreleased (on main, 2026-12-05): Spin anyway.** Owner: at work the disc never turned, with
+- **2.1.4 (released 2026-12-06): Spin anyway.** Owner: at work the disc never turned, with
   Spinning disc on. The stylesheet stops it when the device asks for less motion (Windows with
   Animation effects off). Display now shows "Spin anyway" (`spinAnyway`, body `spin-anyway`) on
   such a device only; Spinning disc off still wins. Android the same when animations are off
   (`Settings.spinAnyway`; Disc.kt turns by the frame clock, which the animation scale doesn't
   stop). `tests/browser/spin_check.py`.
-- **Unreleased (on main, 2026-12-05): updates reach a page left open.** Owner: the desktop app
+- **2.1.4 (released 2026-12-06): updates reach a page left open.** Owner: the desktop app
   "updated" but nothing new showed. Two causes: closing the window hides it in the tray, so the
   downloaded installer (which runs on quit) never ran; and the page kept the app it loaded days
   before, while new features come from the server. Desktop: the update notification (click) and
@@ -295,7 +295,7 @@ Redmi 9.
   `beforeInstall` lets the window close). Web: `freshness.js` asks `/api/ping` (on reconnect, back
   in view, a pause, every 10 min) and reloads once the server's version differs, with nothing
   playing here and the page untouched for 2 minutes (`tests/js/freshness.test.mjs`).
-- **Unreleased (on main, 2026-12-04): controllers in the Linux Flatpak.** The Flatpak saw no
+- **2.1.4 (released 2026-12-06): controllers in the Linux Flatpak.** The Flatpak saw no
   controller: it had only `--device=dri`, and Chromium finds gamepads through udev's data. It now
   has `--device=all` (Ubuntu's Flatpak in the release job is older than 1.15.6, which added
   `input`) and `--filesystem=/run/udev:ro`. Tried on the owner's PC (DualSense) with the same
@@ -402,6 +402,23 @@ Redmi 9.
   `ANCHOR_SOUND` 0.6), so "Hurt" can still lead to a quiet metal song that really sounds alike.
   Untagged songs pass the genre part. Songs that don't fit still come after all that fit. `similar`
   passes `anchor=chosen or [seed]` (old apps: the seed is the anchor).
+- **2.1.4 (released 2026-12-06): Autoplay stays in the family, search finds the song typed**
+  (spec `docs/superpowers/specs/2026-12-06-autoplay-and-search-tuning-design.md`, its
+  "Calibration" section has the owner-library results; owner: Seger → Creedence, Smokie, Elvis,
+  Cash, Fleetwood Mac; Snoop → Dre, Eminem, 50 Cent; Metallica → Linkin Park, Sabaton).
+  `autoplay.specificity`: a genre/word held by > `COMMON_SHARE` 0.15 of artists with genres
+  (only with ≥ 20 such artists, each real artist once: `artist_genre_sets` splits credits) is
+  common: weighted 0.15 in `_recommend`, never lets a song past the fence or anchor.
+  `artist_eras`/`era_key`: earliest album year (1920..now) per first credited artist; anchor era
+  gap 15 years, 25 with a specific shared genre, 10 when the chosen songs have no specific genre.
+  `autoplay.backed`: the fence follows genres ≥ 2 and ≥ 20% of the whole session's artists plus
+  the chosen songs' (`followed` = context + queue). Sound no longer crosses genre fences (the
+  2.1.3 `ANCHOR_SOUND` escape is gone); songs with no telling genre rank lower. `genres.song_genres`
+  gives a shared credit each artist's MusicBrainz genres. Search: `searchrank.py` (`track_key`,
+  `album_key`), `/api/search` ranks up to 1500 candidates: plain matches, not only via album, songs
+  *by* the named artist, title fit, album version unless the search names a kind, plays, copies
+  (hits), year. Known limits: Black Sabbath ("classic rock") can follow Seger; compilation-only
+  artists get a late era. Server-side only: the apps use the same endpoints.
 - **2.1.3 (released 2026-12-04): a private session still counts for you** (spec
   `docs/superpowers/specs/2026-12-03-private-session-counts-design.md`). The apps send listens and
   skips in a private session with `?private=1` (`plays.private`); they count for the listener

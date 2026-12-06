@@ -1,3 +1,21 @@
+## Shelf 2.1.4: Autoplay stays with your music, search finds the song you typed
+
+**Autoplay stays with your music.** Autoplay now keeps to the kind of music you started from, and the artists of about the same time: after Bob Seger, the likes of Creedence, Elvis, Johnny Cash and Fleetwood Mac; after Snoop Dogg, Dr. Dre and Eminem; after Metallica, Sabaton and Linkin Park. Genres that most of the library shares ("rock") no longer let anything through, and an album credited to several artists now has each artist's genres.
+
+**Search finds the song you typed.** "night moves bob seger" puts Night Moves first, "numb" puts Numb before Number Ones, the album version comes before live and demo ones (unless you type "live"), and searching an artist lists their own songs, their best known first, before songs that only mention them. Spelling mistakes still find the song.
+
+**Android: songs you pick play again.** Since 2.1.3, picking a song in the Android app didn't start it. Fixed.
+
+**Faster over the internet.** Shelf now sends its pages and the library's lists compressed (the app itself goes from about 970 KB to under 300 KB), and the browser keeps the app's files instead of asking the server about each of its 50 files every time Shelf opens. Songs are sent as before.
+
+**Spin anyway.** When a computer or phone asks for less motion (on Windows, with Animation effects off), the CD and the record on Now Playing stood still even with Spinning disc on. Settings, Display now offers Spin anyway on such a device. Android too.
+
+**Server speed (Admin).** A new Admin section lists every moment the server stopped answering for a third of a second or more, with what it was doing, and requests that took over a second. Copy details gives it as text.
+
+**Updates that actually go in.** The desktop app now installs the update it downloaded when you click its notification or choose Restart to update in the tray menu (closing the window only hides Shelf, so before, the update never ran). And a Shelf left open for days reloads itself onto the server's new version once nothing is playing and nobody is using it.
+
+**Controllers in the Linux Flatpak.** The Flatpak can now see game controllers. The Controller page also lists the controllers Shelf sees and what last switched console mode on or off.
+
 ## Shelf 2.1.3: use Shelf with a game controller
 
 **Plug in a controller and Shelf turns into console mode.** Press any button and the app changes for the couch: bigger text and covers, a short menu down the left (Home, Albums, Artists, Search, Playlists, Podcasts and a Controller page), and a full-screen Now Playing laid out sideways so the cover and the buttons both fit on a TV. Touch the mouse, tap the screen or press a key and it goes back to the normal layout. It only switches on in a window wider than a phone, and it keeps the page you were on. Pages made for a desk (Admin, the plugin store, Requests, your stats and the full Settings) aren't offered in console mode; they're a mouse click away.

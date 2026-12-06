@@ -1,5 +1,23 @@
 [
   {
+    "version": "2.1.4",
+    "date": "2026-12-06",
+    "new": [
+      {"title": "Autoplay stays with your music", "text": "Autoplay now keeps to music like what you started: after Bob Seger, the likes of Creedence, Elvis, Johnny Cash and Fleetwood Mac; after Snoop Dogg, Dr. Dre and Eminem; after Metallica, Sabaton and Linkin Park. It no longer drifts off into another kind of music as the queue goes on."},
+      {"title": "Search finds the song you typed", "text": "Type a song and its artist (“night moves bob seger”) and that song comes first: the album version before live ones, unless you ask for live, and the artist’s own songs before songs that only mention them."},
+      {"title": "Spin anyway", "text": "If your computer or phone is set to show less motion (on Windows, Animation effects is off), the CD and the record on Now Playing stood still. Settings, Display now has Spin anyway, so they turn regardless."},
+      {"title": "Faster away from home", "text": "Shelf now sends its pages and lists compressed, about a third of the size, and remembers the app’s own files instead of checking each one every time it opens. Over the internet it opens and loads noticeably quicker."},
+      {"title": "Server speed", "text": "Admin has a new Server speed section: any moment the server stopped answering, and what it was doing, plus requests that took long. Copy details to send it to whoever looks after Shelf.", "admin": true}
+    ],
+    "fixed": [
+      "The desktop app now installs an update it downloaded: click the notification, or use Restart to update in the tray menu. Before, closing the window only hid it, so the update never went in.",
+      "A Shelf left open for days (in the tray, or a pinned tab) now picks up the server’s new version by itself, once nothing is playing and nobody is using it.",
+      "Game controllers now work in the Linux Flatpak.",
+      "Android: songs you picked didn’t start playing (since 2.1.3). They play again.",
+      "The Controller page now lists the controllers Shelf sees, and what last switched console mode on or off."
+    ]
+  },
+  {
     "version": "2.1.3",
     "date": "2026-12-04",
     "new": [
