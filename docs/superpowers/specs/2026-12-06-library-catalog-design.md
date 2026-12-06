@@ -66,8 +66,9 @@ make it run as smooth as possible."
   needs full details.
 - Repeated text (artist, album artist, album title, genre, album key) is interned, so 36,500 songs
   by a few thousand artists hold each name once.
-- The sound measurements live beside it as one float64 matrix with an id-to-row map (replacing
-  sound.py's own cache), so "sounds like" works on the matrix directly.
+- The sound measurements live beside it as one float64 matrix with an id-to-row map, and
+  `song["sound"]` gives that song's row of it (or None), so "sounds like", energy and moods read
+  them without decoding JSON again.
 - `catalog.get(db_path)` returns the current snapshot: an immutable list and id map. A refresh
   builds a new snapshot from the old one plus the changes and swaps it in, so readers never see a
   half-updated catalog and never wait for one being refreshed.
@@ -113,6 +114,21 @@ Before moving anything, record the present output on the library copy for fixed 
 Mixes, radio and similar for a set of songs and artists, and Autoplay sessions (the scratchpad's
 simulation tools). After each step, the same calls give the same songs in the same order.
 Memory and CPU are measured with the same tools before and after.
+
+## Revised while planning (owner to confirm)
+
+- **The Song carries what a song's details show, not only what choosing reads.** Nearly every
+  feature turns its picks into song details with `track_json`, which reads about a dozen more
+  small fields (codec, mime, bitrate, sample rate, bits, loudness, peak, cover, track and disc
+  number, mix points). Carrying them lets every feature use the catalog unchanged, with no
+  second query for the songs shown: about 22 MB for 36,500 songs instead of about 12 MB. Left
+  out: path, file date and size, the less common tags (`extra`), the sound measurements (kept as
+  the matrix) and the measuring flags.
+- **Sound measurements stay JSON text (approach 3 dropped).** They're 52 numbers a song: exactly
+  as binary that's 416 bytes against ~470 as text, about 10% smaller, not the 60% first
+  estimated. With the catalog they're decoded once per changed song anyway, so the change would
+  buy little and cost the migration and the trouble going back to an older Shelf.
+- **The DJ stays as it is.** It's shelved and off by default.
 
 ## Left to the builder
 
