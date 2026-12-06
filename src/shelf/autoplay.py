@@ -1,14 +1,17 @@
 """Autoplay's rules for what may come next and in what order.
 
-- The fence follows the feel: a measured song fits when its energy (sound.energy, 0 calmest to 1
-  most intense) is within ENERGY_STEP of the songs just played, so "Hurt" can lead to a quiet
-  Slipknot song but soft rock never jumps into a loud metal track. Songs not measured yet fall
-  back to the genre fence: a shared genre, or genre word ("rock"), or a very close sound.
+- The fence follows the feel and the family: a song fits when its energy (sound.energy, 0
+  calmest to 1 most intense) is within ENERGY_STEP of the songs just played (when measured), so
+  soft rock never jumps into a loud metal track, and it shares a genre, or most of its genre
+  words, with the music followed (backed: the session's main genres, not one band's side).
 - It stays near where you started: a song must also be within reach of the songs the person
   chose (the anchor), not only of the songs just played, or small steps add up over an hour and
   country ends up as rap. Its energy within ANCHOR_REACH of theirs, and, when they have genres,
-  a genre or genre word in common with them or a sound close to theirs (ANCHOR_SOUND), so a
-  cross-genre surprise that really sounds alike still gets in.
+  a genre or genre word in common with them.
+- Until 2026-12-06 energy alone decided for measured songs, and a song from another genre that
+  sounded very alike (sound.nearest) could cross either fence. The owner found the music drifted
+  too far (Elvis to Three Days Grace), and on their library sound.nearest put Iron Maiden
+  nearer Hound Dog than Elvis's own songs, so sound now only ranks songs, it doesn't let them in.
 - Common genres say little: in a library where most artists are "rock" (MusicBrainz gives many
   artists plain "rock", Bob Seger nothing else), sharing it doesn't make two songs alike. A genre
   held by more than COMMON_SHARE of the artists is left out of the fence and counts for little.
@@ -27,27 +30,30 @@ import time
 from collections.abc import Callable, Iterable
 from typing import NamedTuple
 
-from . import videos
+from . import credits, videos
 from .releases import SKIP as NOT_AN_ARTIST
 
-# How alike two songs' sound must be (sound.nearest: -1..1) to cross the genre fence.
-SOUNDS_VERY_LIKE = 0.8
 # How far a song's energy may be from the songs just played (the owner's choice: 20%).
 ENERGY_STEP = 0.20
 # How far it may be from the songs the person chose: a step and a half, room to move but not drift.
 ANCHOR_REACH = 0.30
-# How alike a song from other genres must sound to the songs the person chose (sound.nearest).
-ANCHOR_SOUND = 0.6
 
 
+# The music followed backs a genre when at least two of its artists, and this share of them,
+# have it (autoplay.backed): the session's main genres, not one band's side of it.
+BACKED_SHARE = 0.2
 # A genre (or genre word) held by more than this share of the artists with genres is common...
-COMMON_SHARE = 0.2
+COMMON_SHARE = 0.15
 # ...once at least this many artists have genres (fewer can't tell common from chance).
 COMMON_MIN_ARTISTS = 20
 # How far apart (years) the start of a song's artist and of an artist the person chose may be;
 # further when they share a genre that isn't common (metal: Metallica 1983, Sabaton 2008).
 ERA_GAP = 15
 ERA_GAP_SHARED = 25
+# ...and nearer when nothing is known about the chosen artists' genres (Bob Seger is only "rock"
+# on MusicBrainz): with nothing else to go on, time keeps the family (Creedence, Smokie, Johnny
+# Cash, not Iron Maiden and Ozzy from 1980).
+ERA_GAP_UNKNOWN = 10
 # Album years outside these aren't believed (a stray 1900 tag, a typo'd 2999).
 FIRST_YEAR = 1920
 
@@ -89,11 +95,31 @@ def specificity(artist_genres: Iterable[frozenset[str]],
 
 
 def era_key(row) -> str:
-    """Whose era a song has: its album's artist, or its own artist on a various-artists album."""
-    album_artist = videos.fold(_get(row, "album_artist_name") or "")
-    if album_artist and album_artist not in NOT_AN_ARTIST:
-        return album_artist
-    return videos.fold(_get(row, "artist") or "")
+    """Whose era a song has: its album's (first) artist, or its own on a various-artists album
+    ("Snoop Dogg, Dr. Dre" is Snoop Dogg's, see credits.py)."""
+    name = _get(row, "album_artist_name") or ""
+    if not name or videos.fold(name) in NOT_AN_ARTIST:
+        name = _get(row, "artist") or ""
+    return videos.fold((credits.names(name) or [name])[0])
+
+
+def artist_genre_sets(rows, artist_genres: dict[str, list[str]], norm: Callable[[str], str],
+                      split_tag: Callable[[str | None], set[str]]) -> list[frozenset[str]]:
+    """Each artist's genres, once per artist however many credits they're in: MusicBrainz's,
+    else their songs' genre tags (for specificity)."""
+    per: dict[str, set[str]] = {}
+    for r in rows:
+        tags = split_tag(_get(r, "genre"))
+        for credit in {_get(r, "artist"), _get(r, "album_artist_name")} - {None, ""}:
+            for name in credits.names(credit):
+                k = videos.fold(name)
+                if not k or k in NOT_AN_ARTIST:
+                    continue
+                if k not in per:
+                    per[k] = {norm(g) for g in artist_genres.get(k, [])}
+                if tags and not artist_genres.get(k):
+                    per[k] |= tags
+    return [frozenset(g) for g in per.values()]
 
 
 def artist_eras(rows, this_year: int | None = None) -> dict[str, int]:
@@ -126,59 +152,91 @@ class Anchor(NamedTuple):
     eras: frozenset[int] = frozenset()
 
 
+def backed(played: Iterable[tuple[str, frozenset[str]]], chosen: frozenset[str],
+           words_fn: Callable[[frozenset[str]], frozenset[str]],
+           specific: Specific = Specific()) -> tuple[frozenset[str], frozenset[str]]:
+    """The genres (and genre words) Autoplay follows: the ones of the songs the person chose
+    (`chosen`), and the ones the music followed (`played`: (artist, genres) per song) is mostly
+    about: at least two of its artists, and BACKED_SHARE of them, have it. So one band's side of
+    it ("heavy metal" from a Led Zeppelin song) doesn't open the door to a whole other family of
+    music. When nothing (but common genres) is that well backed, its best-backed ones instead,
+    so a mixed start still has something to follow rather than letting everything in."""
+    by_genre: dict[str, set[str]] = {}
+    by_word: dict[str, set[str]] = {}
+    for artist, gs in played:
+        for g in specific.of(gs):
+            by_genre.setdefault(g, set()).add(artist)
+        for w in specific.words_of(gs, words_fn):
+            by_word.setdefault(w, set()).add(artist)
+    artists = {a for a, _ in played}
+    need = max(2, BACKED_SHARE * len(artists))
+
+    def best(by: dict[str, set[str]]) -> frozenset[str]:
+        well = frozenset(k for k, a in by.items() if len(a) >= need)
+        if well or not by:
+            return well
+        most = max(len(a) for a in by.values())
+        return frozenset(k for k, a in by.items() if len(a) == most)
+
+    return best(by_genre) | chosen, best(by_word) | words_fn(chosen)
+
+
 def _shares(song_genres: frozenset[str], genres: frozenset[str], words: frozenset[str],
-            words_of: Callable[[frozenset[str]], frozenset[str]], specific: Specific) -> tuple[bool, bool]:
-    """(whether there's anything to compare, whether a genre or genre word is shared), common
+            words_of: Callable[[frozenset[str]], frozenset[str]], specific: Specific,
+            most: bool = False) -> tuple[bool, bool]:
+    """(whether there's anything to compare, whether the song shares a genre with `genres`, or a
+    genre word with `words`: any of its words, or with `most`, at least half of them), common
     genres and words left out of both sides."""
     mine, theirs = specific.of(song_genres), specific.of(genres)
     if not mine or not theirs:
         return False, False
-    shared = bool(mine & theirs) or bool(specific.words_of(mine, words_of) & (words - specific.common_words))
-    return True, shared
+    if mine & theirs:
+        return True, True
+    own = specific.words_of(mine, words_of)
+    hits = len(own & (words - specific.common_words))
+    return True, (2 * hits >= len(own) > 0) if most else hits > 0
 
 
 def in_fence(song_genres: frozenset[str], context_genres: frozenset[str], context_words: frozenset[str],
-             sounds_like: float, words_of: Callable[[frozenset[str]], frozenset[str]],
-             specific: Specific | None = None) -> bool:
-    """Whether a song fits the music Autoplay is following. No genres to go on (the music
-    followed, or the song: most songs in a real library have no genre tag, and common genres
-    like "rock" don't count): it fits."""
-    known, shared = _shares(song_genres, context_genres, context_words, words_of, specific or Specific())
-    return not known or shared or sounds_like >= SOUNDS_VERY_LIKE
+             words_of: Callable[[frozenset[str]], frozenset[str]], specific: Specific | None = None) -> bool:
+    """Whether a song fits the music Autoplay is following: a genre in common, or at least half of
+    its genre words (Queen's "glam" and "art" after Bowie and Smokie, not Black Sabbath's "heavy"
+    and "doom" after Fleetwood Mac). No genres to go on (the music followed, or the song: most
+    songs in a real library have no genre tag, and common genres like "rock" don't count): it fits."""
+    known, shared = _shares(song_genres, context_genres, context_words, words_of, specific or Specific(), most=True)
+    return not known or shared
 
 
 def fits(song_genres: frozenset[str], context_genres: frozenset[str], context_words: frozenset[str],
-         sounds_like: float, words_of: Callable[[frozenset[str]], frozenset[str]], *,
+         words_of: Callable[[frozenset[str]], frozenset[str]], *,
          energy: float | None, target: float | None, anchor: Anchor | None = None,
-         sounds_like_anchor: float = 0.0, specific: Specific | None = None, era: int | None = None) -> bool:
-    """Whether a song may follow: by energy when both it and the songs just played are measured,
-    else by genre (in_fence); and, given the `anchor`, only when it's near where Autoplay
-    started (near_anchor; `sounds_like_anchor`: sound.nearest to the chosen songs; `era`: when
-    the song's artist started)."""
-    if energy is not None and target is not None:
-        follows = abs(energy - target) <= ENERGY_STEP + 1e-9
-    else:
-        follows = in_fence(song_genres, context_genres, context_words, sounds_like, words_of, specific)
-    return follows and (anchor is None or near_anchor(song_genres, energy, sounds_like_anchor, words_of, anchor,
-                                                      specific=specific, era=era))
+         specific: Specific | None = None, era: int | None = None) -> bool:
+    """Whether a song may follow: its energy near the songs just played (when both are measured)
+    and its genres fitting the music followed (in_fence); and, given the `anchor`, only when it's
+    near where Autoplay started (near_anchor; `era`: when the song's artist started)."""
+    if energy is not None and target is not None and abs(energy - target) > ENERGY_STEP + 1e-9:
+        return False
+    return in_fence(song_genres, context_genres, context_words, words_of, specific) \
+        and (anchor is None or near_anchor(song_genres, energy, words_of, anchor, specific=specific, era=era))
 
 
-def near_anchor(song_genres: frozenset[str], energy: float | None, sounds_like_anchor: float,
+def near_anchor(song_genres: frozenset[str], energy: float | None,
                 words_of: Callable[[frozenset[str]], frozenset[str]], anchor: Anchor, *,
                 specific: Specific | None = None, era: int | None = None) -> bool:
     """Whether a song is within reach of the songs the person chose: its energy within
     ANCHOR_REACH of theirs (when both are measured); a genre or genre word in common with them
-    that isn't common in the library, or a sound close to theirs (when both have such genres);
-    and its artist's era within ERA_GAP of theirs, ERA_GAP_SHARED with a genre in common (when
-    both are known)."""
+    that isn't common in the library (when both have such genres); and its artist's era within
+    ERA_GAP of theirs, ERA_GAP_SHARED with a genre in common, ERA_GAP_UNKNOWN when theirs say
+    nothing (when both eras are known)."""
     if energy is not None and anchor.energy is not None and abs(energy - anchor.energy) > ANCHOR_REACH + 1e-9:
         return False
     known, shared = _shares(song_genres, anchor.genres, anchor.words, words_of, specific or Specific())
-    if known and not shared and sounds_like_anchor < ANCHOR_SOUND - 1e-9:
+    if known and not shared:
         return False
     if era is not None and anchor.eras:
         gap = min(abs(era - e) for e in anchor.eras)
-        if gap > (ERA_GAP_SHARED if shared else ERA_GAP):
+        reach = ERA_GAP_SHARED if shared else ERA_GAP if (specific or Specific()).of(anchor.genres) else ERA_GAP_UNKNOWN
+        if gap > reach:
             return False
     return True
 

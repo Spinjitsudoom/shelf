@@ -39,10 +39,9 @@ def test_space_out_doesnt_corner_itself():
 def test_fence():
     w = genres.words
     rnr = frozenset({"rock and roll"})
-    assert autoplay.in_fence(frozenset({"heavy metal"}), frozenset({"power metal"}), w(frozenset({"power metal"})), 0.0, w)
-    assert not autoplay.in_fence(frozenset({"thrash metal"}), rnr, w(rnr), 0.1, w)
-    assert autoplay.in_fence(frozenset({"thrash metal"}), rnr, w(rnr), 0.9, w)
-    assert autoplay.in_fence(frozenset({"anything"}), frozenset(), frozenset(), 0.0, w)
+    assert autoplay.in_fence(frozenset({"heavy metal"}), frozenset({"power metal"}), w(frozenset({"power metal"})), w)
+    assert not autoplay.in_fence(frozenset({"thrash metal"}), rnr, w(rnr), w)
+    assert autoplay.in_fence(frozenset({"anything"}), frozenset(), frozenset(), w)
 
 
 # ---------- the endpoint ----------
@@ -180,36 +179,36 @@ def test_autoplay_remembers_artists_from_earlier_in_the_session(tmp_path):
 
 # ---------- following the feel: energy ----------
 
-def test_fits_follows_energy_not_genre():
+def test_fits_follows_energy_and_genre():
     w = genres.words
     rnr = frozenset({"rock and roll"})
-    # a quiet metal ballad (Snuff after Hurt) fits quiet rock and roll
-    assert autoplay.fits(frozenset({"nu metal"}), rnr, w(rnr), 0.0, w, energy=0.25, target=0.2)
+    # a quiet metal ballad doesn't fit quiet rock and roll, however alike it sounds (owner,
+    # 2026-12-06: energy alone let quiet songs of any genre in, and the music drifted)
+    assert not autoplay.fits(frozenset({"nu metal"}), rnr, w(rnr), w, energy=0.25, target=0.2)
     # a loud song in the very same genre doesn't
-    assert not autoplay.fits(rnr, rnr, w(rnr), 0.0, w, energy=0.45, target=0.2)
-    assert autoplay.fits(rnr, rnr, w(rnr), 0.0, w, energy=0.4, target=0.2)  # 0.20 away: still fits
+    assert not autoplay.fits(rnr, rnr, w(rnr), w, energy=0.45, target=0.2)
+    assert autoplay.fits(rnr, rnr, w(rnr), w, energy=0.4, target=0.2)  # 0.20 away: still fits
     # not measured: the genre fence, as before
-    assert not autoplay.fits(frozenset({"thrash metal"}), rnr, w(rnr), 0.0, w, energy=None, target=0.2)
-    assert autoplay.fits(frozenset({"thrash metal"}), frozenset({"heavy metal"}), w(frozenset({"heavy metal"})), 0.0, w, energy=0.3, target=None)
+    assert not autoplay.fits(frozenset({"thrash metal"}), rnr, w(rnr), w, energy=None, target=0.2)
+    assert autoplay.fits(frozenset({"thrash metal"}), frozenset({"heavy metal"}), w(frozenset({"heavy metal"})), w, energy=0.3, target=None)
 
 
 def test_autoplay_follows_the_feel(radio, monkeypatch):
-    # Metallica 1 is a ballad that sounds like the rock and roll; Steely plays loud soft rock;
-    # everything else in rock is calm
+    # Metallica 1 is a ballad that sounds like the rock and roll, but it's metal: it waits (until
+    # 2026-12-06 it got in); Steely plays loud soft rock; everything else in rock is calm
     c, songs = radio
     calm = {"rock and roll": 0.2, "soft rock": 0.25, "thrash metal": 0.9}
     feel = {x["id"]: (0.22 if t == "Metallica 1" else 0.95 if t.startswith("Steely") else calm[genre_of(t)]) for t, x in songs.items()}
     from shelf import sound
     monkeypatch.setattr(sound, "energy", lambda rows: feel)
     ballad = songs["Metallica 1"]["id"]
-    monkeypatch.setattr(sound, "nearest", lambda vecs, mine, cands: {i: 0.7 for i in cands if i == ballad})
+    monkeypatch.setattr(sound, "nearest", lambda vecs, mine, cands: {i: 0.85 for i in cands if i == ballad})
     trail = [songs["Elvis 1"]["id"], songs["Chuck 1"]["id"]]
     for _ in range(3):
         got = [x["title"] for x in similar(c, trail[-1], limit=40, anchor=trail, trail=trail) if not x["title"].startswith("Chuck")]
-        # two each from Elvis, Buddy, Fleetwood, Eagles and Doobie, and the ballad: 11 that fit before anything loud
-        first = got[:11]
-        assert "Metallica 1" in first, got
-        assert not [t for t in first if t.startswith(("Steely", "Slayer", "Metallica 2", "Metallica 3"))], got
+        # two each from Elvis, Buddy, Fleetwood, Eagles and Doobie: 10 that fit before anything loud or metal
+        first = got[:10]
+        assert not [t for t in first if t.startswith(("Steely", "Slayer", "Metallica"))], got
 
 
 def test_autoplay_quiet_but_unlike_the_start_waits(radio, monkeypatch):
@@ -232,21 +231,19 @@ def test_fits_stays_within_reach_of_the_start():
     country = frozenset({"country"})
     start = autoplay.Anchor(energy=0.2, genres=country, words=w(country))
     # a step of 0.15 from the songs just played, but 0.40 from the songs chosen: too far
-    assert not autoplay.fits(country, country, w(country), 0.0, w, energy=0.6, target=0.45, anchor=start)
-    assert autoplay.fits(country, country, w(country), 0.0, w, energy=0.45, target=0.45, anchor=start)  # 0.25 away
-    assert autoplay.fits(country, country, w(country), 0.0, w, energy=0.5, target=0.45, anchor=start)  # 0.30: still in
+    assert not autoplay.fits(country, country, w(country), w, energy=0.6, target=0.45, anchor=start)
+    assert autoplay.fits(country, country, w(country), w, energy=0.45, target=0.45, anchor=start)  # 0.25 away
+    assert autoplay.fits(country, country, w(country), w, energy=0.5, target=0.45, anchor=start)  # 0.30: still in
     # rap after country rap: fits the songs just played, but shares nothing with the country chosen
     walked = frozenset({"country rap"})
     rap = frozenset({"rap"})
-    assert not autoplay.fits(rap, walked, w(walked), 0.0, w, energy=0.3, target=0.3, anchor=start)
-    assert not autoplay.fits(rap, walked, w(walked), 0.0, w, energy=0.3, target=0.3, anchor=start, sounds_like_anchor=0.5)
-    assert autoplay.fits(rap, walked, w(walked), 0.0, w, energy=0.3, target=0.3, anchor=start, sounds_like_anchor=0.6)
+    assert not autoplay.fits(rap, walked, w(walked), w, energy=0.3, target=0.3, anchor=start)
     # a genre word in common, or no genre to go on, is enough
-    assert autoplay.fits(frozenset({"country rock"}), walked, w(walked), 0.0, w, energy=0.3, target=0.3, anchor=start)
-    assert autoplay.fits(frozenset(), walked, w(walked), 0.0, w, energy=0.3, target=0.3, anchor=start)
+    assert autoplay.fits(frozenset({"country rock"}), walked, w(walked), w, energy=0.3, target=0.3, anchor=start)
+    assert autoplay.fits(frozenset(), walked, w(walked), w, energy=0.3, target=0.3, anchor=start)
     # nothing measured or tagged about the start: only the songs just played count
     blank = autoplay.Anchor(energy=None, genres=frozenset(), words=frozenset())
-    assert autoplay.fits(rap, walked, w(walked), 0.0, w, energy=0.6, target=0.45, anchor=blank)
+    assert autoplay.fits(rap, walked, w(walked), w, energy=0.6, target=0.45, anchor=blank)
 
 
 def test_autoplay_a_genre_walk_cant_drift_past_the_start(tmp_path, monkeypatch):
@@ -348,7 +345,8 @@ def test_autoplay_with_titles_in_any_script(tmp_path):
 
 def test_common_genres_only_in_a_big_library():
     w = genres.words
-    artists = [frozenset({"rock"})] * 17 + [frozenset({"rock", "rockabilly"})] * 3 + [frozenset({"hip hop"})] * 5
+    artists = [frozenset({"rock"})] * 17 + [frozenset({"rock", "rockabilly"})] * 3 + [frozenset({"hip hop"})] * 3 \
+        + [frozenset({"jazz"})] * 2
     s = autoplay.specificity(artists, w)
     assert s.common == {"rock"} and "rockabilly" not in s.common
     assert s.of(frozenset({"rock", "rockabilly"})) == {"rockabilly"}
@@ -379,11 +377,11 @@ def test_fence_ignores_common_genres():
     metal, rock = frozenset({"heavy metal", "rock"}), frozenset({"rock"})
     emo = frozenset({"emo", "rock"})
     # sharing only "rock" with metal isn't enough any more
-    assert autoplay.in_fence(emo, metal, w(metal), 0.0, w)
-    assert not autoplay.in_fence(emo, metal, w(metal), 0.0, w, specific=s)
+    assert autoplay.in_fence(emo, metal, w(metal), w)
+    assert not autoplay.in_fence(emo, metal, w(metal), w, specific=s)
     # a context of only common genres has nothing to go on: genre doesn't decide
-    assert autoplay.in_fence(emo, rock, w(rock), 0.0, w, specific=s)
-    assert autoplay.in_fence(frozenset({"thrash metal", "rock"}), metal, w(metal), 0.0, w, specific=s)  # "metal"
+    assert autoplay.in_fence(emo, rock, w(rock), w, specific=s)
+    assert autoplay.in_fence(frozenset({"thrash metal", "rock"}), metal, w(metal), w, specific=s)  # "metal"
 
 
 def test_anchor_keeps_to_the_era():
@@ -391,9 +389,10 @@ def test_anchor_keeps_to_the_era():
     s = autoplay.Specific(frozenset({"rock"}), frozenset({"rock"}))
     rock = frozenset({"rock"})
     seger = autoplay.Anchor(None, rock, w(rock), eras=frozenset({1966}))
-    near = lambda g, era, a: autoplay.near_anchor(g, None, 0.0, w, a, specific=s, era=era)
+    near = lambda g, era, a: autoplay.near_anchor(g, None, w, a, specific=s, era=era)
     assert not near(frozenset({"heavy metal", "rock"}), 1983, seger)   # 17 years, only "rock" shared
     assert near(frozenset({"glam rock", "rock"}), 1975, seger)
+    assert not near(frozenset({"heavy metal", "nwobhm"}), 1980, seger)  # nothing known of Seger: 10 years
     assert near(frozenset({"rock and roll", "rock"}), 1956, seger)
     assert near(frozenset({"rock"}), None, seger)                       # no era: not held back
     metal = frozenset({"heavy metal", "metal", "rock"})
@@ -404,5 +403,65 @@ def test_anchor_keeps_to_the_era():
     assert not near(frozenset({"emo", "rock"}), 2002, metallica)               # nothing specific shared
     assert not near(frozenset({"emo", "rock"}), 2002, autoplay.Anchor(None, metal, w(metal)))  # no eras: genre alone
     # the energy and anchor rules still apply through fits()
-    assert not autoplay.fits(frozenset({"glam rock"}), rock, w(rock), 0.0, w, energy=0.5, target=0.5,
+    assert not autoplay.fits(frozenset({"glam rock"}), rock, w(rock), w, energy=0.5, target=0.5,
                              anchor=seger, specific=s, era=1999)
+
+
+# ---------- staying in the family (owner, 2026-12-06) ----------
+
+FAMILY = [("Seger", "Rock", 1966), ("Creedence", "Rock; Swamp Rock", 1968), ("Smokie", "Rock; Glam Rock", 1975),
+          ("Elvis", "Rock and Roll; Rock", 1956), ("Metallica", "Rock; Heavy Metal; Metal", 1983),
+          ("Linkin", "Rock; Metal; Nu Metal", 2000), ("Sabaton", "Heavy Metal; Metal; Power Metal", 2008),
+          ("Emo", "Rock; Emo", 2002)]
+# Most artists in a real library are "rock" on MusicBrainz, whatever else they are.
+FAMILY += [(f"Filler{i}", f"Rock; Style{i}", 2020) for i in range(14)]
+
+
+@pytest.fixture()
+def family(tmp_path):
+    root = tmp_path / "music"
+    for artist, genre, year in FAMILY:
+        for n in (1, 2):
+            make_track(root / artist / "Album" / f"0{n}.mp3", title=f"{artist} {n}", artist=artist,
+                       album=f"{artist} album", track=n, genre=genre, year=year)
+    cfg = Config(music_dirs=[root], data_dir=tmp_path / "data", password="hunter2", online_lyrics=False,
+                 music_videos=False, artist_info=False, analyze_tempo=False)
+    app = create_app(cfg, start_scanner=False)
+    app.state.scanner.run_once()
+    with TestClient(app) as c:
+        assert c.post("/api/login", json={"username": "admin", "password": "hunter2"}).status_code == 200
+        yield c, {x["title"]: x for x in c.get("/api/tracks/random?limit=200").json()}
+
+
+def test_autoplay_stays_in_the_family(family):
+    c, songs = family
+    seger = songs["Seger 1"]["id"]
+    first = [x["artist"] for x in similar(c, seger, anchor=[seger])][:6]
+    assert set(first) == {"Creedence", "Smokie", "Elvis"}, first
+    metallica = songs["Metallica 1"]["id"]
+    first = [x["artist"] for x in similar(c, metallica, anchor=[metallica])][:4]
+    assert set(first) == {"Linkin", "Sabaton"}, first
+
+
+def test_a_genre_needs_two_artists_or_the_start():
+    w = genres.words
+    played = [("zeppelin", frozenset({"heavy metal", "blues rock"})), ("creedence", frozenset({"swamp rock", "blues rock"})),
+              ("zeppelin", frozenset({"heavy metal"}))]
+    gs, ws = autoplay.backed(played, frozenset({"rockabilly"}), w)
+    # one band's "heavy metal" (twice) doesn't open the door; two bands' "blues rock" and the start's do
+    assert gs == {"blues rock", "rockabilly"}
+    assert "blues" in ws and "rockabilly" in ws and "heavy" not in ws
+
+
+def test_an_artist_counts_once_however_many_credits():
+    from shelf import credits
+    credits._state.update(known=frozenset({"snoop dogg", "dr dre"}), canon={}, cache={})
+    try:
+        rows = [{"artist": "Snoop Dogg", "album_artist_name": a, "genre": None, "year": y}
+                for a, y in (("Snoop Dogg", 1993), ("Snoop Dogg, Dr. Dre", 1999), ("Snoop Dogg, Kurupt", 2001))]
+        sets = autoplay.artist_genre_sets(rows, {"snoop dogg": ["hip hop"], "dr dre": ["hip hop"]}, genres.norm, genres.split_tag)
+        assert sorted(map(sorted, sets)) == [[], ["hip hop"], ["hip hop"]]  # Kurupt, Snoop, Dre: once each
+        assert autoplay.era_key(rows[1]) == "snoop dogg"
+        assert autoplay.artist_eras(rows) == {"snoop dogg": 1993}
+    finally:
+        credits._state.update(known=frozenset(), canon={}, cache={})

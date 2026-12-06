@@ -99,3 +99,18 @@ def test_rebuilt_in_the_background(bands, library):
                 break
         time.sleep(0.05)
     assert [t["title"] for t in search(bands, "hystria")["tracks"]] == ["Hysteria"]
+
+
+def test_the_song_typed_comes_first(client, library):
+    # owner, 2026-12-06: "night moves bob seger" gave Come To Poppa (album Night Moves) first,
+    # and "numb" gave Michael Jackson's Number Ones before Linkin Park's Numb
+    songs = [("Bob Seger", "Night Moves", t) for t in ("Come To Poppa", "Mainstreet", "Night Moves")]
+    songs += [("Michael Jackson", "Number Ones", t) for t in ("Bad", "Beat It", "Billie Jean")]
+    songs += [("Linkin Park", "Meteora", "Numb")]
+    for n, (artist, album, title) in enumerate(songs, 1):
+        make_track(library / artist / album / f"{n:02d} {title}.mp3", title=title, artist=artist, album=album, track=n)
+    client.app.state.scanner.run_once()
+    login(client)
+    assert search(client, "night moves bob seger")["tracks"][0]["title"] == "Night Moves"
+    assert search(client, "numb")["tracks"][0]["title"] == "Numb"
+    assert search(client, "night moves")["albums"][0]["title"] == "Night Moves"

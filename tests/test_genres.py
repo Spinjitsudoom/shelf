@@ -75,3 +75,16 @@ def test_suggestions_use_artist_genres(client, library):
     recs = client.post("/api/suggest", json={"trackIds": [ids["Opening"]], "exclude": [ids["Closer"], ids["Late"], ids["Early"]],
                                              "limit": 2}).json()
     assert [r["title"] for r in recs] == ["Riff", "Swing"]  # the untagged metal song first
+
+
+def test_a_shared_credit_has_each_artists_genres():
+    # "Roy Orbison, Johnny Cash, Jerry Lee Lewis, Carl Perkins" isn't an artist MusicBrainz knows;
+    # its artists are (owner's library, 2026-12-06: such albums had no genre and went anywhere)
+    from shelf import credits
+    credits._state.update(known=frozenset({"johnny cash", "frank sinatra"}), canon={}, cache={})
+    try:
+        known = {"johnny cash": ["country"], "frank sinatra": ["vocal jazz"]}
+        row = {"genre": None, "artist": "Roy Orbison, Johnny Cash", "album_artist_name": "Antônio Carlos Jobim, Frank Sinatra"}
+        assert genres.song_genres(row, known) == {"country", "vocal jazz"}
+    finally:
+        credits._state.update(known=frozenset(), canon={}, cache={})

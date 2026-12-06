@@ -14,6 +14,7 @@ import urllib.parse
 import logging
 import threading
 import time
+from collections import Counter
 from contextlib import asynccontextmanager
 from contextvars import ContextVar
 from pathlib import Path
@@ -29,7 +30,7 @@ from .compress import Compress
 from .pauses import Pauses
 from .shell import Shell
 from . import shell as shell_files
-from . import analysis, autoplay, background, fuzzy, backups, coverfix, covers, health, smart, subsonic, credits, feedback, genres, lastfm, updates, dj, folders, local_llm, loudness, fingerprint, follows, home as home_rows, lossy, lyrics, imports, missing, webhooks, mixes, moods, party, peaks, playlist_maker, podcasts, releases, requests as wishlist, resume, ripper, secure, shares, scrobble, sound, stats, together, transcode, uploads, videos, watch
+from . import analysis, autoplay, background, fuzzy, searchrank, backups, coverfix, covers, health, smart, subsonic, credits, feedback, genres, lastfm, updates, dj, folders, local_llm, loudness, fingerprint, follows, home as home_rows, lossy, lyrics, imports, missing, webhooks, mixes, moods, party, peaks, playlist_maker, podcasts, releases, requests as wishlist, resume, ripper, secure, shares, scrobble, sound, stats, together, transcode, uploads, videos, watch
 from . import artists as artist_info
 from . import versions
 from . import subsonic_more
@@ -236,6 +237,14 @@ TRACK_SELECT = f"""
     SELECT {T_COLUMNS}, a.id AS album_id, a.title AS album_title, a.artist AS album_artist_name, a.cover_src
     FROM tracks t JOIN albums a ON a.key = t.album_key
 """
+# How much a genre (or genre word) most of the library shares counts in a recommendation, where a
+# rarer one counts 1 (autoplay.Specific).
+COMMON_WEIGHT = 0.15
+# How many songs (and albums) a search fetches before putting them in order (searchrank.py).
+SEARCH_FETCH = 1500
+# How much lower Autoplay ranks a song with no telling genre (none known, or only common ones)
+# when the music it follows has some: it may still come, after the songs that clearly fit.
+UNKNOWN_GENRE_DOWN = 2.0
 TRACK_ORDER = "ORDER BY COALESCE(t.disc_no, 1), COALESCE(t.track_no, 9999), t.path"
 
 ALBUM_SORTS = {
@@ -2318,19 +2327,34 @@ def create_app(cfg: Config, start_scanner: bool = True) -> FastAPI:
             matched = conn.execute(f"SELECT id, artist, year, track_count, cover_src FROM albums WHERE {aw}", ap).fetchall()
             def literal(name):  # every word as typed: these come first
                 return all(videos.fold(m.term) in videos.fold(name) for m in ms)
+            typed = videos.fold(q)
             artist_rows = sorted((a for a in _album_artists(matched) if all(m.found_in(videos.fold(a["name"])) for m in ms)),
-                                 key=lambda a: (not literal(a["name"]), -a["albums"]))[:8]
+                                 key=lambda a: (videos.fold(a["name"]) != typed, not literal(a["name"]), -a["albums"]))[:8]
+            # The likeliest few hundred are fetched (as typed first, then the most words in the
+            # name or title), then put in order: the one typed first (searchrank.py).
             bw, bp = fuzzy.where(ms, ["title", "artist"])
             bo, bop = fuzzy.order(ms, ["title", "artist"])
+            bh, bhp = fuzzy.hits(ms, "title")
             album_rows = conn.execute(
-                f"SELECT * FROM albums WHERE {bw} ORDER BY {bo}artist COLLATE NOCASE, year LIMIT 24", bp + bop,
+                f"SELECT * FROM albums WHERE {bw} ORDER BY {bo}{bh} DESC, artist COLLATE NOCASE, year LIMIT {SEARCH_FETCH}",
+                bp + bop + bhp,
             ).fetchall()
+            album_rows = sorted(album_rows, key=lambda r: searchrank.album_key(ms, r))[:24]
             cols = ["t.title", "t.artist", "a.title"]
             tw, tp = fuzzy.where(ms, cols, ["t.artist", "a.artist"])
             to, top = fuzzy.order(ms, cols)
+            th, thp = fuzzy.hits(ms, "t.title")
             track_rows = conn.execute(
-                f"{TRACK_SELECT} WHERE {tw} ORDER BY {to}t.title COLLATE NOCASE LIMIT 50", tp + top,
+                f"{TRACK_SELECT} WHERE {tw} ORDER BY {to}{th} DESC, t.title COLLATE NOCASE LIMIT {SEARCH_FETCH}",
+                tp + top + thp,
             ).fetchall()
+            ids = [r["id"] for r in track_rows]
+            played = dict(conn.execute(
+                f"SELECT track_id, COUNT(*) FROM plays WHERE user_id = ? AND track_id IN ({','.join('?' * len(ids))}) "
+                "GROUP BY track_id", (uid(), *ids)).fetchall()) if ids else {}
+            copies = Counter(versions.song_key(r) for r in track_rows)
+            track_rows = sorted(track_rows, key=lambda r: searchrank.track_key(ms, r, played.get(r["id"], 0),
+                                                                               copies[versions.song_key(r)]))[:50]
             # The podcasts you follow, and their episodes, are searched along with the music.
             me_id = uid()
             shows = [sh for sh in _my_shows(conn, me_id)
@@ -3255,27 +3279,42 @@ def create_app(cfg: Config, start_scanner: bool = True) -> FastAPI:
                    WHERE f.user_id = ? AND f.at > ?""", (me_id, time.time() - feedback.REMEMBER)).fetchall()
         return feedback.penalties([(r[0], videos.fold(r[1] or ""), r[2], r[3], r[4]) for r in rows], time.time(), playlist_id)
 
+    def _library_shape(rows, known) -> tuple[autoplay.Specific, dict[str, int]]:
+        """The library's common genres and its artists' eras (autoplay.py), worked out again
+        only when the songs or MusicBrainz's genres change."""
+        sig = (len(rows), sum(r["id"] for r in rows), id(known), len(known))
+        if _shape_cache.get("sig") != sig:
+            per_artist = autoplay.artist_genre_sets(rows, known, genres.norm, genres.split_tag)
+            _shape_cache.update(sig=sig, value=(autoplay.specificity(per_artist, genres.words), autoplay.artist_eras(rows)))
+        return _shape_cache["value"]
+
+    _shape_cache: dict = {}
+
     def _recommend(mine, pool, seed: int, limit: int, playlist_id: int | None = None, *,
                    fence: bool = False, recent_artists=(), energies: dict | None = None, energy_target: float | None = None,
-                   boost: set | frozenset = frozenset(), taken=(), anchor=(), fair=None) -> list[dict]:
-        """Score `pool` by how well each song fits `mine`: shared artists and genres, and
+                   boost: set | frozenset = frozenset(), taken=(), anchor=(), fair=None, followed=None) -> list[dict]:
+        """Score `pool` by how well each song fits `mine`: shared artists and genres (a genre most
+        of the library has counts for little), artists who started near the same time, and
         tempos and keys that sit well together. `seed` shuffles near-ties (Refresh).
         Album versions first (versions.py): a live, demo, remix or acoustic song comes after
         every album version that fits, unless the person chose that kind (`fair`: the songs they
         chose; else a kind most of `mine` is), and a song is suggested once, in one version,
         and never when it's in `mine` or `taken` already (Autoplay: the queue and the songs
         just played). Versions keep to the same variety caps.
-        Autoplay: `fence` keeps songs from genres unrelated to `mine` behind every song that
-        fits (autoplay.fits: by energy when `energies` has the song and `energy_target` is set,
-        else by genre) or not near the songs the person chose (`anchor`: autoplay.near_anchor),
-        and artists in `recent_artists` score lower, more so the more often they're in it (up
-        to three times). With an energy target, closer energy and sounding
-        alike count for more, and genre is only a nudge. Autoplay's results are marked `_far`
-        (outside the fence) and `_version` so it keeps them in their places."""
+        Autoplay: `fence` keeps songs that don't fit behind every song that does (autoplay.fits:
+        energy near `energy_target`, genres the music `followed` is mostly about, and near the
+        songs the person chose, `anchor`, in genre and era), songs with no telling genre after
+        the ones that clearly fit, and artists in `recent_artists` score lower, more so the more
+        often they're in it (up to three times). With an energy target, closer energy and
+        sounding alike count for more. Autoplay's results are marked `_far` (outside the fence)
+        and `_version` so it keeps them in their places."""
         if not mine:
             return []
         fold = videos.fold
         known = releases.artist_genres(cfg.db_path)  # MusicBrainz's, per artist, besides the tags
+        # Genres most artists share ("rock") say little (autoplay.Specific), and each artist has
+        # an era: their earliest album here (song years are often a compilation's).
+        specific, eras = _library_shape([*mine, *pool], known)
         artist_n, genre_n, album_ids = {}, {}, set()
         for t in mine:
             for a in {fold(t["artist"]), fold(t["album_artist_name"] or "")} - {""}:
@@ -3291,7 +3330,7 @@ def create_app(cfg: Config, start_scanner: bool = True) -> FastAPI:
         for t in mine:
             for w in genres.words(genres.song_genres(t, known)):
                 word_n[w] = word_n.get(w, 0) + 1
-        years = sorted({t["year"] for t in mine if t["year"]})
+        their_eras = sorted({eras[k] for k in (autoplay.era_key(t) for t in mine) if k in eras})
         era_fit: dict[int, float] = {}
         mine_ids = [t["id"] for t in mine]
         # Sounds like: how close each song is to the songs of `mine` it's nearest to.
@@ -3306,16 +3345,21 @@ def create_app(cfg: Config, start_scanner: bool = True) -> FastAPI:
         recent: dict[str, int] = {}
         for a in recent_artists:
             recent[fold(a)] = recent.get(fold(a), 0) + 1
-        fence_genres, fence_words = frozenset(genre_n), frozenset(word_n)
         outside: set[int] = set()
         # Autoplay's starting point: the songs the person chose (autoplay.near_anchor).
-        start, near_start = None, {}
+        start, start_genres = None, frozenset()
         if fence and anchor:
             felt = [(energies or {})[t["id"]] for t in anchor if t["id"] in (energies or {})]
             start_genres = frozenset(g for t in anchor for g in genres.song_genres(t, known))
-            start = autoplay.Anchor(sum(felt) / len(felt) if felt else None, start_genres, genres.words(start_genres))
-            if start_genres:
-                near_start = sound.nearest(vectors, [t["id"] for t in anchor], [t["id"] for t in pool])
+            start_eras = frozenset(eras[k] for k in (autoplay.era_key(t) for t in anchor) if k in eras)
+            start = autoplay.Anchor(sum(felt) / len(felt) if felt else None, start_genres, genres.words(start_genres),
+                                    start_eras)
+        # What Autoplay's fence follows: the chosen songs' genres, and the ones two or more
+        # artists of the music followed (`followed`, else `mine`) share (autoplay.backed).
+        fence_genres, fence_words = autoplay.backed(((autoplay.era_key(t), genres.song_genres(t, known))
+                                                     for t in (followed if followed is not None else mine)),
+                                                    start_genres, genres.words, specific)
+        follows_genres = bool(specific.of(fence_genres))
         # Chose a live song? Then live is fair game; other versions still wait for the album ones.
         # Only what the person chose counts (Autoplay's anchor, song radio's seed): not the songs
         # played since, nor songs added to fill out the match; without those, a kind most of
@@ -3329,18 +3373,18 @@ def create_app(cfg: Config, start_scanner: bool = True) -> FastAPI:
             a = max(artist_n.get(fold(t["artist"]), 0), artist_n.get(fold(t["album_artist_name"] or ""), 0))
             s = 3 * min(a, 5) / 5 + (1.2 if a else 0)
             theirs = genres.song_genres(t, known)
-            shared = [genre_n.get(g, 0) for g in theirs]
-            if shared and max(shared):
-                s += 2 * max(shared) / len(mine)
-            elif word_n:
-                close = [word_n.get(w, 0) for w in genres.words(theirs)]
-                if close:
-                    s += max(close) / len(mine)
-            if years and t["year"]:
-                fit = era_fit.get(t["year"])
+            # A shared genre counts twice what a shared genre word does ("power metal" and
+            # "heavy metal"), and one most of the library has counts for little.
+            shared = max((genre_n.get(g, 0) * (COMMON_WEIGHT if g in specific.common else 1) for g in theirs), default=0)
+            close = max((word_n.get(w, 0) * (COMMON_WEIGHT if w in specific.common_words else 1)
+                         for w in genres.words(theirs)), default=0) if word_n else 0
+            s += max(2 * shared, close) / len(mine)
+            era = eras.get(autoplay.era_key(t))
+            if their_eras and era is not None:
+                fit = era_fit.get(era)
                 if fit is None:
-                    d = min(abs(t["year"] - y) for y in years)
-                    fit = era_fit[t["year"]] = 0.8 * max(0.0, 1 - max(0, d - 3) / 12)
+                    d = min(abs(era - y) for y in their_eras)
+                    fit = era_fit[era] = 1.2 * max(0.0, 1 - max(0, d - 5) / 15)
                 s += fit
             if t["bpm"] and bpms:
                 fit = tempo_fit.get(t["bpm"])
@@ -3361,12 +3405,13 @@ def create_app(cfg: Config, start_scanner: bool = True) -> FastAPI:
             if t["id"] in boost:  # a plugin suggested it
                 s += 2.0
             if fence:
+                if follows_genres and not specific.of(theirs):
+                    s -= UNKNOWN_GENRE_DOWN  # nothing says it's this kind of music: after the songs that are
                 e = (energies or {}).get(t["id"])
                 if e is not None and energy_target is not None:  # follow the feel
                     s += 1.5 * max(0.0, 1 - abs(e - energy_target) / autoplay.ENERGY_STEP) + 1.5 * max(0.0, near.get(t["id"], 0.0))
-                if not autoplay.fits(theirs, fence_genres, fence_words, near.get(t["id"], 0.0), genres.words,
-                                     energy=e, target=energy_target, anchor=start,
-                                     sounds_like_anchor=near_start.get(t["id"], 0.0)):
+                if not autoplay.fits(theirs, fence_genres, fence_words, genres.words, energy=e, target=energy_target,
+                                     anchor=start, specific=specific, era=era):
                     outside.add(t["id"])
             if versions.of(t) not in fair_kinds:
                 late.add(t["id"])
@@ -4111,7 +4156,8 @@ def create_app(cfg: Config, start_scanner: bool = True) -> FastAPI:
         ranked = _recommend(context, pool, random.randrange(1, 10**6), min(len(pool), max(limit * 8, 80)),
                             fence=True, recent_artists=heard, energies=energies,
                             energy_target=sum(felt) / len(felt) if felt else None, boost=suggested,
-                            taken=heard_rows, anchor=chosen or [seed], fair=chosen or [seed])  # what they chose
+                            taken=heard_rows, anchor=chosen or [seed], fair=chosen or [seed],  # what they chose
+                            followed=[*context, *all_queued])  # the session so far backs a genre
         # Album versions that fit, versions that fit, album versions outside the fence, versions
         # outside it (two per artist in all), then an artist's songs past their two.
         per: dict[str, int] = {}

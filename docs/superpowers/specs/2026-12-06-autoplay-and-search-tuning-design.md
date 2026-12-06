@@ -85,3 +85,37 @@ era cut-offs need adjusting after the library check (owner sees the results).
 
 Android: both are server-side (the app calls `/api/search` and `/similar`), so nothing to port;
 check that the native app uses those endpoints.
+
+## Calibration on the owner's library (2026-12-06, decided while building)
+
+Run on a private copy of the server's backup (3 sessions × 60 songs from Night Moves, Hound
+Dog, Gin and Juice, Enter Sandman, Numb). What changed from the design above, and why:
+
+- **Common share 15%, counted once per real artist.** Shared credits ("Snoop Dogg, Dr. Dre")
+  are split into their artists (credits.py), for genres and for eras; counting every credit as
+  an artist made "hip hop" look common and let metal follow Snoop Dogg.
+  At 20%, "hard rock" and "alternative rock" (16–17% of artists) linked Metallica to Foo Fighters.
+- **The fence follows the session's main genres** (autoplay.backed): a genre counts when at
+  least two of the session's artists, and a fifth of them, have it, plus the chosen songs'
+  genres; when nothing is that well backed, the best-backed ones. Following the last four songs'
+  genres let one Led Zeppelin song open the door to Black Sabbath, then Iron Maiden and Ozzy.
+- **A song must share a genre, or at least half its genre words**, with what's followed.
+- **Sound no longer lets a song across a genre fence.** On this library sound.nearest put Iron
+  Maiden and My Chemical Romance nearer Hound Dog than Elvis's own songs, and live Black Sabbath
+  "sounded like" Night Moves (0.8+). Sound still ranks songs. This retires the earlier owner
+  choice that a quiet song of another genre may follow by feel (Hurt → a quiet Slipknot song).
+- **Era within 10 years when the chosen artist has no telling genre** (Bob Seger is only "rock"):
+  Iron Maiden and Ozzy (1980) stay out, Cash, Elvis, Creedence, Fleetwood Mac, Smokie, Queen in.
+- **Songs with no telling genre rank lower** (not out) when the session has genres.
+- Search: also songs *by* the named artist before songs naming them ("johnny cash", "snoop"),
+  little words ("the") never name an artist, and an artist's hits (the song on most of their
+  albums) break ties after the person's plays.
+
+Results: Hound Dog → Johnny Cash, Fleetwood Mac, Jerry Lee Lewis, Willie Nelson, Waylon Jennings;
+Gin and Juice → Dr. Dre, Afroman, Eminem, Kurupt; Enter Sandman → Sabaton, Sepultura, Nightwish,
+Megadeth, Linkin Park; Night Moves → Cash, Elvis, Fleetwood Mac, Creedence, Zeppelin, Smokie, and
+some Black Sabbath (MusicBrainz calls them "classic rock" like the Doors and Zeppelin).
+
+Known limits: artists MusicBrainz hasn't been asked about yet (The Cranberries, added after the
+last daily check) have no genres until the next check; an artist whose library albums are all
+later compilations (The Kinks: 2012) gets a late era.

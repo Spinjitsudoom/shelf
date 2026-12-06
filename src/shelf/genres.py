@@ -1,5 +1,5 @@
 """A song's genres: its own genre tag (which may list several: "Metal; Hard Rock"), plus its
-artist's genres from MusicBrainz (looked up by the daily new-releases check, see releases.py).
+artists' genres (each of a shared credit's, see credits.py) from MusicBrainz (looked up by the daily new-releases check, see releases.py).
 
 File tags are often missing or loose ("Rock" on a thrash album), and MusicBrainz's genres are
 voted on by its editors, so together they find "metal" songs the tags alone would miss. Genres
@@ -11,6 +11,7 @@ from __future__ import annotations
 import re
 from functools import lru_cache
 
+from . import credits
 from .videos import fold
 
 
@@ -35,15 +36,17 @@ _memo: dict = {"key": None, "map": {}}
 
 def song_genres(row, artist_genres: dict[str, list[str]]) -> frozenset[str]:
     key = (row["genre"], row["artist"], row["album_artist_name"])
-    sig = (id(artist_genres), len(artist_genres))
+    sig = (id(artist_genres), len(artist_genres), id(credits._state["known"]))  # new names: new splits
     if _memo["key"] != sig:
         _memo.update(key=sig, map={}, ref=artist_genres)  # ref: keeps the id from being reused
     got = _memo["map"].get(key)
     if got is None:
         out = set(_split(row["genre"] or ""))
+        # The credit as MusicBrainz may know it, and each artist of a shared one ("Roy Orbison,
+        # Johnny Cash" has Johnny Cash's genres).
         for name in (row["artist"], row["album_artist_name"]):
-            if name:
-                out |= {norm(g) for g in artist_genres.get(fold(name), [])}
+            for who in {name, *credits.names(name)} if name else ():
+                out |= {norm(g) for g in artist_genres.get(fold(who), [])}
         got = frozenset(out)
         if len(_memo["map"]) < 200000:
             _memo["map"][key] = got
