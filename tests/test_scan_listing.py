@@ -76,3 +76,9 @@ def test_a_song_whose_date_reads_a_hair_different_is_not_read_again(client):
     with session(cfg.db_path) as conn:
         conn.execute("UPDATE tracks SET mtime = mtime + 2")
     assert scanner.scan(cfg).updated == 4  # a real change is still seen
+
+
+def test_a_scan_says_where_its_time_went(client):
+    res = scanner.scan(client.app.state.cfg)
+    for part in ("listing", "removing", "albums", "albums: of which covers", "albums: saving", "albums: credits"):
+        assert part in res.parts and res.parts[part] >= 0

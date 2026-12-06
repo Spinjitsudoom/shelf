@@ -35,6 +35,12 @@ class ScanResult:
     albums: int = 0
     tracks: int = 0
     seconds: float = 0.0
+    parts: dict[str, float] = field(default_factory=dict)  # where the time went, for the log
+
+    def took(self, part: str, since: float) -> float:
+        now = time.perf_counter()
+        self.parts[part] = self.parts.get(part, 0.0) + now - since
+        return now
 
 
 def album_dir(track_path: Path) -> Path:
@@ -150,21 +156,26 @@ def scan(cfg: Config, progress=None) -> ScanResult:
 
         def flush() -> None:
             nonlocal reading_since
+            t = time.perf_counter()
             for values in pending:
                 _write_track(conn, values)
             conn.commit()  # the write lock is held only for these writes
             pending.clear()
+            result.took("saving", t)
             reading_since = time.monotonic()
             if progress:
                 progress(result.added + result.updated)
 
+        loop_started = time.perf_counter()
         for path, mtime, size in _walk(live_roots):
             key = str(path)
             seen.add(key)
             prev = known.get(key)
             if prev and abs(prev[1] - mtime) < SAME_TIME and prev[2] == size and not full_rescan:
                 continue
+            t = time.perf_counter()
             info = read_tags(path)
+            result.took("reading", t)
             if info is None:
                 result.failed.append(key)
                 continue
@@ -191,6 +202,9 @@ def scan(cfg: Config, progress=None) -> ScanResult:
                 flush()
         if pending:
             flush()
+        loop = time.perf_counter() - loop_started
+        result.parts["listing"] = loop - result.parts.get("reading", 0.0) - result.parts.get("saving", 0.0)
+        t = time.perf_counter()
 
         # Remove tracks that vanished, but only under folders that are actually mounted,
         # so an unplugged drive doesn't wipe its part of the library. Tracks outside every
@@ -204,11 +218,14 @@ def scan(cfg: Config, progress=None) -> ScanResult:
             result.removed = len(gone)
 
         conn.commit()  # the songs are saved before the albums are worked out (no lock held meanwhile)
-        rebuild_albums(conn, roots, cfg.found_cover_dir)
+        t = result.took("removing", t)
+        rebuild_albums(conn, roots, cfg.found_cover_dir, result)
+        t = result.took("albums", t)
         result.tracks = conn.execute("SELECT COUNT(*) FROM tracks").fetchone()[0]
         result.albums = conn.execute("SELECT COUNT(*) FROM albums").fetchone()[0]
         set_meta(conn, "last_scan", str(time.time()))
         set_meta(conn, "scan_version", SCAN_VERSION)
+        result.took("finishing", t)
 
     result.seconds = round(time.time() - started, 2)
     return result
@@ -269,7 +286,10 @@ def album_extra(tracks: list[sqlite3.Row]) -> str | None:
     return json.dumps(out) if out else None
 
 
-def rebuild_albums(conn: sqlite3.Connection, roots: list[Path], found_dir: Path | None = None) -> None:
+def rebuild_albums(conn: sqlite3.Connection, roots: list[Path], found_dir: Path | None = None,
+                   timing: ScanResult | None = None) -> None:
+    timing = timing or ScanResult()
+    t = time.perf_counter()
     rows = conn.execute(
         f"SELECT {TRACK_COLUMNS} FROM tracks ORDER BY album_key, COALESCE(disc_no, 1), COALESCE(track_no, 9999), path"
     ).fetchall()
@@ -287,6 +307,7 @@ def rebuild_albums(conn: sqlite3.Connection, roots: list[Path], found_dir: Path 
     for key, name in chosen.items():
         spellings.setdefault(name.casefold(), Counter())[name] += len(groups[key])
     canonical = {fold: c.most_common(1)[0][0] for fold, c in spellings.items()}
+    t = timing.took("albums: grouping", t)
 
     # Everything is worked out first (finding a folder's cover image is slow on a network
     # share), then written in one go, so the write lock is held only for the writing.
@@ -295,7 +316,9 @@ def rebuild_albums(conn: sqlite3.Connection, roots: list[Path], found_dir: Path 
         titles = Counter(t["album"] for t in tracks)
         years = Counter(t["year"] for t in tracks if t["year"])
         genres = Counter(t["genre"] for t in tracks if t["genre"])
+        c = time.perf_counter()
         cover_src = _pick_cover(tracks, found_dir, key)
+        timing.took("albums: of which covers", c)
         extra = album_extra(tracks)
         old_cover, old_color = existing.get(key, (None, None))
         color = old_color if old_cover == cover_src else None
@@ -314,6 +337,7 @@ def rebuild_albums(conn: sqlite3.Connection, roots: list[Path], found_dir: Path 
                 extra,
             )
         )
+    t = timing.took("albums: each album", t)
     conn.executemany(
         """
         INSERT INTO albums (key, title, artist, year, genre, track_count, duration, cover_src, color, added_at, extra)
@@ -329,7 +353,9 @@ def rebuild_albums(conn: sqlite3.Connection, roots: list[Path], found_dir: Path 
     stale = [(k,) for k in existing if k not in groups]
     if stale:
         conn.executemany("DELETE FROM albums WHERE key = ?", stale)
+    t = timing.took("albums: saving", t)
     credits.refresh(conn)
+    timing.took("albums: credits", t)
 
 
 def warm_covers(cfg: Config) -> int:
