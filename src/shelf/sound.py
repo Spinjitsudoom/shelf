@@ -240,6 +240,10 @@ def centre(vecs: dict, ids) -> "object | None":
     return c / n if n else None
 
 
+# How many song-to-song comparisons nearest() holds at once (8 bytes each: 16 MB).
+NEAREST_CELLS = 2_000_000
+
+
 def nearest(vecs: dict, mine, candidates) -> dict[int, float]:
     """{candidate: -1..1}: how much each candidate sounds like the songs of `mine` it's closest
     to (the nearest one for a few songs, the nearest few for many). Unlike the average of
@@ -258,9 +262,16 @@ def nearest(vecs: dict, mine, candidates) -> dict[int, float]:
         rows = m[np.fromiter((pos[i] for i in cand), dtype=np.int64, count=len(cand))]
     else:
         rows = np.array([vecs[i] for i in cand])
-    sims = rows @ np.array(have).T
-    top = -np.partition(-sims, k - 1, axis=1)[:, :k] if sims.shape[1] > k else sims
-    return dict(zip(cand, top.mean(axis=1).tolist()))
+    have_t = np.array(have).T
+    # A slice of candidates at a time: every candidate against thousands of songs at once (an
+    # artist like Elvis, against the whole library) was a table of several GB.
+    step = max(1, NEAREST_CELLS // len(have))
+    out = np.empty(len(cand))
+    for s in range(0, len(cand), step):
+        sims = rows[s:s + step] @ have_t
+        top = -np.partition(-sims, k - 1, axis=1)[:, :k] if sims.shape[1] > k else sims
+        out[s:s + step] = top.mean(axis=1)
+    return dict(zip(cand, out.tolist()))
 
 
 def similarity(vecs: dict, centre_vec, track_id: int) -> float:

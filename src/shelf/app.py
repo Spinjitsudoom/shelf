@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import bisect
 import hashlib
 import json
 import os
@@ -3290,6 +3291,11 @@ def create_app(cfg: Config, start_scanner: bool = True) -> FastAPI:
 
     _shape_cache: dict = {}
 
+    def _gap(ordered: list, x: float) -> float:
+        """How far x is from the nearest value of a sorted list."""
+        i = bisect.bisect_left(ordered, x)
+        return min(abs(x - ordered[j]) for j in (i - 1, i) if 0 <= j < len(ordered))
+
     def _recommend(mine, pool, seed: int, limit: int, playlist_id: int | None = None, *,
                    fence: bool = False, recent_artists=(), energies: dict | None = None, energy_target: float | None = None,
                    boost: set | frozenset = frozenset(), taken=(), anchor=(), fair=None, followed=None) -> list[dict]:
@@ -3323,6 +3329,7 @@ def create_app(cfg: Config, start_scanner: bool = True) -> FastAPI:
                 genre_n[g] = genre_n.get(g, 0) + 1
             album_ids.add(t["album_id"])
         bpms = sorted({t["bpm"] for t in mine if t["bpm"]})
+        double_bpms = [2 * b for b in bpms]
         tempo_fit: dict[float, float] = {}
         # Looser ties for songs nothing else links: genres sharing a word ("power metal" and
         # "heavy metal"), and the same era.
@@ -3393,7 +3400,8 @@ def create_app(cfg: Config, start_scanner: bool = True) -> FastAPI:
             if t["bpm"] and bpms:
                 fit = tempo_fit.get(t["bpm"])
                 if fit is None:  # songs share tempos, so each is worked out once
-                    d = min(min(abs(t["bpm"] - b), abs(2 * t["bpm"] - b), abs(t["bpm"] - 2 * b)) for b in bpms)
+                    # the nearest tempo of `mine`, at the same, double or half time
+                    d = min(_gap(bpms, t["bpm"]), _gap(bpms, 2 * t["bpm"]), _gap(double_bpms, t["bpm"]))
                     fit = tempo_fit[t["bpm"]] = 1.5 * max(0.0, 1 - d / 15)
                 s += fit
             if friendly and analysis.camelot(t["musical_key"]) in friendly:

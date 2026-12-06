@@ -29,6 +29,25 @@ def test_nearest_beats_the_average():
     assert sound.nearest(vecs, [], [3]) == {}
 
 
+def test_nearest_works_in_slices_with_the_same_answer(monkeypatch):
+    # An artist with thousands of songs against the whole library once made a table of
+    # several GB (the owner's Windows server ran out of memory): it's worked out a slice at a time.
+    rng = np.random.default_rng(1)
+    vecs = {i: v / np.linalg.norm(v) for i, v in enumerate(rng.normal(size=(400, 8)))}
+    whole = sound.nearest(vecs, range(60), range(60, 400))
+    monkeypatch.setattr(sound, "NEAREST_CELLS", 500)  # slices of 8 candidates
+    sliced = sound.nearest(vecs, range(60), range(60, 400))
+    assert sliced.keys() == whole.keys()
+    assert all(abs(sliced[i] - whole[i]) < 1e-12 for i in whole)
+    # the library's cached matrix is sliced the same way
+    sound._cache.update(vectors=vecs, matrix=np.array([vecs[i] for i in range(400)]), pos={i: i for i in range(400)})
+    try:
+        cached = sound.nearest(vecs, range(60), range(60, 400))
+    finally:
+        sound._cache.update(key=None, vectors={}, matrix=None, pos={})
+    assert all(abs(cached[i] - whole[i]) < 1e-12 for i in whole)
+
+
 def test_playlist_suggestions_follow_songs_that_share_playlists(client):
     assert client.post("/api/login", json={"password": "hunter2"}).status_code == 200
     db = client.app.state.cfg.db_path
