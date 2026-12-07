@@ -2,7 +2,7 @@
 
 import logging
 
-__version__ = "2.1.4"
+__version__ = "2.1.5-test6"
 
 
 # numpy's maths library spreads each sum over every core, and on a 4-core server that took
