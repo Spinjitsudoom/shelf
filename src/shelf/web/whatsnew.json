@@ -1,13 +1,5 @@
 [
   {
-    "version": "2.2.0",
-    "date": "2026-12-06",
-    "new": [
-      {"title": "Pick playlists in plugin settings", "text": "Plugins can now ask you to tick some of your playlists in their settings, in Settings, Plugins, on the computer and on Android. The Flip Side uses it to play its effect whenever you open one you ticked."}
-    ],
-    "fixed": []
-  },
-  {
     "version": "2.1.4",
     "date": "2026-12-06",
     "new": [

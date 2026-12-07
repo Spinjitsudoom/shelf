@@ -255,11 +255,11 @@ Redmi 9.
   were checked on the Redmi on 2026-11-12.)
 - **Waiting on the owner:** Last.fm API key and secret; whether AcoustID auto-tagging is wanted
   and how far it may go; whether admins should be told when a request comes in.
-- **2.2.0 (unreleased): a playlists plugin setting (toolkit 1.5).** Owner wanted The Flip Side's
+- **Unreleased (2.1.5-test builds): a playlists plugin setting (toolkit 1.5).** Owner wanted The Flip Side's
   effect to play whenever a chosen playlist opens, chosen in Settings only. New setting type
   `playlists` (`manifest.py`: personal settings only, always starts `[]`, `playlist_ids()` cleans a
   list or text to positive ids, no repeats, at most 500). Plugin code gets `list[int]`; the apps get
-  text `"1,3"` (`app.py` `_masked`) because Android before 2.2 reads every value with
+  text `"1,3"` (`app.py` `_masked`) because Android before 2.1.5 reads every value with
   `jsonPrimitive` and an array would crash its Settings. Web (`plugins.js` `pluginForm`) and
   Android (`PluginSettings.kt`) draw a ticklist of the person's playlists.
 - **2.1.4 (released 2026-12-06): opening Shelf asks only for the page.** Each open

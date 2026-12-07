@@ -4725,7 +4725,7 @@ def create_app(cfg: Config, start_scanner: bool = True) -> FastAPI:
 
     def _masked(fields, values: dict) -> tuple[dict, dict]:
         """Values for the apps: secrets never leave the server; `set` says which have one. A
-        playlists setting goes as text ("1,3"): Android apps from before 2.2 read every value as a
+        playlists setting goes as text ("1,3"): Android apps from before 2.1.5 read every value as a
         JSON primitive, and an array would stop their Settings from opening."""
         shown, have = {}, {}
         for f in fields:

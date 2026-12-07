@@ -1,7 +1,7 @@
 """The playlists setting (toolkit 1.5): each person ticks their own playlists.
 
 Plugin code gets a list of ids; the apps get the ids as text ("1,3"), so Android apps from before
-2.2, which read every value as a JSON primitive, keep working."""
+2.1.5, which read every value as a JSON primitive, keep working."""
 
 from textwrap import dedent
 
