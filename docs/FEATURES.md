@@ -299,7 +299,9 @@ Redmi 9.
   was MusicBrainz's 503 for more than one request a second: the cover dialog, Find covers and the
   ripper went around the gate the new-release checks used, so they collided. Every MusicBrainz
   request now goes through `releases.mb_fetch` (1.1 s apart, a busy answer waited out 2/5/8 s and
-  tried again), and one that stays busy says so (503 "MusicBrainz is busy right now").
+  tried again), and one that stays busy says so (503 "MusicBrainz is busy right now"). Cover
+thumbnails are made once when several requests ask for the same one at once (`covers._making`,
+one lock per thumbnail, unique temp names): the server's log had 1,090 "WinError 32" missing covers.
 - **2.1.4 (released 2026-12-06): Server speed (Admin).** Owner asked for optimizations;
   most requests answered in ~2 ms on the Windows server, but three froze 0.4–1.8 s, even trivial
   ones: something holding up the event loop. `pauses.py` ticks on the loop every 50 ms; a watcher

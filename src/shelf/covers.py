@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import io
 import os
+import threading
 from pathlib import Path
 
 from PIL import Image, ImageOps
@@ -110,6 +111,12 @@ def size_of(conn, cover_src: str) -> tuple[int, int] | None:
     return size
 
 
+# One lock per thumbnail (in 64 stripes): requests asking for the same one at once wait for the
+# first to make it, instead of all writing the same file (on Windows: "WinError 32: being used by
+# another process", and a missing cover).
+_making = [threading.Lock() for _ in range(64)]
+
+
 def get_cover(cover_dir: Path, cover_src: str, size: int) -> Path | None:
     """Return a cached, resized WebP of the cover, generating it on first request."""
     size = snap_size(size)
@@ -118,6 +125,13 @@ def get_cover(cover_dir: Path, cover_src: str, size: int) -> Path | None:
         return None
     if target.exists():
         return target
+    with _making[hash(target.name) % len(_making)]:
+        if target.exists():  # made while this one waited
+            return target
+        return _make_cover(cover_src, size, target)
+
+
+def _make_cover(cover_src: str, size: int, target: Path) -> Path | None:
     raw = _load_source_bytes(cover_src)
     if not raw:
         return None
@@ -127,9 +141,14 @@ def get_cover(cover_dir: Path, cover_src: str, size: int) -> Path | None:
     except Exception:
         return None
     img.thumbnail((size, size), Image.Resampling.LANCZOS)
-    tmp = target.with_suffix(".tmp")
-    img.save(tmp, "WEBP", quality=86, method=4)
-    tmp.replace(target)
+    tmp = target.with_name(f"{target.stem}.{os.getpid()}.{threading.get_ident()}.tmp")
+    try:
+        img.save(tmp, "WEBP", quality=86, method=4)
+        tmp.replace(target)
+    except OSError:
+        tmp.unlink(missing_ok=True)
+        if not target.exists():  # another Shelf (or the scanner's warm-up) may have just made it
+            raise
     return target
 
 
