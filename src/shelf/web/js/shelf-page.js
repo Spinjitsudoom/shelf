@@ -12,7 +12,7 @@
   "use strict";
   if (window.shelf && typeof window.shelf.call === "function") return;
 
-  const VERSION = "1.4";
+  const VERSION = "1.5";
   const NO_API = "Plugin pages reach Shelf through shelf.call; see the guide";
   const ALONE = "This page needs Shelf around it: open it from Shelf";
   const here = new URL(location.href);

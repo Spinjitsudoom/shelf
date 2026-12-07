@@ -265,7 +265,7 @@ def test_csp_sandbox_every_response(client):
     # refusals are sealed too
     assert anon.get(signed(client, "quiet", "nope.html")).headers["content-security-policy"].startswith("sandbox")
     assert client.get("/js/shelf-page.js").status_code == 200
-    assert anon.get("/js/shelf-page.js").text.count('const VERSION = "1.4";') == 1  # the bridge's page side
+    assert anon.get("/js/shelf-page.js").text.count('const VERSION = "1.5";') == 1  # the bridge's page side
 
 
 def test_csp_builder():

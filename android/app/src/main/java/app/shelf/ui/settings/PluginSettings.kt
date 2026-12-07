@@ -40,7 +40,20 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Checkbox
+import androidx.compose.material3.CheckboxDefaults
+import androidx.compose.ui.text.style.TextOverflow
+import app.shelf.data.CoverRef
 import app.shelf.data.HiddenPanel
+import app.shelf.data.PlaylistSummary
+import app.shelf.ui.common.MosaicCover
+import app.shelf.ui.common.plural
+import app.shelf.ui.covers.albumColor
 import app.shelf.data.PluginField
 import app.shelf.data.PluginInfo
 import app.shelf.data.PluginPermission
@@ -48,6 +61,7 @@ import app.shelf.data.ShelfError
 import app.shelf.ui.theme.Shelf
 import coil3.compose.AsyncImage
 import kotlinx.coroutines.launch
+import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonPrimitive
@@ -69,7 +83,10 @@ fun PluginSettings(load: suspend () -> List<PluginInfo>, save: suspend (id: Stri
                    approve: suspend (id: String, on: Boolean?, names: List<String>) -> PluginInfo = { _, _, _ -> error("no") },
                    /** The panels this person hid ("Hide on albums"…), and showing one again. */
                    hiddenPanels: suspend () -> List<HiddenPanel> = { emptyList() },
-                   showPanel: suspend (plugin: String, kind: String) -> Unit = { _, _ -> }) {
+                   showPanel: suspend (plugin: String, kind: String) -> Unit = { _, _ -> },
+                   /** The person's playlists, for a playlists setting (toolkit 1.5), and a cover's address. */
+                   playlists: suspend () -> List<PlaylistSummary>? = { null },
+                   playlistCover: (CoverRef) -> String? = { null }) {
     var list by remember { mutableStateOf<List<PluginInfo>?>(null) }
     var hidden by remember { mutableStateOf(emptyList<HiddenPanel>()) }
     val scope = rememberCoroutineScope()
@@ -95,6 +112,15 @@ fun PluginSettings(load: suspend () -> List<PluginInfo>, save: suspend (id: Stri
     }
     if (items.isEmpty()) { StoreRow(); return }
     fun replace(got: PluginInfo) { list = list?.map { if (it.id == got.id) got else it } }
+    // Loaded once, when a plugin that's on has a playlists setting.
+    var pls by remember { mutableStateOf<List<PlaylistSummary>?>(null) }
+    var plsFailed by remember { mutableStateOf(false) }
+    val needsPlaylists = items.any { p -> p.on && p.settings.any { it.type == "playlists" } }
+    LaunchedEffect(needsPlaylists) {
+        if (needsPlaylists && pls == null) runCatching { playlists() }.onSuccess { if (it == null) plsFailed = true else { pls = it; plsFailed = false } }
+            .onFailure { plsFailed = true }
+    }
+    val choices = PlaylistChoices(pls, plsFailed, playlistCover)
     asking?.let { (p, needs, turningOn) ->
         AlertDialog(onDismissRequest = { asking = null },
             title = { Text(if (turningOn) "Turn on ${p.name}?" else "Allow ${p.name}?") },
@@ -113,7 +139,7 @@ fun PluginSettings(load: suspend () -> List<PluginInfo>, save: suspend (id: Stri
     Column {
         StoreRow()
         items.forEach { p ->
-            PluginEntry(p, address, onSwitch = { on ->
+            PluginEntry(p, address, choices, onSwitch = { on ->
                 scope.launch {
                     try { replace(save(p.id, on, null)); say(if (on) "${p.name} is on for you" else "${p.name} is off") }
                     catch (e: ShelfError.PluginNeedsApproval) { asking = Triple(p, e.needs, true) }
@@ -147,7 +173,7 @@ private fun Tag(text: String) = Text(text, style = MaterialTheme.typography.labe
 
 @OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
 @Composable
-private fun PluginEntry(p: PluginInfo, address: (String) -> String, onSwitch: (Boolean) -> Unit, onSave: (Map<String, JsonElement>) -> Unit,
+private fun PluginEntry(p: PluginInfo, address: (String) -> String, choices: PlaylistChoices, onSwitch: (Boolean) -> Unit, onSave: (Map<String, JsonElement>) -> Unit,
                        onPage: (String) -> Unit, onRemove: () -> Unit, onAllow: () -> Unit = {},
                        hidden: List<String> = emptyList(), onShow: (kind: String) -> Unit = {}) {
     // Plugins from the store are each person's: installed in the store, removed here.
@@ -198,7 +224,7 @@ private fun PluginEntry(p: PluginInfo, address: (String) -> String, onSwitch: (B
         }
         if (mine && p.theme) Text("Pick it in Settings → Display.", style = MaterialTheme.typography.bodySmall, color = Shelf.colors.ink2,
             modifier = Modifier.padding(top = 6.dp))
-        if (p.on && p.settings.isNotEmpty()) PluginForm(p, onSave)
+        if (p.on && p.settings.isNotEmpty()) PluginForm(p, choices, onSave)
         if (p.on && p.pages.isNotEmpty()) Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(top = 8.dp)) {
             p.pages.forEach { page ->
                 OutlinedButton(onClick = { onPage(page) }) {
@@ -211,7 +237,7 @@ private fun PluginEntry(p: PluginInfo, address: (String) -> String, onSwitch: (B
 
 @OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
 @Composable
-private fun PluginForm(p: PluginInfo, onSave: (Map<String, JsonElement>) -> Unit) {
+private fun PluginForm(p: PluginInfo, choices: PlaylistChoices, onSave: (Map<String, JsonElement>) -> Unit) {
     // What's in each field now, as text (switches as "true"/"false"); saveable, so scrolling
     // Settings far enough to drop this item doesn't lose what was typed.
     val text = androidx.compose.runtime.saveable.rememberSaveable(p, saver = androidx.compose.runtime.saveable.mapSaver(
@@ -227,7 +253,7 @@ private fun PluginForm(p: PluginInfo, onSave: (Map<String, JsonElement>) -> Unit
     }
     Column(Modifier.padding(top = 10.dp).fillMaxWidth().clip(RoundedCornerShape(10.dp)).background(Shelf.colors.sleeve).padding(12.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        p.settings.forEach { f -> Field(f, text[f.key] ?: "", p.set[f.key] == true) { text[f.key] = it } }
+        p.settings.forEach { f -> Field(f, text[f.key] ?: "", p.set[f.key] == true, choices) { text[f.key] = it } }
         Button(onClick = { onSave(p.settings.associate { f -> f.key to value(f, text[f.key] ?: "") }) },
             colors = ButtonDefaults.buttonColors(containerColor = Shelf.colors.cobalt, contentColor = Shelf.colors.cobaltInk)) { Text("Save") }
     }
@@ -237,12 +263,51 @@ private fun PluginForm(p: PluginInfo, onSave: (Map<String, JsonElement>) -> Unit
 private fun value(f: PluginField, text: String): JsonElement = when (f.type) {
     "number" -> text.trim().toDoubleOrNull()?.let { JsonPrimitive(it) } ?: JsonNull
     "switch" -> JsonPrimitive(text == "true")
+    "playlists" -> JsonArray(pickedIds(text).map { JsonPrimitive(it) })
     else -> JsonPrimitive(text)
+}
+
+/** A playlists setting's ids, from the text the server sends ("1,3"). */
+private fun pickedIds(text: String): List<Int> = text.split(",").mapNotNull { it.trim().toIntOrNull() }.filter { it > 0 }.distinct()
+
+/** The person's playlists for a playlists setting: `list` is null while loading, or when it couldn't be loaded (`failed`). */
+private class PlaylistChoices(val list: List<PlaylistSummary>?, val failed: Boolean, val cover: (CoverRef) -> String?)
+
+/** A playlists setting: the person's playlists to tick, as on the web. Its value stays the id text ("1,3"). */
+@Composable
+private fun PlaylistPicker(value: String, choices: PlaylistChoices, onChange: (String) -> Unit, modifier: Modifier) {
+    val picked = pickedIds(value)
+    val list = choices.list
+    val note = MaterialTheme.typography.bodySmall
+    when {
+        list == null -> Text(if (choices.failed) "Couldn’t load your playlists." else "Loading your playlists…", style = note, color = Shelf.colors.ink2)
+        list.isEmpty() -> Text("You haven’t made any playlists yet.", style = note, color = Shelf.colors.ink2)
+        else -> Column(Modifier.padding(top = 6.dp)) {
+            Column(modifier.fillMaxWidth().heightIn(max = 260.dp).clip(RoundedCornerShape(10.dp))
+                .border(1.dp, Shelf.colors.rule, RoundedCornerShape(10.dp)).verticalScroll(rememberScrollState()).padding(4.dp)) {
+                list.forEach { p ->
+                    val on = p.id in picked
+                    Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp))
+                        .clickable { onChange((if (on) picked - p.id else picked + p.id).joinToString(",")) }
+                        .padding(vertical = 4.dp).testTag("plugin-pick-${p.id}"), verticalAlignment = Alignment.CenterVertically) {
+                        Checkbox(on, null, colors = CheckboxDefaults.colors(checkedColor = Shelf.colors.cobalt))
+                        MosaicCover(p.covers.mapNotNull(choices.cover), p.name, albumColor(null, p.name), Modifier.size(36.dp))
+                        Spacer(Modifier.width(12.dp))
+                        Column(Modifier.weight(1f)) {
+                            Text(p.name, style = MaterialTheme.typography.titleSmall, color = Shelf.colors.ink, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Text(plural(p.trackCount, "song"), style = note, color = Shelf.colors.ink2)
+                        }
+                    }
+                }
+            }
+            Text("${list.count { it.id in picked }} chosen", style = note, color = Shelf.colors.ink2, modifier = Modifier.padding(top = 6.dp))
+        }
+    }
 }
 
 @OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
 @Composable
-private fun Field(f: PluginField, value: String, hasSecret: Boolean, onChange: (String) -> Unit) {
+private fun Field(f: PluginField, value: String, hasSecret: Boolean, choices: PlaylistChoices, onChange: (String) -> Unit) {
     val tag = Modifier.testTag("plugin-field-${f.key}")
     Column {
         if (f.type != "switch") Text(f.label, style = MaterialTheme.typography.titleSmall, color = Shelf.colors.ink)
@@ -267,8 +332,12 @@ private fun Field(f: PluginField, value: String, hasSecret: Boolean, onChange: (
                 visualTransformation = PasswordVisualTransformation(),
                 placeholder = { if (hasSecret) Text("Saved: type to change it") })
             "multiline" -> OutlinedTextField(value, onChange, minLines = 3, modifier = tag.fillMaxWidth())
+            "playlists" -> {  // its help goes above the list, as on the web
+                if (f.help.isNotBlank() && f.type != "playlists") Text(f.help, style = MaterialTheme.typography.bodySmall, color = Shelf.colors.ink2)
+                PlaylistPicker(value, choices, onChange, tag)
+            }
             else -> OutlinedTextField(value, onChange, singleLine = true, modifier = tag.fillMaxWidth())
         }
-        if (f.help.isNotBlank()) Text(f.help, style = MaterialTheme.typography.bodySmall, color = Shelf.colors.ink2)
+        if (f.help.isNotBlank() && f.type != "playlists") Text(f.help, style = MaterialTheme.typography.bodySmall, color = Shelf.colors.ink2)
     }
 }

@@ -147,7 +147,8 @@ fun SettingsScreen(container: AppContainer, appVersion: String, onChangeServer: 
                 approve = { id, on, names -> a!!.setMyPlugin(id, on, approve = names).also { menus.refresh() } },
                 onPage = onPluginPage, say = say, address = { path -> a?.address(path) ?: path },
                 remove = { id -> a!!.dropPlugin(id); menus.refresh() }, onStore = onStore.takeIf { a != null },
-                hiddenPanels = { a?.hiddenPanels() ?: emptyList() }, showPanel = { plugin, kind -> a!!.hidePanel(plugin, kind, false) })
+                hiddenPanels = { a?.hiddenPanels() ?: emptyList() }, showPanel = { plugin, kind -> a!!.hidePanel(plugin, kind, false) },
+                playlists = { a?.playlists() }, playlistCover = { c -> a?.coverUrl(c.albumId, c.cover, 96) })
         }
         item { Section("About") }
         item {

@@ -28,7 +28,7 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass, field
 
-TOOLKIT = "1.4"
+TOOLKIT = "1.5"
 
 PERSONAL_EVENTS = ("song.played", "song.started", "play.started", "song.paused", "song.skipped", "song.liked", "playlist.changed", "user.signed_in")
 SERVER_EVENTS = ("library.scanned",)

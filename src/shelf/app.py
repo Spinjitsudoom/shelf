@@ -4731,7 +4731,9 @@ def create_app(cfg: Config, start_scanner: bool = True) -> FastAPI:
     # ---- managing plugins: each person's, and the admin's ----
 
     def _masked(fields, values: dict) -> tuple[dict, dict]:
-        """Values for the apps: secrets never leave the server; `set` says which have one."""
+        """Values for the apps: secrets never leave the server; `set` says which have one. A
+        playlists setting goes as text ("1,3"): Android apps from before 2.1.5 read every value as a
+        JSON primitive, and an array would stop their Settings from opening."""
         shown, have = {}, {}
         for f in fields:
             v = values.get(f.key)
@@ -4739,6 +4741,8 @@ def create_app(cfg: Config, start_scanner: bool = True) -> FastAPI:
                 shown[f.key] = ""
                 if v:
                     have[f.key] = True
+            elif f.type == "playlists":
+                shown[f.key] = ",".join(str(i) for i in plugin_manifests.playlist_ids(v))
             else:
                 shown[f.key] = v
         return shown, have

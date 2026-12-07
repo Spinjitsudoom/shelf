@@ -32,7 +32,7 @@ def playlist(ctx, item):
 
 
 def test_toolkit_is_1_4():
-    assert shelf.plugins.TOOLKIT == "1.4"
+    assert shelf.plugins.TOOLKIT == "1.5"
 
 
 def test_screen_kinds_are_checked():

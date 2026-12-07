@@ -80,11 +80,37 @@ export async function pluginClick(e, find, player) {
 
 // ---------- settings forms ----------
 
-/** A plugin's settings form, in Settings' style. `have`: secrets that already have a value. */
-export function pluginForm(fields, values = {}, have = {}) {
+/** A playlists setting (toolkit 1.5): the person's playlists to tick. The value comes as text ("1,3");
+ * `playlists` is their list, [] when they have none, or null when it couldn't be loaded. With no list
+ * to tick there's no field to read, so saving keeps the ticks already saved. */
+function playlistsField(f, v, playlists) {
+  const picked = new Set(String(v ?? "").split(",").map(Number).filter((n) => n > 0));
+  const body = playlists == null ? `<p class="pick-note">Couldn’t load your playlists.</p>`
+    : !playlists.length ? `<p class="pick-note">You haven’t made any playlists yet.</p>`
+    : `<div class="pick-list" data-plugin-field="${esc(f.key)}" role="group" aria-label="${esc(f.label)}">${playlists.map((p) => `
+        <label class="pick"><input type="checkbox" data-pick-id="${Number(p.id)}"${picked.has(p.id) ? " checked" : ""}>
+          ${playlistCover(p, { size: 36, cls: "pick-art" })}
+          <span class="pick-text"><b>${esc(p.name)}</b><small>${plural(p.trackCount ?? 0, "song")}</small></span></label>`).join("")}
+      </div><p class="pick-note" data-pick-count>${playlists.filter((p) => picked.has(p.id)).length} chosen</p>`;
+  return `<div class="setting plugin-field plugin-picker"><div><h3>${esc(f.label)}</h3>${f.help ? `<p>${esc(f.help)}</p>` : ""}</div>${body}</div>`;
+}
+
+/** Keeps each playlists field's "N chosen" up to date as boxes are ticked. Call once per container. */
+export function wirePickers(el) {
+  el.addEventListener("change", (e) => {
+    const list = e.target.closest?.(".pick-list");
+    const count = list?.parentElement.querySelector("[data-pick-count]");
+    if (count) count.textContent = `${list.querySelectorAll("[data-pick-id]:checked").length} chosen`;
+  });
+}
+
+/** A plugin's settings form, in Settings' style. `have`: secrets that already have a value.
+ * `playlists`: the person's playlists, for a playlists setting (see playlistsField). */
+export function pluginForm(fields, values = {}, have = {}, { playlists = null } = {}) {
   return fields.map((f) => {
     const id = `pf-${f.key}`;
     const v = values[f.key];
+    if (f.type === "playlists") return playlistsField(f, v, playlists);
     let control;
     switch (f.type) {
       case "switch":
@@ -118,7 +144,8 @@ export function readPluginForm(el, fields) {
   for (const f of fields) {
     const c = el.querySelector(`[data-plugin-field="${CSS.escape(f.key)}"]`);
     if (!c) continue;
-    out[f.key] = f.type === "switch" ? c.getAttribute("aria-checked") === "true" : f.type === "number" ? (c.value === "" ? null : Number(c.value)) : c.value;
+    out[f.key] = f.type === "playlists" ? [...c.querySelectorAll("[data-pick-id]:checked")].map((x) => Number(x.dataset.pickId))
+      : f.type === "switch" ? c.getAttribute("aria-checked") === "true" : f.type === "number" ? (c.value === "" ? null : Number(c.value)) : c.value;
   }
   return out;
 }
@@ -203,6 +230,13 @@ export async function mountMyPlugins(box, row) {
   if (!box) return;
   let list = await api.plugins().catch(() => []);
   let hidden = await api.pluginPanelsHidden().catch(() => []);
+  // The person's playlists, for a plugin with a playlists setting: loaded once, when one is on (null: couldn't).
+  let playlists;
+  const loadPlaylists = async () => {
+    if (playlists !== undefined || !list.some((p) => p.on && p.settings.some((f) => f.type === "playlists"))) return;
+    playlists = await api.playlists().catch(() => null);
+  };
+  await loadPlaylists();
   const hiddenRow = (p) => {
     const mineHidden = hidden.filter((h) => h.plugin === p.id && KIND_WORDS[h.kind]);
     return mineHidden.length ? `<p class="plugin-hidden">${mineHidden.map((h) => `<span>Hidden on ${esc(KIND_WORDS[h.kind])} <button class="text-btn" type="button" data-panel-show="${esc(h.kind)}">Show again</button></span>`).join("")}</p>` : "";
@@ -222,13 +256,14 @@ export async function mountMyPlugins(box, row) {
         ${pluginRow(p, `${esc(p.name)}`, `${esc(p.summary)}${p.whatItUses ? `<br><span class="plugin-uses">It uses: ${esc(p.whatItUses)}</span>` : ""}${pluginPerms(p) ? `<br>${pluginPerms(p)}` : ""}`, control(p))}
         ${wantsRow(p)}
         ${hiddenRow(p)}
-        ${p.on && p.settings.length ? `<div class="plugin-form">${pluginForm(p.settings, p.values, p.set)}
+        ${p.on && p.settings.length ? `<div class="plugin-form">${pluginForm(p.settings, p.values, p.set, { playlists })}
           <div class="plugin-actions"><button class="btn btn-primary" type="button" data-plugin-save>Save</button></div></div>` : ""}
         ${(p.on && p.pages.length && !embedded()) || (mine(p) && p.theme) ? `<p class="plugin-pages">${mine(p) && p.theme ? `<a class="btn btn-small" href="#/settings?g=display">Pick it in Display</a>` : ""}${p.on && !embedded() ? p.pages.map((pg) => `<a class="btn btn-small" href="#/plugin/${encodeURIComponent(p.id)}/${encodeURIComponent(pg)}">${esc(pg.replace(/\.html$/, "").replace(/^index$/, "Open"))}</a>`).join("") : ""}</p>` : ""}
       </div>`).join("");
   };
   draw();
   wireSwitches(box);
+  wirePickers(box);
   box.addEventListener("click", async (e) => {
     const item = e.target.closest("[data-plugin]");
     if (!item) return;
@@ -246,6 +281,7 @@ export async function mountMyPlugins(box, row) {
         const got = p.on ? await api.setMyPlugin(p.id, { on: false })
           : await withApproval(p, (approve) => api.setMyPlugin(p.id, approve ? { on: true, approve } : { on: true }));
         list = list.map((x) => (x.id === p.id ? got : x));
+        await loadPlaylists();
         draw();
         refreshPluginActions();
         toast(got.on ? `${got.name} is on for you` : `${got.name} is off`);
