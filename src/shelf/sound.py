@@ -172,6 +172,13 @@ _cache: dict = {"key": None, "vectors": {}}
 _lock = threading.Lock()
 
 
+def has_sound(r) -> bool:
+    """Whether a song has sound numbers, without building them (a catalog Song keeps them as
+    bytes; database rows and dicts have JSON text or a list)."""
+    raw = getattr(r, "_sound", values)
+    return (raw is not None) if raw is not values else r["sound"] is not None
+
+
 def values(x) -> "object | None":
     """A song's sound numbers as an array: from the database's JSON text, a list, or the
     catalog's numbers (catalog.Song["sound"]). None when it isn't measured."""
@@ -189,7 +196,7 @@ def vectors(rows) -> dict[int, "object"]:
     and the whole made unit length, by track id. Cached until the library changes."""
     import numpy as np
 
-    measured = [r for r in rows if r["sound"] is not None]
+    measured = [r for r in rows if has_sound(r)]
     key = (len(measured), sum(r["id"] for r in measured))
     with _lock:
         if _cache["key"] == key:
@@ -305,7 +312,7 @@ def energy(rows) -> dict[int, float]:
     rest of the library. Cached until the library changes."""
     import numpy as np
 
-    measured = [r for r in rows if r["sound"] is not None]
+    measured = [r for r in rows if has_sound(r)]
     key = (len(measured), sum(r["id"] for r in measured))
     with _lock:
         if _energy_cache["key"] == key:

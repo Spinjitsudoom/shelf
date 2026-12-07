@@ -440,14 +440,18 @@ def _change_counter(conn) -> None:
              " UPDATE tracks SET rev = (SELECT songs FROM library_rev) WHERE id = NEW.id;")
     album = "UPDATE library_rev SET albums = albums + 1;"
     changed = " OR ".join(f"OLD.{c} IS NOT NEW.{c}" for c in ("id", "key", "title", "artist", "cover_src"))
-    conn.executescript(f"""
-        CREATE TRIGGER IF NOT EXISTS tracks_rev_insert AFTER INSERT ON tracks BEGIN {stamp} END;
-        CREATE TRIGGER IF NOT EXISTS tracks_rev_update AFTER UPDATE OF {", ".join(CATALOG_FIELDS)} ON tracks BEGIN {stamp} END;
-        CREATE TRIGGER IF NOT EXISTS tracks_rev_delete AFTER DELETE ON tracks BEGIN UPDATE library_rev SET songs = songs + 1; END;
-        CREATE TRIGGER IF NOT EXISTS albums_rev_insert AFTER INSERT ON albums BEGIN {album} END;
-        CREATE TRIGGER IF NOT EXISTS albums_rev_delete AFTER DELETE ON albums BEGIN {album} END;
-        CREATE TRIGGER IF NOT EXISTS albums_rev_update AFTER UPDATE ON albums WHEN {changed} BEGIN {album} END;
-    """)
+    triggers = {
+        "tracks_rev_insert": f"AFTER INSERT ON tracks BEGIN {stamp} END",
+        "tracks_rev_update": f"AFTER UPDATE OF {', '.join(CATALOG_FIELDS)} ON tracks BEGIN {stamp} END",
+        "tracks_rev_delete": "AFTER DELETE ON tracks BEGIN UPDATE library_rev SET songs = songs + 1; END",
+        "albums_rev_insert": f"AFTER INSERT ON albums BEGIN {album} END",
+        "albums_rev_delete": f"AFTER DELETE ON albums BEGIN {album} END",
+        "albums_rev_update": f"AFTER UPDATE ON albums WHEN {changed} BEGIN {album} END",
+    }
+    # Made again at every start, so a field added to CATALOG_FIELDS later stamps songs on
+    # databases made before it too.
+    conn.executescript("".join(f"DROP TRIGGER IF EXISTS {name}; CREATE TRIGGER {name} {body};"
+                               for name, body in triggers.items()))
 
 
 def init_db(db_path: Path) -> None:

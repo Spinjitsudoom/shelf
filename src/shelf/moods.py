@@ -182,7 +182,7 @@ def _scale(key: str | None) -> str | None:
 def features(rows, energy: dict[int, float], genres_of: Callable | None = None) -> dict[int, Song]:
     """Each measured song's mood features, ranked against the rest of the library. Empty when
     too little of the library is measured to say. `genres_of(row)`: the song's genres."""
-    measured = [r for r in rows if r["sound"] is not None and r["id"] in energy]
+    measured = [r for r in rows if sound.has_sound(r) and r["id"] in energy]
     if len(measured) < MIN_MEASURED:
         return {}
     vecs = {r["id"]: sound.values(r["sound"]) for r in measured}

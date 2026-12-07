@@ -294,3 +294,33 @@ def test_an_empty_library_has_nothing_to_offer(cfg, client):
     assert client.get("/api/radio", params={"artist": "Band"}).status_code == 404
     similar = client.get(f"/api/tracks/{old}/similar")
     assert similar.status_code in (200, 404) and (similar.status_code == 404 or similar.json() == [])
+
+
+# ---------- final review fixes ----------
+
+def test_triggers_follow_the_catalog_fields_on_an_existing_database(db, monkeypatch):
+    """A field added to CATALOG_FIELDS later must stamp songs on databases made before."""
+    from shelf import db as dbmod
+    monkeypatch.setattr(dbmod, "CATALOG_FIELDS", (*dbmod.CATALOG_FIELDS, "cutoff"))
+    init_db(db)
+    with session(db) as conn:
+        sql = conn.execute("SELECT sql FROM sqlite_master WHERE name = 'tracks_rev_update'").fetchone()[0]
+        assert "cutoff" in sql
+        tid = _add(conn)
+        before = _rev(conn)[0]
+        conn.execute("UPDATE tracks SET cutoff = 16000 WHERE id = ?", (tid,))
+        assert _rev(conn)[0] > before
+
+
+def test_checking_which_songs_are_measured_doesnt_decode_them(cfg, monkeypatch):
+    """vectors(), energy() and features() run several times a request: with nothing changed
+    they mustn't build every song's numbers just to see whether it has any."""
+    import numpy as np
+    _measured(cfg)
+    songs = catalog.get(cfg.db_path).songs
+    sound.vectors(songs), sound.energy(songs)
+    calls = []
+    real = np.frombuffer
+    monkeypatch.setattr(np, "frombuffer", lambda *a, **k: calls.append(1) or real(*a, **k))
+    sound.vectors(songs), sound.energy(songs)  # both cached
+    assert calls == []
