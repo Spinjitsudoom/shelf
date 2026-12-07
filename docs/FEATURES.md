@@ -270,8 +270,16 @@ Redmi 9.
   `transition`, `suggested`; the last two are new columns), and `missing.fill` after the scan
   puts the real song back (path tail first, so moved folders match exactly; keeps the date
   added). The scan keeps songs under folders it couldn't list (`_walk(..., failed)`) and under
-  a music folder that listed no songs at all, logging how many. Likes, play history and resume
-  points still go when a song really leaves (moved). `tests/test_playlists_keep_songs.py`.
+  a music folder that listed no songs at all, logging how many. Seen on the owner's server
+  2026-12-07 22:52: the drives stopped answering, listing took 1,186 s and the scan removed
+  38,121 of 38,150 songs (restored from a backup at 23:06). `tests/test_playlists_keep_songs.py`.
+  **Moves are followed** (owner: "the amount of plays also gets lost"): plays aren't cascaded
+  but keep a dead track_id. `scanner._follow_moves` pairs a song gone with one new this scan by
+  `_signature` (size, title, artist, length to the second); the old row takes the new path
+  (same id: plays, likes, resume points, playlists, measurements, fingerprints kept), its plays'
+  `album_key` follows, and an album that moved whole takes its `covers_kept` row and found cover
+  file along. Log line "Scan: … >N moved". `tests/test_scan_moves.py`. On the server 538 of 889
+  plays were already orphaned by earlier moves; backups name 239 of their 458 old ids.
 - **2.1.6 (unreleased): an exit screen in console mode.** Owner (2026-12-07): no way out of
   console mode with the controller. The rail ends with Exit (a button, `data-console-exit`; the
   rail's styles take `:is(a, button)`, and its short items now apply below 900 px tall so eight

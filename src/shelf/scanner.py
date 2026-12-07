@@ -31,6 +31,7 @@ class ScanResult:
     added: int = 0
     updated: int = 0
     removed: int = 0
+    moved: int = 0  # songs found at a new address: the same songs, kept
     failed: list[str] = field(default_factory=list)
     albums: int = 0
     tracks: int = 0
@@ -138,6 +139,59 @@ def _write_track(conn: sqlite3.Connection, values: dict) -> None:
     conn.execute(f"INSERT INTO tracks ({cols}) VALUES ({marks}) ON CONFLICT(path) DO UPDATE SET {updates}", values)
 
 
+def _signature(size, title, artist, duration) -> tuple:
+    """What makes two files the same song for following a move: the same size, title, artist
+    and length (to the second)."""
+    return (size, (title or "").casefold(), (artist or "").casefold(), round(duration or 0))
+
+
+def _follow_moves(conn: sqlite3.Connection, gone: list[int], arrived: dict[str, dict], found_dir: Path | None) -> set[int]:
+    """Songs gone from one address and the same files new at another (music moved to another
+    folder or drive): each keeps its id, and so its plays, likes, resume points, playlists and
+    measurements, at its new address. Their plays' album key follows; an album that moved whole
+    takes the cover found or kept for it along. The ids that moved."""
+    if not gone or not arrived:
+        return set()
+    waiting: dict[tuple, list[str]] = {}
+    for path, v in arrived.items():
+        waiting.setdefault(_signature(v["size"], v["title"], v["artist"], v["duration"]), []).append(path)
+    moved: dict[int, str] = {}
+    old_keys: dict[int, str] = {}
+    for i in range(0, len(gone), 500):
+        chunk = gone[i:i + 500]
+        for r in conn.execute(f"SELECT id, size, title, artist, duration, album_key FROM tracks WHERE id IN ({','.join('?' * len(chunk))})",
+                              chunk):
+            paths = waiting.get(_signature(r["size"], r["title"], r["artist"], r["duration"]))
+            if paths:
+                moved[r["id"]] = paths.pop(0)
+                old_keys[r["id"]] = r["album_key"]
+    album_moves: dict[str, set[str]] = {}
+    for tid, path in moved.items():
+        values = arrived[path]
+        conn.execute("DELETE FROM tracks WHERE path = ?", (path,))  # its row from this scan: the old one takes over
+        conn.execute("UPDATE tracks SET path = ? WHERE id = ?", (path, tid))
+        _write_track(conn, values)  # the new address's tags, keeping what's still true of unchanged audio
+        conn.execute("UPDATE plays SET album_key = ? WHERE track_id = ?", (values["album_key"], tid))
+        album_moves.setdefault(old_keys[tid], set()).add(values["album_key"])
+    for old, new in album_moves.items():
+        if len(new) != 1 or conn.execute("SELECT 1 FROM tracks WHERE album_key = ? LIMIT 1", (old,)).fetchone():
+            continue  # split up, or partly left behind: its cover stays where it was
+        [new] = new
+        if new == old:
+            continue
+        conn.execute("UPDATE OR IGNORE covers_kept SET album_key = ? WHERE album_key = ?", (new, old))
+        if found_dir is not None:
+            src, dst = coverfix.override_path(found_dir, old), coverfix.override_path(found_dir, new)
+            try:
+                if src.is_file() and not dst.exists():
+                    src.replace(dst)
+            except OSError as e:
+                log.warning("Couldn't move the found cover %s: %s", src, e)
+    if moved:
+        log.info("Followed %d songs to their new folders", len(moved))
+    return set(moved)
+
+
 def scan(cfg: Config, progress=None) -> ScanResult:
     """Incremental scan: only new or modified files get their tags re-read."""
     started = time.time()
@@ -157,6 +211,7 @@ def scan(cfg: Config, progress=None) -> ScanResult:
         seen: set[str] = set()
         now = time.time()
         pending: list[dict] = []   # read, not yet written
+        arrived: dict[str, dict] = {}  # songs new to the library this scan, by path (some may have moved)
         reading_since = time.monotonic()
 
         def flush() -> None:
@@ -215,6 +270,7 @@ def scan(cfg: Config, progress=None) -> ScanResult:
                 result.updated += 1
             else:
                 result.added += 1
+                arrived[key] = pending[-1]
             if len(pending) >= 200 or time.monotonic() - reading_since >= HOLD_WRITES:
                 flush()
         if pending:
@@ -248,6 +304,11 @@ def scan(cfg: Config, progress=None) -> ScanResult:
         if kept:
             log.warning("Kept %d songs a scan couldn't see (unreadable folders: %d; music folders listing nothing: %s)",
                         kept, len(failed), ", ".join(map(str, silent)) or "none")
+        moved = _follow_moves(conn, gone, arrived, cfg.found_cover_dir)
+        if moved:
+            gone = [t for t in gone if t not in moved]
+            result.moved = len(moved)
+            result.added -= len(moved)
         if gone:
             # Their playlists keep them as missing songs, put back when they're found again.
             missing.keep(conn, gone)

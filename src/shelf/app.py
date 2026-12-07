@@ -97,8 +97,8 @@ class ScanManager:
             started = time.time()
             result = scan(self.cfg, progress=self._progress)
             log.info(
-                "Scan: +%d ~%d -%d, %d tracks / %d albums in %ss (%s)",
-                result.added, result.updated, result.removed, result.tracks, result.albums, result.seconds,
+                "Scan: +%d ~%d -%d >%d moved, %d tracks / %d albums in %ss (%s)",
+                result.added, result.updated, result.removed, result.moved, result.tracks, result.albums, result.seconds,
                 ", ".join(f"{k} {v:.1f}s" for k, v in result.parts.items()),
             )
             if result.failed:
