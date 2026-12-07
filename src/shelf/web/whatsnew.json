@@ -1,5 +1,25 @@
 [
   {
+    "version": "2.1.5",
+    "date": "2026-12-07",
+    "new": [
+      {"title": "Lighter and quicker, made for older computers", "text": "Home, Mixes, Autoplay and radio now share one compact copy of your library in memory, and only read what changed since last time instead of every song, every time. Home and Mixes are made once and kept while new songs arrive, instead of being made again after every scan. On a 37,000-song library the server uses about a quarter less memory, Mixes take a quarter less work, and the first Home of the day went from over a minute to about 5 seconds."},
+      {"title": "Scans in seconds", "text": "Scanning a big library now takes seconds instead of minutes: Shelf reads each folder’s list of files at once instead of asking the drive about every file. The server’s log says where each scan’s time went.", "admin": true},
+      {"title": "A quieter server", "text": "With Admin open, the server’s disk and processor stay close to idle. Its numbers come from a small index and refresh every 30 seconds, one at a time; storage sizes are counted from one folder listing; the data for finding duplicates has its own table, so reading the songs reads a third as much; and the maths runs on one processor core, about half the work for the same answer. Library health opens in seconds after a restart, because covers’ sizes are remembered.", "admin": true},
+      {"title": "Try a podcast before following it", "text": "Tap a show in podcast search to see its episodes and play them, then follow it if you like it. Shows you only looked at are tidied away after a day."},
+      {"title": "Pick playlists in plugin settings", "text": "Plugins can now ask you to tick some of your playlists in their settings, in Settings, Plugins, on the computer and on Android. The Flip Side uses it to play its effect whenever you open one you ticked."},
+      {"title": "Keep an album’s own cover", "text": "In Library health, Use the album’s own now keeps that album’s cover as it is: it’s no longer listed under small or missing covers, and Find covers leaves it alone. List them again brings them back.", "admin": true}
+    ],
+    "fixed": [
+      "The server no longer runs out of memory working out “sounds like” for artists with many songs (Home’s “More like” rows could take several GB, and the server restarted).",
+      "Covers sometimes didn’t load when two screens asked for the same one at the same moment.",
+      "“MusicBrainz can’t be reached” when it was only busy: everything in Shelf now asks it one request a second and waits when it’s busy, and says it’s busy if it stays that way.",
+      "When the server answered with an error, the app said “Can’t reach the server” and went into offline mode. It now shows the error.",
+      "Use the album’s own works straight away, even while MusicBrainz is still being searched.",
+      "Android: the music notification is at the top of the notification list again, instead of under everything else."
+    ]
+  },
+  {
     "version": "2.1.4",
     "date": "2026-12-06",
     "new": [

@@ -4618,6 +4618,8 @@ def create_app(cfg: Config, start_scanner: bool = True) -> FastAPI:
     def _watch_dev_plugins():
         while True:
             time.sleep(3)
+            if not cfg.db_path.exists():  # this Shelf's data is gone (a finished test): nothing to watch
+                return
             try:
                 if _plugins_dev():
                     plugin_host.check_dev()

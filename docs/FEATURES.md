@@ -255,7 +255,7 @@ Redmi 9.
   were checked on the Redmi on 2026-11-12.)
 - **Waiting on the owner:** Last.fm API key and secret; whether AcoustID auto-tagging is wanted
   and how far it may go; whether admins should be told when a request comes in.
-- **Unreleased (2.1.5-test builds): a playlists plugin setting (toolkit 1.5).** Owner wanted The Flip Side's
+- **2.1.5 (released 2026-12-07): a playlists plugin setting (toolkit 1.5).** Owner wanted The Flip Side's
   effect to play whenever a chosen playlist opens, chosen in Settings only. New setting type
   `playlists` (`manifest.py`: personal settings only, always starts `[]`, `playlist_ids()` cleans a
   list or text to positive ids, no repeats, at most 500). Plugin code gets `list[int]`; the apps get
@@ -274,7 +274,7 @@ Redmi 9.
   (`new URL('x.js', document.querySelector('script[type=module]').src)`), not `/js/x.js`, which
   is a second copy. `tests/test_shell.py`, `tests/browser/shell_check.py` (nothing but `/` reaches
   the server on a second open; opens with the server gone).
-- **Unreleased (2.1.5-test builds): lighter on old machines.** The owner's Windows server
+- **2.1.5 (released 2026-12-07): lighter on old machines.** Also in it: the plugin playlists setting (toolkit 1.5, above), podcast previews, the "sounds like" memory fix, Home/Mixes made once, storage sizes from one listing, the Android "Now playing" channel. The owner's Windows server
   scanned for 200–585 s every 10 min and kept C: at 100%: their Robocopy G:→H: copy flooded
   Windows' file cache (restarted with `/J`), and an open Admin page read the 141 MB songs table
   six times every 15 s, refreshes piling up. Scans list folders with `os.scandir` and check
