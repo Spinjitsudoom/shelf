@@ -1,9 +1,10 @@
-"""Songs an imported playlist asked for that aren't in the library yet.
+"""Songs a playlist has that aren't in the library (yet, or any more).
 
 They stay in the playlist, where they were, marked missing (table playlist_missing; their
 `position` shares the number line with playlist_tracks, so the two interleave). Nothing plays
 them and Subsonic apps don't see them. A scan that brings a song in puts the real song in its
-place.
+place. A song a scan finds gone (its drive unplugged, its folder moved) waits there the same
+way (keep), so playlists get it back.
 
 Each missing song also asks for its album in Requests (requests.py), for the person who
 imported it: the album the import named (a CSV export, a playlist file's tags), or else the one
@@ -40,6 +41,25 @@ def add(conn, pid: int, user_id: int, wanted: list[dict], positions: list[float]
             (pid, pos, w["artist"], w["title"], w["album"], w["duration"], w["text"], w["path"], now, user_id))
         ids.append(cur.lastrowid)
     return ids
+
+
+def keep(conn, track_ids: list[int]) -> int:
+    """Songs about to leave the library stay in their playlists as missing songs, in the same
+    places, with their date added: a scan that finds them again (the drive plugged back in, the
+    music moved to another folder) puts the real songs back (fill). How many entries were kept."""
+    if not track_ids:
+        return 0
+    conn.execute("CREATE TEMP TABLE IF NOT EXISTS leaving(id INTEGER PRIMARY KEY)")
+    conn.execute("DELETE FROM leaving")
+    conn.executemany("INSERT OR IGNORE INTO leaving(id) VALUES(?)", [(t,) for t in track_ids])
+    cur = conn.execute(
+        """INSERT INTO playlist_missing(playlist_id, position, artist, title, album, duration, path, added_at, added_by,
+                                         transition, suggested)
+           SELECT e.playlist_id, e.position, COALESCE(t.artist, ''), COALESCE(t.title, ''), COALESCE(t.album, ''),
+                  t.duration, t.path, e.added_at, e.added_by, e.transition, e.suggested
+           FROM playlist_tracks e JOIN tracks t ON t.id = e.track_id JOIN leaving l ON l.id = e.track_id""")
+    conn.execute("DELETE FROM leaving")
+    return cur.rowcount
 
 
 def want_of(row) -> dict:
@@ -124,8 +144,9 @@ def fill(conn, now: float | None = None) -> int:
         there = conn.execute("SELECT 1 FROM playlist_tracks WHERE playlist_id = ? AND track_id = ?",
                              (r["playlist_id"], tid)).fetchone()
         if not there:  # added by hand meanwhile: just drop the placeholder
-            conn.execute("""INSERT INTO playlist_tracks(playlist_id, track_id, position, added_at, added_by)
-                            VALUES(?, ?, ?, ?, ?)""", (r["playlist_id"], tid, r["position"], now, r["added_by"]))
+            conn.execute("""INSERT INTO playlist_tracks(playlist_id, track_id, position, added_at, added_by, transition, suggested)
+                            VALUES(?, ?, ?, ?, ?, ?, ?)""", (r["playlist_id"], tid, r["position"], r["added_at"] or now,
+                                                          r["added_by"], r["transition"], r["suggested"] or 0))
         conn.execute("DELETE FROM playlist_missing WHERE id = ?", (r["id"],))
         filled += 1
     return filled

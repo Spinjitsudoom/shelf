@@ -12,7 +12,7 @@ from collections import Counter
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from . import coverfix, covers, credits
+from . import coverfix, covers, credits, missing
 from .config import Config
 from .db import TRACK_COLUMNS, get_meta, session, set_meta
 from .tags import AUDIO_EXTS, read_tags
@@ -66,20 +66,24 @@ def _root_for(path: Path, roots: list[Path]) -> Path | None:
     return None
 
 
-def _walk(roots: list[Path]):
+def _walk(roots: list[Path], failed: list[str] | None = None):
     """Every song under the roots, with its date and size, read from the folder listings.
+    Folders (and entries) that couldn't be read go in `failed`: their songs aren't gone.
 
     On Windows a listing already carries each file's date and size, so this asks the drive
     once per folder instead of once per song (36,000 songs took minutes a scan)."""
     for root in roots:
-        yield from _walk_folder(str(root))
+        yield from _walk_folder(str(root), failed)
 
 
-def _walk_folder(folder: str):
+def _walk_folder(folder: str, failed: list[str] | None = None):
     try:
         with os.scandir(folder) as it:
             entries = sorted(it, key=lambda e: e.name)
-    except OSError:
+    except OSError as e:
+        log.warning("Couldn't list %s (%s); keeping its songs", folder, e)
+        if failed is not None:
+            failed.append(folder)
         return
     subdirs = []
     for e in entries:
@@ -93,10 +97,12 @@ def _walk_folder(folder: str):
                 continue
             st = e.stat()
         except OSError:
+            if failed is not None:  # a song or a folder, couldn't tell: not gone either way
+                failed.append(e.path)
             continue
         yield Path(e.path), st.st_mtime, st.st_size
     for d in subdirs:
-        yield from _walk_folder(d)
+        yield from _walk_folder(d, failed)
 
 
 # A listing's date can differ from the file's own by a fraction of a millisecond on Windows.
@@ -165,8 +171,20 @@ def scan(cfg: Config, progress=None) -> ScanResult:
             if progress:
                 progress(result.added + result.updated)
 
+        failed: list[str] = []  # folders that couldn't be read: their songs aren't gone
+        silent: list[Path] = []  # music folders that listed no songs at all
+
+        def walk():
+            for root in live_roots:
+                listed = 0
+                for item in _walk([root], failed):
+                    listed += 1
+                    yield item
+                if not listed:
+                    silent.append(root)
+
         loop_started = time.perf_counter()
-        for path, mtime, size in _walk(live_roots):
+        for path, mtime, size in walk():
             key = str(path)
             seen.add(key)
             prev = known.get(key)
@@ -207,13 +225,33 @@ def scan(cfg: Config, progress=None) -> ScanResult:
 
         # Remove tracks that vanished, but only under folders that are actually mounted,
         # so an unplugged drive doesn't wipe its part of the library. Tracks outside every
-        # music folder (one taken out of the library) go too.
-        gone = [
-            (tid,) for path, (tid, _, _) in known.items()
-            if path not in seen and (_root_for(Path(path), live_roots) is not None or _root_for(Path(path), roots) is None)
-        ]
+        # music folder (one taken out of the library) go too. Not gone: songs under a folder
+        # that couldn't be listed (a network blip), or under a music folder that listed nothing
+        # at all (a drive unplugged beneath a folder that stays).
+        unread = tuple(f + os.sep for f in failed)
+        unread_exact = set(failed)
+        kept = 0
+
+        def vanished(path: str) -> bool:
+            nonlocal kept
+            if path in seen:
+                return False
+            p = Path(path)
+            if _root_for(p, live_roots) is None and _root_for(p, roots) is not None:
+                return False  # its music folder is missing or unmounted
+            if path in unread_exact or path.startswith(unread) or _root_for(p, silent) is not None:
+                kept += 1
+                return False
+            return True
+
+        gone = [tid for path, (tid, _, _) in known.items() if vanished(path)]
+        if kept:
+            log.warning("Kept %d songs a scan couldn't see (unreadable folders: %d; music folders listing nothing: %s)",
+                        kept, len(failed), ", ".join(map(str, silent)) or "none")
         if gone:
-            conn.executemany("DELETE FROM tracks WHERE id = ?", gone)
+            # Their playlists keep them as missing songs, put back when they're found again.
+            missing.keep(conn, gone)
+            conn.executemany("DELETE FROM tracks WHERE id = ?", [(t,) for t in gone])
             result.removed = len(gone)
 
         conn.commit()  # the songs are saved before the albums are worked out (no lock held meanwhile)

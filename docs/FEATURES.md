@@ -261,6 +261,17 @@ Redmi 9.
   nothing on a page change) shows it, and 3 s still hides it again (`CURSOR_IDLE_MS`,
   console.js). Off out of console mode. Web and desktop only (no console layout on Android).
   `tests/browser/console_check.py::test_pointer_hidden_in_console`.
+- **2.1.6 (unreleased): playlists keep their songs through moves and unplugged drives.** Owner
+  (2026-12-07): moving the music or unplugging the drive emptied playlists. Cause: a scan deletes
+  tracks it can't see, and `playlist_tracks` (likes, plays too) cascade; a folder listing that
+  failed (`_walk_folder` swallowed OSError) or a music folder that stayed but listed nothing
+  counted as every song gone. Now: `missing.keep` turns a leaving song's playlist entries into
+  `playlist_missing` rows in place (artist/title/album/duration/old path, date added, added_by,
+  `transition`, `suggested`; the last two are new columns), and `missing.fill` after the scan
+  puts the real song back (path tail first, so moved folders match exactly; keeps the date
+  added). The scan keeps songs under folders it couldn't list (`_walk(..., failed)`) and under
+  a music folder that listed no songs at all, logging how many. Likes, play history and resume
+  points still go when a song really leaves (moved). `tests/test_playlists_keep_songs.py`.
 - **2.1.6 (unreleased): an exit screen in console mode.** Owner (2026-12-07): no way out of
   console mode with the controller. The rail ends with Exit (a button, `data-console-exit`; the
   rail's styles take `:is(a, button)`, and its short items now apply below 900 px tall so eight

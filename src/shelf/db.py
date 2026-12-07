@@ -544,6 +544,10 @@ def init_db(db_path: Path) -> None:
         cols = {r["name"] for r in conn.execute("PRAGMA table_info(playlist_tracks)")}
         # How this song hands over to the next one in Mix: auto, blend, swap, rise, fade or cut.
         _add_column(conn, "playlist_tracks", cols, "transition", "TEXT")
+        # A song a scan found gone keeps its entry's own settings while it waits (missing.keep).
+        cols = {r["name"] for r in conn.execute("PRAGMA table_info(playlist_missing)")}
+        _add_column(conn, "playlist_missing", cols, "transition", "TEXT")
+        _add_column(conn, "playlist_missing", cols, "suggested", "INTEGER NOT NULL DEFAULT 0")
 
 
 def _move_fingerprints(conn) -> None:
