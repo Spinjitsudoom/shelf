@@ -233,6 +233,7 @@ ipcMain.handle("shelf:connect", async (_e, input) => {
   return null;
 });
 ipcMain.on("shelf:change-server", () => showStart());
+ipcMain.on("shelf:quit", () => { quitting = true; app.quit(); });
 ipcMain.on("shelf:signed-in", (_e, name) => win?.setTitle(name ? `Shelf (${name})` : "Shelf"));
 // What's playing (native.js sends it as it changes), for the tray's tooltip and menu.
 ipcMain.on("shelf:media-state", (_e, json) => {

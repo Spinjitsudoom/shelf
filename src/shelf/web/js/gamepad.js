@@ -4,7 +4,7 @@
 
 import { closestTo, pageTarget, pickNext } from "./spatial.js";
 import { createPadReader } from "./padmap.js";
-import { consoleOn, fromPad, markPad, setConsole } from "./console.js";
+import { consoleOn, fromPad, markPad, openExit, setConsole } from "./console.js";
 import { closeMenu, menuOpen, openMenu } from "./menu.js";
 import { settings } from "./settings.js";
 import * as keyboard from "./osk.js";
@@ -364,7 +364,8 @@ function canGoBack() {
   return url.origin === location.origin && url.pathname === location.pathname;
 }
 
-/** B: let go, or close the top thing, or go back (to Home when there's no page before; not from Home). */
+/** B: let go, or close the top thing, or go back (to Home when there's no page before; from Home,
+ *  in console mode, the exit screen). */
 function back() {
   if (grabbed) { letGo(); return; }
   if (keyboard.keyboardOpen()) { keyboard.closeKeyboard(); return; }
@@ -377,7 +378,7 @@ function back() {
     return;
   }
   if (acts.nowPlayingOpen()) { closeNowPlaying(); return; }
-  if (location.hash === "" || location.hash === "#/") return;
+  if (location.hash === "" || location.hash === "#/") { if (consoleOn()) openExit(); return; }
   if (canGoBack()) history.back();
   else location.hash = "#/";
 }

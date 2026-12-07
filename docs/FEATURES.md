@@ -261,6 +261,15 @@ Redmi 9.
   nothing on a page change) shows it, and 3 s still hides it again (`CURSOR_IDLE_MS`,
   console.js). Off out of console mode. Web and desktop only (no console layout on Android).
   `tests/browser/console_check.py::test_pointer_hidden_in_console`.
+- **2.1.6 (unreleased): an exit screen in console mode.** Owner (2026-12-07): no way out of
+  console mode with the controller. The rail ends with Exit (a button, `data-console-exit`; the
+  rail's styles take `:is(a, button)`, and its short items now apply below 900 px tall so eight
+  fit at 800), and B on Home opens the same screen (`openExit`, console.js; gamepad.js `back`).
+  In the desktop player: "Exit Shelf?" with Close Shelf first (`ShelfDesktop.quit` →
+  `shelf:quit`, which quits for good rather than to the tray, so Steam sees it end), Leave
+  console mode, Cancel. A browser can't close its tab: there only Leave console mode and Cancel.
+  An older desktop player without `quit` gets the browser's version. Checks in
+  `console_check.py` (`test_exit_screen_*`, `test_rail_fits`).
 - **2.1.5 (released 2026-12-07): a playlists plugin setting (toolkit 1.5).** Owner wanted The Flip Side's
   effect to play whenever a chosen playlist opens, chosen in Settings only. New setting type
   `playlists` (`manifest.py`: personal settings only, always starts `[]`, `playlist_ids()` cleans a

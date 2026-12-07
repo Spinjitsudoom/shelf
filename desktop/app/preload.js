@@ -9,6 +9,8 @@ contextBridge.exposeInMainWorld("ShelfDesktop", {
   setServer: (url) => ipcRenderer.invoke("shelf:connect", url),
   /** Back to the start screen to type another server address. */
   changeServer: () => ipcRenderer.send("shelf:change-server"),
+  /** Close the app for good (console mode's Exit): not to the tray, whatever the close button does. */
+  quit: () => ipcRenderer.send("shelf:quit"),
   signedIn: (name) => ipcRenderer.send("shelf:signed-in", String(name || "")),
   /** What's playing, as JSON (the same as the Android app gets): shown by the tray icon. */
   mediaState: (json) => ipcRenderer.send("shelf:media-state", String(json)),

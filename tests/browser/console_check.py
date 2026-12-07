@@ -533,6 +533,65 @@ def test_b_closes_layers(shelf):
     assert b.eval("location.hash") == "#/album/1", "B went back instead of closing Now Playing"
 
 
+EXIT = "dialog.exit-dialog[open]"
+EXIT_RAIL = ".tabbar [data-console-exit]"
+
+
+def test_exit_screen_in_a_browser(shelf):
+    """The rail's Exit opens the exit screen; a browser can't close its tab, so it only leaves
+    console mode (or stays)."""
+    b = open_app(shelf)
+    set_console(b, True)
+    assert visible(b, EXIT_RAIL), "no Exit in the rail"
+    focus(b, EXIT_RAIL)
+    tap(b, A)
+    b.wait("the exit screen", lambda: visible(b, EXIT), 3)
+    assert not b.eval(f"!!document.querySelector('{EXIT} [data-exit=quit]')"), "Close Shelf offered in a browser"
+    assert b.eval("document.activeElement.dataset.exit") == "leave"
+    tap(b, B)
+    b.wait("the exit screen closed by B", lambda: not b.eval(f"!!document.querySelector('{EXIT}')"), 3)
+    assert b.eval(IS_ON)
+    focus(b, EXIT_RAIL)
+    tap(b, A)
+    b.wait("the exit screen", lambda: visible(b, EXIT), 3)
+    tap(b, A)  # Leave console mode
+    b.wait("console mode left", lambda: b.eval(f"!{IS_ON}"), 3)
+    assert not b.eval(f"!!document.querySelector('{EXIT}')")
+
+
+def test_exit_screen_closes_the_desktop_player(shelf):
+    """In the desktop player the exit screen starts on Close Shelf, which quits the app. B on Home
+    opens it too; B on another page still goes back."""
+    b = open_app(shelf)
+    b.eval("window.__quits = 0; window.ShelfDesktop = { quit: () => { window.__quits++; } }; true")
+    set_console(b, True)
+    go(b, "#/albums")
+    tap(b, B)
+    b.wait("back on Home", lambda: b.eval("location.hash === '#/' || location.hash === ''"), 3)
+    assert not b.eval(f"!!document.querySelector('{EXIT}')"), "B on a page opened the exit screen"
+    b.wait("Home drawn", lambda: b.eval("window.__rendered === '#/'"), 3)
+    tap(b, B)
+    b.wait("the exit screen from B on Home", lambda: visible(b, EXIT), 3)
+    assert b.eval("document.activeElement.dataset.exit") == "quit"
+    tap(b, A)
+    b.wait("the app told to quit", lambda: b.eval("window.__quits") == 1, 3)
+    b.eval("delete window.ShelfDesktop, true")
+
+
+@pytest.mark.parametrize("height", [720, 800, 1080])
+def test_rail_fits(shelf, height):
+    _, b = shelf
+    open_app(shelf)
+    width = 1920 if height == 1080 else 1280
+    window(b, width, height)
+    b.wait("the window", lambda: b.eval(f"innerHeight === {height}"))
+    set_console(b, True)
+    assert visible(b, EXIT_RAIL)
+    assert b.eval("(() => { const r = document.querySelector('.tabbar'); return r.scrollHeight <= r.clientHeight; })()"), \
+        f"the rail scrolls at {width}x{height}"
+    window(b)
+
+
 def test_player_buttons(shelf):
     b = open_app(shelf, "#/album/1")
     b.eval("(() => { const v = document.getElementById('volume'); v.value = '0.5'; "

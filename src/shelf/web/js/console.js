@@ -113,7 +113,38 @@ export function mountConsole() {
     hideCursor(false);
     cursorTimer = setTimeout(() => hideCursor(true), CURSOR_IDLE_MS);
   }, { capture: true, passive: true });
+  addEventListener("click", (e) => { if (e.target.closest?.("[data-console-exit]")) openExit(); });
   WIDE.addEventListener("change", () => { if (!WIDE.matches) setConsole(false, "the page got narrow"); });
+}
+
+/** The exit screen (the rail's Exit, or B on Home): close Shelf (the desktop player, which Steam
+ *  or a TV launcher then sees end), leave console mode, or stay. A browser can't close its own tab,
+ *  so there it only offers leaving console mode. */
+export function openExit() {
+  if (document.querySelector("dialog.exit-dialog")) return;
+  const canQuit = typeof window.ShelfDesktop?.quit === "function";
+  const d = document.createElement("dialog");
+  d.className = "dialog exit-dialog";
+  d.innerHTML = `
+    <form method="dialog">
+      <h2>${canQuit ? "Exit Shelf?" : "Leave console mode?"}</h2>
+      ${canQuit ? "" : "<p>To close Shelf, close this browser tab or window.</p>"}
+      <div class="exit-choices">
+        ${canQuit ? '<button class="btn btn-primary" type="button" data-exit="quit" autofocus>Close Shelf</button>' : ""}
+        <button class="btn${canQuit ? "" : " btn-primary"}" type="button" data-exit="leave"${canQuit ? "" : " autofocus"}>Leave console mode</button>
+        <button class="btn" type="button" data-exit="stay">Cancel</button>
+      </div>
+    </form>`;
+  d.addEventListener("click", (e) => {
+    const choice = e.target.closest("[data-exit]")?.dataset.exit;
+    if (!choice) return;
+    d.close();
+    if (choice === "quit") window.ShelfDesktop.quit();
+    else if (choice === "leave") setConsole(false, "the exit screen");
+  });
+  d.addEventListener("close", () => d.remove());
+  document.body.append(d);
+  d.showModal();
 }
 
 // A select like Settings' own; `attr` is data-setting (the app stores it) or data-console (this page does).
