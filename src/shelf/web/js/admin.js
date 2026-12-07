@@ -188,6 +188,7 @@ function healthHtml(r) {
     <div class="people-head"><h2 class="settings-section">Library health</h2>
       <button class="btn" type="button" data-admin="health-check">Check again</button></div>
     ${finding ? `<p class="people-note">${esc(finding)}</p>` : ""}
+    ${r.coversKept ? `<p class="people-note">${plural(r.coversKept, "album")} kept with ${r.coversKept === 1 ? "its" : "their"} own cover (Use the album’s own), so ${r.coversKept === 1 ? "it isn’t" : "they aren’t"} listed. <button class="btn btn-small" type="button" data-admin="covers-kept-clear">List them again</button></p>` : ""}
     ${r.fingerprints && r.fingerprints.checked < r.fingerprints.total ? `<p class="people-note">Listening for the same recording under other names: ${r.fingerprints.checked.toLocaleString()} of ${r.fingerprints.total.toLocaleString()} songs so far. It runs after each scan.</p>` : ""}
     ${r.lossless && r.lossless.checked < r.lossless.total ? `<p class="people-note">Listening for lossless files made from an MP3: ${r.lossless.checked.toLocaleString()} of ${r.lossless.total.toLocaleString()} checked so far. It runs after each scan.</p>` : ""}
     ${total ? kinds.map(([k, title, note, items, action]) => `
@@ -252,7 +253,7 @@ async function chooseCover(albumId, title, done) {
     try {
       if (own) {
         const album = await api.dropFoundCover(albumId);
-        toast(album.hadFound ? "Back to the album’s own cover" : "This album already uses its own cover");
+        toast(album.hadFound ? "Back to the album’s own cover. It won’t be listed again." : "Keeping the album’s own cover. It won’t be listed again.");
       } else {
         await api.useCover(albumId, pick.dataset.mbid);
         toast(`New cover for ${title}`);
@@ -1046,6 +1047,10 @@ export async function adminView(el, session, { dialog }) {
       b.disabled = true;
       api.findMissingCovers().then(() => { toast("Looking for covers: one album a second"); checkHealth(); })
         .catch((err) => { toast(err.message); b.disabled = false; });
+    }
+    if (b.dataset.admin === "covers-kept-clear") {
+      b.disabled = true;
+      api.listKeptCoversAgain().then(() => checkHealth()).catch((err) => { toast(err.message); b.disabled = false; });
     }
     if (b.dataset.admin === "cover-choose") chooseCover(Number(b.dataset.id), b.dataset.title, checkHealth);
     if (b.dataset.admin === "backup-now") {

@@ -191,3 +191,49 @@ def test_going_back_says_whether_there_was_a_found_cover(client, monkeypatch):
     mbid = client.get(f"/api/admin/covers/{second['id']}/candidates").json()[0]["mbid"]
     client.post(f"/api/admin/covers/{second['id']}", json={"mbid": mbid})
     assert client.delete(f"/api/admin/covers/{second['id']}").json()["hadFound"] is True
+
+
+def test_keeping_a_small_cover_takes_it_off_the_list(tmp_path):
+    """"Use the album's own" on a small cover keeps it: the album isn't listed again until its
+    cover changes."""
+    p = db(tmp_path)
+    with session(p) as conn:
+        add_album(conn, "b", "Tiny Art", "Band", cover="file:/tiny.jpg")
+        add_album(conn, "a", "No Art", "Band")
+        conn.execute("INSERT INTO covers_kept(album_key, cover_src) VALUES('b', 'file:/tiny.jpg'), ('a', NULL)")
+    dims = lambda src: {"file:/tiny.jpg": (300, 300), "file:/other.jpg": (200, 200)}[src]
+    r = run(p, dims=dims)
+    assert r["smallCover"] == [] and r["noCover"] == [] and r["coversKept"] == 2
+    with session(p) as conn:  # a new rip brings a different (still small) picture: listed again
+        conn.execute("UPDATE albums SET cover_src = 'file:/other.jpg' WHERE key = 'b'")
+    assert [a["title"] for a in run(p, dims=dims)["smallCover"]] == ["Tiny Art"]
+
+
+def test_use_the_albums_own_keeps_it_and_can_be_undone(client, monkeypatch):
+    web = FakeWeb()
+    monkeypatch.setattr(coverfix, "_get", web)
+    monkeypatch.setattr(coverfix, "PAUSE", 0)
+    login(client)
+    second = next(a for a in client.get("/api/admin/health").json()["noCover"] if a["title"] == "Second")
+    assert client.delete(f"/api/admin/covers/{second['id']}").json()["kept"] is True
+    r = client.get("/api/admin/health").json()
+    assert second["id"] not in [a["id"] for a in r["noCover"]] and r["coversKept"] == 1
+    # Find covers leaves it alone too
+    client.post("/api/admin/covers/find-missing")
+    client.app.state.cover_finder.wait()
+    assert client.get("/api/admin/health").json()["finder"]["total"] == 0
+    # "List them again"
+    assert client.delete("/api/admin/covers-kept").status_code == 200
+    r = client.get("/api/admin/health").json()
+    assert second["id"] in [a["id"] for a in r["noCover"]] and r["coversKept"] == 0
+
+
+def test_picking_a_cover_forgets_that_the_own_one_was_kept(client, monkeypatch):
+    web = FakeWeb()
+    monkeypatch.setattr(coverfix, "_get", web)
+    login(client)
+    second = next(a for a in client.get("/api/admin/health").json()["noCover"] if a["title"] == "Second")
+    client.delete(f"/api/admin/covers/{second['id']}")
+    mbid = client.get(f"/api/admin/covers/{second['id']}/candidates").json()[0]["mbid"]
+    client.post(f"/api/admin/covers/{second['id']}", json={"mbid": mbid})
+    assert client.get("/api/admin/health").json()["coversKept"] == 0

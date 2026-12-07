@@ -132,6 +132,7 @@ export const api = {
   coverCandidates: (albumId) => request("GET", `admin/covers/${albumId}/candidates`),
   useCover: (albumId, mbid) => changed(request("POST", `admin/covers/${albumId}`, { mbid })),
   dropFoundCover: (albumId) => changed(request("DELETE", `admin/covers/${albumId}`)),
+  listKeptCoversAgain: () => request("DELETE", "admin/covers-kept"),
   setBackupFolder: (folder) => request("PATCH", "admin/backups", { folder }),
   restoreBackup: (name) => request("POST", `admin/backups/${encodeURIComponent(name)}/restore`),
   setLastfmKeys: (key, secret) => request("PATCH", "admin/lastfm", { key, secret }),

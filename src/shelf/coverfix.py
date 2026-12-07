@@ -22,7 +22,7 @@ import urllib.parse
 from pathlib import Path
 from typing import Callable
 
-from .releases import AGENT, MB, base_title
+from .releases import AGENT, MB, base_title, mb_fetch
 from .videos import fold
 
 log = logging.getLogger("shelf.coverfix")
@@ -48,7 +48,7 @@ def candidates(artist: str, title: str, get: Callable | None = None) -> list[dic
     if fold(artist) not in ("various artists", "unknown artist", ""):
         q += f' AND artist:"{artist}"'
     url = f"{MB}/release-group/?query={urllib.parse.quote(q)}&fmt=json&limit=8"
-    data = json.loads(get(url, timeout=20))
+    data = json.loads(mb_fetch(url, lambda u: get(u, timeout=20), retries=3))  # waits out a busy MusicBrainz
     out = []
     for g in data.get("release-groups", []):
         date = g.get("first-release-date") or ""

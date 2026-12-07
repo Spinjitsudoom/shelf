@@ -390,6 +390,14 @@ CREATE TABLE IF NOT EXISTS playlist_missing (
 );
 CREATE INDEX IF NOT EXISTS playlist_missing_order ON playlist_missing(playlist_id, position);
 
+-- Albums whose own cover (or lack of one) the admin chose to keep ("Use the album's own"):
+-- Library health doesn't list them while their cover is still the one kept, and Find covers
+-- leaves them alone.
+CREATE TABLE IF NOT EXISTS covers_kept (
+    album_key TEXT PRIMARY KEY,
+    cover_src TEXT
+);
+
 -- Each cover's size at its source, for Library health (covers.size_of): measured once, again
 -- only when the picture (or the song carrying it) changes.
 CREATE TABLE IF NOT EXISTS cover_sizes (

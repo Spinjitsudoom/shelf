@@ -20,6 +20,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 from pathlib import Path
+from typing import Callable
 
 from . import __version__
 from .db import get_meta, session, set_meta
@@ -55,26 +56,41 @@ def _get(url: str, timeout: float = 20) -> bytes:
 
 _mb_lock = threading.Lock()
 _mb_last = 0.0
+SPACING = 1.1  # seconds between MusicBrainz requests, from all of Shelf together
+BUSY_WAIT = 2.0  # first wait after MusicBrainz says it's busy; longer each time after
 
 
-def mb(path: str, retries: int = 4, **params) -> dict:
-    """One MusicBrainz call. Everything in Shelf goes through here, so together it keeps to
-    MusicBrainz's limit of one request a second."""
+class Busy(OSError):
+    """MusicBrainz kept answering that it's busy (503/429)."""
+
+
+def mb_fetch(url: str, get: Callable[[str], bytes] | None = None, retries: int = 4) -> bytes:
+    """One MusicBrainz request. Everything in Shelf that asks MusicBrainz goes through here (the
+    new-release checks, the cover dialog, Find covers, the ripper), so together it keeps to
+    MusicBrainz's limit of one request a second, and a busy answer is waited out and tried again."""
     global _mb_last
-    q = urllib.parse.urlencode({**params, "fmt": "json"})
+    get = get or _get
     for attempt in range(retries):
         with _mb_lock:
-            wait = 1.1 - (time.monotonic() - _mb_last)
+            wait = SPACING - (time.monotonic() - _mb_last)
             if wait > 0:
                 time.sleep(wait)
             _mb_last = time.monotonic()
         try:
-            return json.loads(_get(f"{MB}/{path}?{q}"))
+            return get(url)
         except urllib.error.HTTPError as e:
-            if e.code not in (429, 503) or attempt == retries - 1:
+            if e.code not in (429, 503):
                 raise
-            time.sleep(2 + attempt * 3)  # MusicBrainz is busy: back off and try again
-    raise OSError("MusicBrainz is busy")
+            if attempt == retries - 1:
+                raise Busy(f"MusicBrainz is busy (HTTP {e.code})") from e
+            time.sleep(BUSY_WAIT * (1 + attempt * 1.5))  # 2, 5, 8 s
+    raise Busy("MusicBrainz is busy")
+
+
+def mb(path: str, retries: int = 4, **params) -> dict:
+    """One MusicBrainz call, through mb_fetch."""
+    q = urllib.parse.urlencode({**params, "fmt": "json"})
+    return json.loads(mb_fetch(f"{MB}/{path}?{q}", retries=retries))
 
 
 def base_title(title: str) -> str:

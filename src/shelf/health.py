@@ -27,8 +27,12 @@ def report(conn, cover_size: Callable[[str], tuple[int, int] | None], unreadable
                           " cutoff, cutoff_checked, fp_checked"
                           " FROM tracks ORDER BY album_key, COALESCE(disc_no, 1), COALESCE(track_no, 9999)").fetchall()
 
-    no_cover, small = [], []
+    kept = {r[0]: r[1] for r in conn.execute("SELECT album_key, cover_src FROM covers_kept")}
+    no_cover, small, kept_now = [], [], 0
     for a in albums:
+        if a["key"] in kept and kept[a["key"]] == a["cover_src"]:  # the admin kept this one as it is
+            kept_now += 1
+            continue
         if not a["cover_src"]:
             no_cover.append(_album(a))
             continue
@@ -111,4 +115,5 @@ def report(conn, cover_size: Callable[[str], tuple[int, int] | None], unreadable
              "noArtist": no_artist, "mixedYears": mixed, "fakeLossless": fake, "unreadable": list(unreadable)}
     return {"counts": {k: len(v) for k, v in found.items()}, **{k: v[:LIMIT] for k, v in found.items()},
             "lossless": {"checked": sum(1 for t in lossless if t["cutoff_checked"]), "total": len(lossless)},
+            "coversKept": kept_now,
             "fingerprints": {"checked": sum(1 for t in tracks if t["fp_checked"]), "total": len(tracks)}}

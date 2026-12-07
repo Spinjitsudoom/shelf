@@ -290,7 +290,16 @@ Redmi 9.
   song, not loading, is most of the CPU, and the sound numbers alone are 16 MB of the catalog.
   Also: Shelf's own 502 (MusicBrainz busy) is shown as its message instead of "Can't reach the
   server" and offline mode (`web/js/unreachable.js`); "Use the album's own" works while MusicBrainz
-  is still being asked and says when there was nothing to undo (`hadFound`).
+  is still being asked and says when there was nothing to undo (`hadFound`). After merging, the
+  owner found the button left the album listed (a small own cover is still small) and kept seeing
+  "MusicBrainz can't be reached": "Use the album's own" now keeps the album's cover as it is
+  (`covers_kept`, by album key and cover source): Library health stops listing it under No cover or
+  Small covers until its cover changes, Find covers skips it, picking a cover forgets it, and
+  "List them again" (`DELETE /api/admin/covers-kept`) undoes them all. The "can't be reached"
+  was MusicBrainz's 503 for more than one request a second: the cover dialog, Find covers and the
+  ripper went around the gate the new-release checks used, so they collided. Every MusicBrainz
+  request now goes through `releases.mb_fetch` (1.1 s apart, a busy answer waited out 2/5/8 s and
+  tried again), and one that stays busy says so (503 "MusicBrainz is busy right now").
 - **2.1.4 (released 2026-12-06): Server speed (Admin).** Owner asked for optimizations;
   most requests answered in ~2 ms on the Windows server, but three froze 0.4–1.8 s, even trivial
   ones: something holding up the event loop. `pauses.py` ticks on the loop every 50 ms; a watcher

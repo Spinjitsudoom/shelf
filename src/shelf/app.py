@@ -938,10 +938,12 @@ def create_app(cfg: Config, start_scanner: bool = True) -> FastAPI:
         with db() as conn:
             conn.execute("UPDATE albums SET cover_src = ?, color = NULL WHERE id = ?",
                          (f"file:{coverfix.override_path(cfg.found_cover_dir, album['key'])}", album["id"]))
+            conn.execute("DELETE FROM covers_kept WHERE album_key = ?", (album["key"],))
 
     def _albums_without_covers() -> list[dict]:
         with db() as conn:
-            return [dict(r) for r in conn.execute("SELECT id, key, title, artist FROM albums WHERE cover_src IS NULL")]
+            return [dict(r) for r in conn.execute("SELECT id, key, title, artist FROM albums WHERE cover_src IS NULL"
+                                                            " AND key NOT IN (SELECT album_key FROM covers_kept WHERE cover_src IS NULL)")]
 
     cover_finder = coverfix.Finder(_albums_without_covers, _use_found_cover,
                                    extra=lambda album: plugin_seams.cover_extra(plugin_host, album, coverfix._get))
@@ -1013,6 +1015,8 @@ def create_app(cfg: Config, start_scanner: bool = True) -> FastAPI:
         row = _album_row(album_id)
         try:
             found = coverfix.candidates(row["artist"], row["title"])
+        except releases.Busy:
+            raise HTTPException(503, "MusicBrainz is busy right now (it takes one request a second from everyone). Try again in a minute.")
         except (OSError, ValueError):
             raise HTTPException(502, "MusicBrainz can’t be reached right now")
         return [{**c, "image": f"api/releases/{c['mbid']}/cover"} for c in found]
@@ -1049,7 +1053,17 @@ def create_app(cfg: Config, start_scanner: bool = True) -> FastAPI:
                                   " COALESCE(track_no, 9999), path", (row["key"],)).fetchall()
             src = scanner_mod._pick_cover(tracks) if tracks else None
             conn.execute("UPDATE albums SET cover_src = ?, color = NULL WHERE id = ?", (src, album_id))
-        return album_json(_album_row(album_id)) | {"hadFound": had_found}
+            # Kept: Library health stops listing it (until its cover changes) and Find covers skips it.
+            conn.execute("INSERT OR REPLACE INTO covers_kept(album_key, cover_src) VALUES(?, ?)", (row["key"], src))
+        return album_json(_album_row(album_id)) | {"hadFound": had_found, "kept": True}
+
+    @app.delete("/api/admin/covers-kept")
+    def list_kept_covers_again():
+        """Undo every "Use the album's own": those albums are listed in Library health again."""
+        admin_only()
+        with db() as conn:
+            n = conn.execute("DELETE FROM covers_kept").rowcount
+        return {"listedAgain": n}
 
     # ---------- Subsonic apps ----------
 

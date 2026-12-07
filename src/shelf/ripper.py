@@ -36,7 +36,7 @@ import urllib.parse
 import urllib.request
 from pathlib import Path
 
-from . import __version__
+from . import __version__, releases
 from .procs import WINDOWS, no_window
 from .uploads import safe_part
 
@@ -90,7 +90,7 @@ def lookup(did: str, first: int, last: int, leadout: int, offsets: list[int]) ->
     for url in (f"https://musicbrainz.org/ws/2/discid/{did}?inc={inc}&fmt=json",
                 f"https://musicbrainz.org/ws/2/discid/-?toc={toc}&inc={inc}&fmt=json"):
         try:
-            data = json.loads(_get(url))
+            data = json.loads(releases.mb_fetch(url, lambda u: _get(u)))
         except (urllib.error.URLError, OSError, ValueError):
             continue
         for rel in data.get("releases", []):
