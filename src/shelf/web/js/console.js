@@ -10,11 +10,13 @@ import { padHeld } from "./padmap.js";
 
 const WIDE = matchMedia("(min-width: 761px)"); // narrower, the phone layout stays
 const DOUBLED_MS = 150; // a click or key this soon after a controller press came from the controller too
+const CURSOR_IDLE_MS = 3000; // a mouse moved in console mode shows its pointer this long after it stops
 const MODIFIERS = new Set(["Shift", "Control", "Alt", "AltGraph", "Meta", "OS", "Super", "Hyper", "Fn", "FnLock",
   "CapsLock", "NumLock", "ScrollLock", "Symbol", "SymbolLock"]);
 
 let lastPad = -Infinity;
 let mounted = false;
+let cursorTimer = 0;
 
 export const consoleOn = () => document.body.classList.contains("console");
 
@@ -29,6 +31,12 @@ function note(text) {
   showChanges();
 }
 
+/** The mouse pointer hidden (console mode, the controller in use) or shown. */
+function hideCursor(hide) {
+  clearTimeout(cursorTimer);
+  document.documentElement.classList.toggle("no-cursor", hide && consoleOn());
+}
+
 /** Console mode on or off; on only in a wide window. Says "shelf:console" when it changes.
  *  [why] says what did it, for the Controller page. */
 export function setConsole(on, why = "") {
@@ -36,6 +44,7 @@ export function setConsole(on, why = "") {
   if (on && !next && !consoleOn()) note(`Not on: the page is ${innerWidth} px wide (console mode needs over 760)`);
   if (next === consoleOn()) return;
   document.body.classList.toggle("console", next);
+  hideCursor(next);
   note(`${next ? "On" : "Off"}${why ? `: ${why}` : ""}`);
   dispatchEvent(new CustomEvent("shelf:console", { detail: { on: next } }));
 }
@@ -43,6 +52,7 @@ export function setConsole(on, why = "") {
 /** A controller press just happened. */
 export function markPad(now = performance.now()) {
   lastPad = now;
+  hideCursor(true);
 }
 
 /** The controller the app reads (gamepad.js reads the first one there too). */
@@ -95,6 +105,14 @@ export function mountConsole() {
     if (doubled(e)) return;
     if (e.isTrusted && !MODIFIERS.has(e.key)) setConsole(false, `the key ${e.key === " " ? "Space" : e.key}${e.code && e.code !== e.key ? ` (${e.code})` : ""}`);
   }, true);
+  // The pointer stays hidden in console mode. A mouse that moves shows it (to click out of console
+  // mode); still for a few seconds, or a controller press, and it hides again. Only real movement:
+  // the browser also sends moves of nothing when the page changes under a still pointer.
+  addEventListener("pointermove", (e) => {
+    if (!e.isTrusted || e.pointerType !== "mouse" || !consoleOn() || !(e.movementX || e.movementY)) return;
+    hideCursor(false);
+    cursorTimer = setTimeout(() => hideCursor(true), CURSOR_IDLE_MS);
+  }, { capture: true, passive: true });
   WIDE.addEventListener("change", () => { if (!WIDE.matches) setConsole(false, "the page got narrow"); });
 }
 

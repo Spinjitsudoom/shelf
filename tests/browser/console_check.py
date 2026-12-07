@@ -423,6 +423,32 @@ def test_press_turns_console_on(shelf):
     b.eval(f"__release({A})")
 
 
+HIDDEN = "document.documentElement.classList.contains('no-cursor') && getComputedStyle(document.getElementById('view')).cursor === 'none'"
+
+
+def mouse_to(b, x, y):
+    b.send("Input.dispatchMouseEvent", {"type": "mouseMoved", "x": x, "y": y}, session=b.page)
+
+
+def test_pointer_hidden_in_console(shelf):
+    """No mouse pointer in console mode; a moving mouse shows it until it's still a while or the
+    controller is used again; out of console mode it always shows."""
+    b = open_app(shelf)
+    mouse_to(b, 600, 300)
+    assert not b.eval(HIDDEN)
+    set_console(b, True)
+    assert b.eval(HIDDEN), "the pointer shows in console mode"
+    mouse_to(b, 640, 320)
+    b.wait("the pointer back after a move", lambda: b.eval(f"!({HIDDEN})"), 2)
+    b.wait("the pointer hidden again once the mouse is still", lambda: b.eval(HIDDEN), 5)
+    mouse_to(b, 600, 300)
+    b.wait("the pointer back after a move", lambda: b.eval(f"!({HIDDEN})"), 2)
+    push(b, 0, 1)
+    assert b.eval(HIDDEN), "the controller in use, the pointer still shows"
+    set_console(b, False)
+    assert not b.eval(HIDDEN), "the pointer stays hidden out of console mode"
+
+
 def test_stick_moves_focus(shelf):
     b = open_app(shelf)
     set_console(b, True)

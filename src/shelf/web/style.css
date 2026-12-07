@@ -2886,6 +2886,8 @@ body.console .tabbar a[data-nav="console-settings"] { margin-top: auto; }
 }
 
 /* what opens over the app is as big: menus (menu.js allows for it), dialogs, toasts, full-screen Now Playing */
+/* No mouse pointer while the controller is in use (console.js shows it again when the mouse moves). */
+html.no-cursor, html.no-cursor * { cursor: none !important; }
 body.console .menu-layer, body.console dialog, body.console .toast, body.console .nowplaying { zoom: var(--console-zoom); }
 
 /* track rows keep Favourite and the menu; the rest is in the menu */

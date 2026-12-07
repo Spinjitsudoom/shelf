@@ -255,6 +255,12 @@ Redmi 9.
   were checked on the Redmi on 2026-11-12.)
 - **Waiting on the owner:** Last.fm API key and secret; whether AcoustID auto-tagging is wanted
   and how far it may go; whether admins should be told when a request comes in.
+- **2.1.6 (unreleased): no mouse pointer in console mode.** Owner asked (2026-12-07). The root
+  gets `no-cursor` (style.css: `cursor: none` on everything) when console mode comes on and at
+  every controller press; a mouse that really moves (`movementX/Y`, not the browser's moves of
+  nothing on a page change) shows it, and 3 s still hides it again (`CURSOR_IDLE_MS`,
+  console.js). Off out of console mode. Web and desktop only (no console layout on Android).
+  `tests/browser/console_check.py::test_pointer_hidden_in_console`.
 - **2.1.5 (released 2026-12-07): a playlists plugin setting (toolkit 1.5).** Owner wanted The Flip Side's
   effect to play whenever a chosen playlist opens, chosen in Settings only. New setting type
   `playlists` (`manifest.py`: personal settings only, always starts `[]`, `playlist_ids()` cleans a
