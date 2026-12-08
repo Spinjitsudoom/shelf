@@ -538,25 +538,34 @@ EXIT_RAIL = ".tabbar [data-console-exit]"
 
 
 def test_exit_screen_in_a_browser(shelf):
-    """The rail's Exit opens the exit screen; a browser can't close its tab, so it only leaves
-    console mode (or stays)."""
+    """The rail's Exit opens the exit screen. In a browser it starts on Close this tab; a browser
+    that won't close the tab gets the screen back saying how to, then Leave console mode works."""
     b = open_app(shelf)
+    # A stand-in for a browser that refuses (the real one would close the test's tab).
+    b.eval("window.__closes = 0; window.close = () => { window.__closes++; }; true")
     set_console(b, True)
     assert visible(b, EXIT_RAIL), "no Exit in the rail"
     focus(b, EXIT_RAIL)
     tap(b, A)
     b.wait("the exit screen", lambda: visible(b, EXIT), 3)
-    assert not b.eval(f"!!document.querySelector('{EXIT} [data-exit=quit]')"), "Close Shelf offered in a browser"
-    assert b.eval("document.activeElement.dataset.exit") == "leave"
+    assert b.eval("document.activeElement.dataset.exit") == "quit"
+    assert "Close this tab" in b.eval("document.activeElement.textContent")
     tap(b, B)
     b.wait("the exit screen closed by B", lambda: not b.eval(f"!!document.querySelector('{EXIT}')"), 3)
     assert b.eval(IS_ON)
     focus(b, EXIT_RAIL)
     tap(b, A)
     b.wait("the exit screen", lambda: visible(b, EXIT), 3)
+    tap(b, A)  # Close this tab: refused
+    b.wait("the tab asked to close", lambda: b.eval("window.__closes") == 1, 3)
+    b.wait("the screen back, saying how", lambda: visible(b, EXIT), 3)
+    assert "doesn't let Shelf close this tab" in b.eval(f"document.querySelector('{EXIT}').textContent")
+    assert not b.eval(f"!!document.querySelector('{EXIT} [data-exit=quit]')"), "Close offered again"
+    assert b.eval("document.activeElement.dataset.exit") == "leave"
     tap(b, A)  # Leave console mode
     b.wait("console mode left", lambda: b.eval(f"!{IS_ON}"), 3)
     assert not b.eval(f"!!document.querySelector('{EXIT}')")
+    b.eval("delete window.close, true")
 
 
 def test_exit_screen_closes_the_desktop_player(shelf):

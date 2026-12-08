@@ -286,7 +286,10 @@ Redmi 9.
   fit at 800), and B on Home opens the same screen (`openExit`, console.js; gamepad.js `back`).
   In the desktop player: "Exit Shelf?" with Close Shelf first (`ShelfDesktop.quit` →
   `shelf:quit`, which quits for good rather than to the tray, so Steam sees it end), Leave
-  console mode, Cancel. A browser can't close its tab: there only Leave console mode and Cancel.
+  console mode, Cancel. In a browser: "Close Shelf?" with Close this tab first (`window.close`;
+  owner 2026-12-08). Browsers only let a page close a tab a script opened or one with a single
+  history entry, so if the tab is still there 300 ms later the screen comes back saying to
+  press Ctrl+W (⌘W on a Mac), with Leave console mode and Cancel.
   An older desktop player without `quit` gets the browser's version. Checks in
   `console_check.py` (`test_exit_screen_*`, `test_rail_fits`).
 - **2.1.5 (released 2026-12-07): a playlists plugin setting (toolkit 1.5).** Owner wanted The Flip Side's

@@ -117,21 +117,24 @@ export function mountConsole() {
   WIDE.addEventListener("change", () => { if (!WIDE.matches) setConsole(false, "the page got narrow"); });
 }
 
-/** The exit screen (the rail's Exit, or B on Home): close Shelf (the desktop player, which Steam
- *  or a TV launcher then sees end), leave console mode, or stay. A browser can't close its own tab,
- *  so there it only offers leaving console mode. */
-export function openExit() {
+/** The exit screen (the rail's Exit, or B on Home): close Shelf, leave console mode, or stay.
+ *  In the desktop player Close Shelf quits the app (which Steam or a TV launcher then sees end).
+ *  In a browser it closes the tab, which a browser only allows for some tabs (one opened by a
+ *  script, or with no history to go back to): when it refuses, the screen comes back saying how
+ *  to close the tab by hand. */
+export function openExit({ refused = false } = {}) {
   if (document.querySelector("dialog.exit-dialog")) return;
-  const canQuit = typeof window.ShelfDesktop?.quit === "function";
+  const app = typeof window.ShelfDesktop?.quit === "function";
+  const keys = /Mac|iPhone|iPad/.test(navigator.platform) ? "⌘W" : "Ctrl+W";
   const d = document.createElement("dialog");
   d.className = "dialog exit-dialog";
   d.innerHTML = `
     <form method="dialog">
-      <h2>${canQuit ? "Exit Shelf?" : "Leave console mode?"}</h2>
-      ${canQuit ? "" : "<p>To close Shelf, close this browser tab or window.</p>"}
+      <h2>${refused ? "This tab stays open" : app ? "Exit Shelf?" : "Close Shelf?"}</h2>
+      ${refused ? `<p>Your browser doesn't let Shelf close this tab. Press ${keys}, or close it from the browser.</p>` : ""}
       <div class="exit-choices">
-        ${canQuit ? '<button class="btn btn-primary" type="button" data-exit="quit" autofocus>Close Shelf</button>' : ""}
-        <button class="btn${canQuit ? "" : " btn-primary"}" type="button" data-exit="leave"${canQuit ? "" : " autofocus"}>Leave console mode</button>
+        ${refused ? "" : `<button class="btn btn-primary" type="button" data-exit="quit" autofocus>${app ? "Close Shelf" : "Close this tab"}</button>`}
+        <button class="btn${refused ? " btn-primary" : ""}" type="button" data-exit="leave"${refused ? " autofocus" : ""}>Leave console mode</button>
         <button class="btn" type="button" data-exit="stay">Cancel</button>
       </div>
     </form>`;
@@ -139,12 +142,19 @@ export function openExit() {
     const choice = e.target.closest("[data-exit]")?.dataset.exit;
     if (!choice) return;
     d.close();
-    if (choice === "quit") window.ShelfDesktop.quit();
+    if (choice === "quit") app ? window.ShelfDesktop.quit() : closeTab();
     else if (choice === "leave") setConsole(false, "the exit screen");
   });
   d.addEventListener("close", () => d.remove());
   document.body.append(d);
   d.showModal();
+}
+
+/** Close the tab; a browser that won't just leaves it open (and says so in its console), so a
+ *  moment later, still here, the exit screen says how to close it. */
+function closeTab() {
+  window.close();
+  setTimeout(() => { if (!window.closed) openExit({ refused: true }); }, 300);
 }
 
 // A select like Settings' own; `attr` is data-setting (the app stores it) or data-console (this page does).
