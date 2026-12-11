@@ -423,6 +423,27 @@ def test_press_turns_console_on(shelf):
     b.eval(f"__release({A})")
 
 
+def test_pad_ignored_while_another_window_has_focus(shelf):
+    """Playing a game with Shelf open behind it (the desktop player keeps running in the background):
+    the pad is the game's. A button held then stays quiet when Shelf gets the focus back, till it's
+    let go; a fresh press after that works."""
+    b = open_app(shelf)
+    b.eval("window.__away = true; document.hasFocus = () => !window.__away; true")
+    b.eval(f"__press({A})")
+    b.eval(f"__stick({LEFT_Y}, 1)")
+    b.pump(0.6)
+    assert not b.eval(IS_ON), "a press in another window switched console mode on"
+    b.eval("window.__away = false")
+    b.pump(0.6)
+    assert not b.eval(IS_ON), "a button held from the other window counted back in Shelf"
+    b.eval(f"__release({A})")
+    b.eval(f"__stick({LEFT_Y}, 0)")
+    b.pump(0.1)
+    b.eval(f"__press({A})")
+    b.wait("console mode on after a fresh press", lambda: b.eval(IS_ON), 3)
+    b.eval(f"__release({A})")
+
+
 HIDDEN = "document.documentElement.classList.contains('no-cursor') && getComputedStyle(document.getElementById('view')).cursor === 'none'"
 
 

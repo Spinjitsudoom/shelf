@@ -108,3 +108,29 @@ test("padHeld: a button down or a stick past the dead zone right now", () => {
   assert.equal(padHeld(pad({ axes: [0.3, 0.4, 0, 0] })), false); // inside the dead zone
   assert.equal(padHeld({ buttons: [], axes: [] }), false);
 });
+
+test("away: steps while the window isn't focused fire nothing", () => {
+  const r = createPadReader();
+  assert.deepEqual(r.step(pad({ press: [BUTTON.A] }), 0, { away: true }), { actions: [], used: false });
+  assert.deepEqual(r.step(pad({ axes: [0.9, 0, 0.9, 0] }), 16, { away: true }), { actions: [], used: false });
+});
+
+test("away: what was held while away stays quiet back in the window until let go", () => {
+  const r = createPadReader();
+  const held = pad({ press: [BUTTON.A, BUTTON.RIGHT], axes: [0.9, 0, 0, 0] });
+  r.step(held, 0, { away: true });
+  assert.deepEqual(r.step(held, 16).actions, []);
+  assert.deepEqual(r.step(held, 5000).actions, []); // no repeats either
+  r.step(pad(), 5016); // let go
+  assert.deepEqual(r.step(pad({ press: [BUTTON.A] }), 5032).actions, [{ type: "button", name: "a" }]);
+  assert.deepEqual(r.step(pad({ axes: [0.9, 0, 0, 0] }), 5048).actions, [{ type: "move", dir: "right" }]);
+});
+
+test("away: a stick held from the game doesn't scroll or count as use back in the window", () => {
+  const r = createPadReader();
+  const held = pad({ axes: [0.9, 0, 0, 0.9] });
+  r.step(held, 0, { away: true });
+  assert.deepEqual(r.step(held, 16), { actions: [], used: false });
+  r.step(pad(), 32); // let go
+  assert.deepEqual(r.step(pad({ axes: [0, 0, 0, 0.9] }), 48), { actions: [{ type: "scroll", x: 0, y: 0.9 }], used: true });
+});

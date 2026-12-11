@@ -32,8 +32,13 @@ export function padHeld(pad, deadZone = 0.5) {
 export function createPadReader({ deadZone = 0.5, scrollDeadZone = 0.2, firstRepeat = 400, repeat = 120 } = {}) {
   let down = new Set();      // buttons held last step
   let holds = new Map();     // repeating action key -> { action, next } (next = when it fires again)
+  let quietScroll = false;   // the right stick was out while away: no scrolling till it's let go
 
-  function step(pad, now, { moveWith = "stick", dpadMoves = false } = {}) {
+  // `away`: the window isn't the focused one (a game has it). The pad is still read, so what is
+  // held then is known, but nothing fires, and what was held stays quiet till it's let go.
+  function step(pad, now, { moveWith = "stick", dpadMoves = false, away = false } = {}) {
+    const quietLeft = (dir) => away
+      || [moveAction(dir), seekOrVolume(dir)].some((a) => holds.get(JSON.stringify(a))?.next === Infinity);
     const buttons = pad.buttons || [];
     const axes = pad.axes || [];
     const actions = [];
@@ -44,13 +49,13 @@ export function createPadReader({ deadZone = 0.5, scrollDeadZone = 0.2, firstRep
     buttons.forEach((b, i) => { if (isDown(b)) nowDown.add(i); });
     for (const name of NAMED) {
       const i = BUTTON[name];
-      if (nowDown.has(i) && !down.has(i)) {
+      if (!away && nowDown.has(i) && !down.has(i)) {
         actions.push({ type: "button", name: name.toLowerCase() });
         used = true;
       }
     }
     for (const i of [BUTTON.UP, BUTTON.DOWN, BUTTON.LEFT, BUTTON.RIGHT]) {
-      if (nowDown.has(i) && !down.has(i)) used = true;
+      if (!away && nowDown.has(i) && !down.has(i)) used = true;
     }
     down = nowDown;
 
@@ -63,18 +68,20 @@ export function createPadReader({ deadZone = 0.5, scrollDeadZone = 0.2, firstRep
     const stickMoves = dpadMoves || moveWith === "stick";
     const padMoves = dpadMoves || moveWith === "dpad";
     if (leftDir) {
-      used = true;
+      if (!quietLeft(leftDir)) used = true;
       want(stickMoves ? moveAction(leftDir) : seekOrVolume(leftDir));
     }
     if (padDir) want(padMoves ? moveAction(padDir) : seekOrVolume(padDir));
 
     const rightDir = stickDir(axes[2] || 0, axes[3] || 0, deadZone);
-    if (rightDir) used = true;
+    if (rightDir && !away && !quietScroll) used = true;
 
     const next = new Map();
     for (const [key, action] of wanted) {
       const held = holds.get(key);
-      if (!held) {
+      if (away || held?.next === Infinity) {
+        next.set(key, { next: Infinity }); // held since away: quiet till let go
+      } else if (!held) {
         actions.push(action);
         next.set(key, { next: now + firstRepeat });
       } else if (now >= held.next) {
@@ -89,7 +96,9 @@ export function createPadReader({ deadZone = 0.5, scrollDeadZone = 0.2, firstRep
     // Right stick scrolls on every step while it is out of its small dead zone.
     const sx = Math.abs(axes[2] || 0) < scrollDeadZone ? 0 : axes[2];
     const sy = Math.abs(axes[3] || 0) < scrollDeadZone ? 0 : axes[3];
-    if (sx || sy) actions.push({ type: "scroll", x: sx, y: sy });
+    if (!sx && !sy) quietScroll = false;
+    else if (away) quietScroll = true;
+    if ((sx || sy) && !quietScroll) actions.push({ type: "scroll", x: sx, y: sy });
 
     return { actions, used };
   }

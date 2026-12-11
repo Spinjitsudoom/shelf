@@ -261,6 +261,14 @@ Redmi 9.
   nothing on a page change) shows it, and 3 s still hides it again (`CURSOR_IDLE_MS`,
   console.js). Off out of console mode. Web and desktop only (no console layout on Android).
   `tests/browser/console_check.py::test_pointer_hidden_in_console`.
+- **2.1.6 (unreleased): the controller leaves Shelf alone while another window has the focus.**
+  Owner (2026-12-12): playing a game with Shelf open, the pad kept working Shelf too (the desktop
+  player runs with `backgroundThrottling: false`, and a browser tab still on screen keeps its rAF).
+  gamepad.js passes `away: !document.hasFocus()` to the pad reader; padmap.js then fires nothing
+  and doesn't count as use (console mode stays off), and what was held while away (buttons,
+  either stick) stays quiet back in Shelf till it's let go. Android needs nothing (key events
+  only reach the app in front). `tests/js/padmap.test.mjs` ("away"),
+  `tests/browser/console_check.py::test_pad_ignored_while_another_window_has_focus`.
 - **2.1.6 (unreleased): playlists keep their songs through moves and unplugged drives.** Owner
   (2026-12-07): moving the music or unplugging the drive emptied playlists. Cause: a scan deletes
   tracks it can't see, and `playlist_tracks` (likes, plays too) cascade; a folder listing that

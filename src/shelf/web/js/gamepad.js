@@ -529,7 +529,9 @@ export function mountGamepad(actions) {
     const seconds = last ? Math.min(0.1, (now - last) / 1000) : 0;
     last = now;
     const dpadMoves = keyboard.keyboardOpen() || menuOpen() || !!document.querySelector("dialog[open]");
-    const { actions: todo, used } = reader.step(p, now, { moveWith: settings.get("padMove"), dpadMoves });
+    // Another window has the focus (a game, the desktop player behind it): the pad is the game's.
+    const away = !document.hasFocus();
+    const { actions: todo, used } = reader.step(p, now, { moveWith: settings.get("padMove"), dpadMoves, away });
     if (used) { markPad(now); setConsole(true, "a controller press"); }
     if (used || todo.length) lastUsed = now; // a held direction's repeats are the controller in use too
     for (const action of todo) act(action, seconds);
