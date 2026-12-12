@@ -1296,11 +1296,29 @@ def test_keyboard_suggests_words(shelf):
     tap(b, B)
 
 
+def test_suggestion_takes_the_words_it_starts_with(shelf):
+    """"metal ch" and "Metal Church": the name in place of both words, and not offered again."""
+    b = open_app(shelf, "#/downloads")
+    b.eval("(() => { const i = document.createElement('input'); i.id = 'name-field'; "
+           "document.querySelector('#view .page').prepend(i); const f = window.fetch; "
+           "window.fetch = (u, ...r) => String(u).includes('api/words?') "
+           "? Promise.resolve(new Response(JSON.stringify({ words: ['Metal Church'] }), { headers: { 'Content-Type': 'application/json' } })) "
+           ": f(u, ...r); })()")
+    a_on(b, "#name-field")
+    keys(b, "metal ch")
+    b.wait("the suggestion", lambda: b.eval("document.querySelectorAll('#osk .osk-suggest').length") == 1, 3)
+    b.eval("document.querySelector('#osk .osk-suggest').click()")
+    assert b.eval("document.getElementById('name-field').value") == "Metal Church"
+    b.pump(0.5)
+    assert b.eval("document.querySelectorAll('#osk .osk-suggest').length") == 0, "offered what's already there"
+    tap(b, B)
+
+
 def test_no_suggestions_for_a_password(shelf):
     b = open_app(shelf, "#/downloads")
     b.eval("(() => { const i = document.createElement('input'); i.type = 'password'; i.id = 'pw-field'; "
            "document.querySelector('#view .page').prepend(i); window.__asked = 0; const f = window.fetch; "
-           "window.fetch = (u, ...r) => { if (String(u).includes('/api/words')) window.__asked++; return f(u, ...r); }; })()")
+           "window.fetch = (u, ...r) => { if (String(u).includes('api/words?')) window.__asked++; return f(u, ...r); }; })()")
     a_on(b, "#pw-field")
     keys(b, "open")
     b.pump(0.6)

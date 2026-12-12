@@ -89,7 +89,11 @@ function suggestSoon() {
   const word = wordAt();
   if (!root || field.type === "password" || field.type === "number" || word.length < 2) { drawSuggestions([]); return; }
   suggestTimer = setTimeout(() => {
-    api.words(word).then((r) => { if (root && wordAt() === word) drawSuggestions(r.words); }, () => {});
+    api.words(word).then((r) => {
+      if (!root || wordAt() !== word) return; // typed on since
+      const before = text().slice(0, at()).toLocaleLowerCase();
+      drawSuggestions(r.words.filter((w) => !before.endsWith(w.toLocaleLowerCase()))); // not what's there already
+    }, () => {});
   }, 150);
 }
 
@@ -101,10 +105,20 @@ function drawSuggestions(list) {
   if (had) rows()[0]?.[0]?.focus({ preventScroll: true, focusVisible: true });
 }
 
-/** A suggestion in place of the word typed so far; the focus back on the number row. */
+/** Where `name` would start in the text before the cursor: at the earliest word from which what's
+ *  typed is how the name begins ("metal ch" and "Metal Church": both words), else the last word. */
+function startOf(name) {
+  const before = text().slice(0, at());
+  const lower = name.toLocaleLowerCase();
+  for (let i = 0; i < before.length; i++) {
+    if ((i === 0 || /\s/.test(before[i - 1])) && lower.startsWith(before.slice(i).toLocaleLowerCase())) return i;
+  }
+  return at() - wordAt().length;
+}
+
+/** A suggestion in place of what's typed of it; the focus back on the number row. */
 function takeSuggestion(name) {
-  const word = wordAt();
-  edit(name, at() - word.length, at());
+  edit(name, startOf(name), at());
   const numbers = root.querySelector('.osk-board .osk-row [data-key="1"]');
   numbers?.focus({ preventScroll: true, focusVisible: true });
 }
