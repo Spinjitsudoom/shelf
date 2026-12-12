@@ -1131,11 +1131,11 @@ def test_y_opens_search_keyboard(shelf):
     text = b.eval("document.getElementById('osk').textContent")
     for label in ("Space", "Clear", "Search"):
         assert label in text, label
-    for ch in "qwertyuiopasdfghjklzxcvbnm":
+    for ch in "qwertyuiopasdfghjklzxcvbnm1234567890',.-/":  # the number row is always there
         assert key_shown(b, ch), ch
-    for ch in "1234567890.-'&/:@_!?":  # on the symbols page (RT), not this one
+    for ch in "&:@_!?":  # on the symbols page (RT), not this one
         assert not key_shown(b, ch), ch
-    assert b.eval("document.querySelectorAll('#osk .osk-row').length") == 4, "letters: three rows and Space's"
+    assert b.eval("document.querySelectorAll('#osk .osk-board .osk-row').length") == 5, "numbers, three of letters, Space's"
 
 
 def test_typing_searches(shelf):
@@ -1183,17 +1183,19 @@ def test_keyboard_buttons(shelf):
 def test_keyboard_wraps(shelf):
     b = open_keyboard(shelf)
     assert b.eval("document.activeElement.dataset.key") == "q"
-    tap(b, LEFT)  # the D-pad moves while the keyboard is open (it seeks otherwise)
-    b.wait("on p", lambda: b.eval("document.activeElement.dataset.key") == "p", 3)
+    tap(b, LEFT)  # the D-pad moves while the keyboard is open (it seeks otherwise); round to the side column
+    b.wait("on the cursor key", lambda: b.eval(FOCUSED_KEY) == "right", 3)
     tap(b, RIGHT)
     b.wait("back on q", lambda: b.eval("document.activeElement.dataset.key") == "q", 3)
     push(b, LEFT_Y, 1)  # down: a
     b.wait("on a", lambda: b.eval("document.activeElement.dataset.key") == "a", 3)
     tap(b, UP)  # q
     b.wait("on q", lambda: b.eval("document.activeElement.dataset.key") == "q", 3)
-    tap(b, UP)  # round to the bottom row
+    tap(b, UP)  # the number row
+    b.wait("on 1", lambda: b.eval("document.activeElement.dataset.key") == "1", 3)
+    tap(b, UP)  # no suggestions yet: round to the bottom row
     b.wait("on the bottom row", lambda: b.eval("document.activeElement.closest('.osk-row') === "
-                                                "[...document.querySelectorAll('#osk .osk-row')].at(-1)"), 3)
+                                                "[...document.querySelectorAll('#osk .osk-board .osk-row')].at(-1)"), 3)
     assert b.eval(ON_KEY)
 
 
@@ -1219,38 +1221,102 @@ def test_lt_types_capitals(shelf):
 
 
 def test_rt_symbols_page(shelf):
-    """RT: the digits and symbols, and back, the focus on the same row and column where it can."""
+    """RT: the other symbols in place of the letters (the number row stays), and back, the focus
+    on the same row and column."""
     b = open_keyboard(shelf)
     tap(b, RIGHT)  # w
     tap(b, RT)
-    assert b.eval("document.activeElement.dataset.key") == "2", b.eval(FOCUSED_KEY)
-    for ch in "1234567890.-'&/:@_!?":
+    assert b.eval("document.activeElement.dataset.key") == "@", b.eval(FOCUSED_KEY)
+    for ch in "1234567890&:@_!?":
         assert key_shown(b, ch), ch
     assert not key_shown(b, "q")
     assert b.eval("location.hash").startswith("#/search") and b.eval(ON_KEY), "RT did its usual job too"
     tap(b, DOWN)
-    assert b.eval("document.activeElement.dataset.key") == "-"
+    typed = b.eval("document.activeElement.dataset.key")
     tap(b, A)
-    assert b.eval(f"{FIELD}.value") == "-"
+    assert b.eval(f"{FIELD}.value") == typed
     tap(b, RT)  # back: letters, the same place
     assert b.eval("document.activeElement.dataset.key") == "s", b.eval(FOCUSED_KEY)
-    tap(b, DOWN)  # z row: the symbols page has a row fewer, so its last
+    tap(b, DOWN)  # z (the caps key is first on that row)
+    assert b.eval("document.activeElement.dataset.key") == "z", b.eval(FOCUSED_KEY)
     tap(b, RT)
-    assert b.eval("document.activeElement.closest('.osk-row') === document.querySelectorAll('#osk .osk-row')[1]"), \
+    assert b.eval("document.activeElement.closest('.osk-row') === document.querySelectorAll('#osk .osk-board .osk-row')[3]"), \
         b.eval(FOCUSED_KEY)
-    b.eval("document.querySelector('#osk [data-osk=clear]').focus()")  # the bottom row stays itself
+    b.eval("document.querySelector('#osk [data-osk=clear]').focus()")  # the side column stays itself
     tap(b, RT)
     assert b.eval(FOCUSED_KEY) == "clear"
     tap(b, B)
 
 
+def test_keyboard_side_column(shelf):
+    """The action keys sit in a column on the right: ⌫ beside the numbers, the cursor keys beside
+    q–p, Clear beside a–l, Done at the bottom."""
+    b = open_keyboard(shelf)
+    rows = "[...document.querySelectorAll('#osk .osk-board .osk-row')]"
+    for i, name in ((0, "backspace"), (1, "left"), (1, "right"), (2, "clear"), (4, "done")):
+        assert b.eval(f"!!{rows}[{i}].querySelector('.osk-side [data-osk={name}]')"), name
+    keys(b, "ab")
+    b.eval("document.querySelector('#osk [data-osk=left]').focus()")
+    tap(b, A)  # the cursor one back
+    keys(b, "c")
+    assert b.eval(f"{FIELD}.value") == "acb"
+    tap(b, B)
+
+
+def test_keyboard_button_names(shelf):
+    """The keys name the controller's own buttons: Xbox's, or PlayStation's for a Sony pad."""
+    b = open_keyboard(shelf)
+    names = "(() => Object.fromEntries([...document.querySelectorAll('#osk .osk-glyph')].map((g) => [g.closest('button').dataset.osk, g.textContent])))()"
+    assert b.eval(names) == {"backspace": "X", "left": "LB", "right": "RB", "caps": "LT", "page": "RT", "space": "Y", "done": "Start"}
+    tap(b, B)
+    b.wait("the keyboard closed", lambda: not b.eval("!!document.getElementById('osk')"), 3)
+    b.eval("__pad.id = 'DualSense Wireless Controller (STANDARD GAMEPAD Vendor: 054c Product: 0ce6)', true")
+    try:
+        tap(b, A)  # open again on the field
+        b.wait("the keyboard again", lambda: visible(b, "#osk"), 3)
+        assert b.eval(names) == {"backspace": "□", "left": "L1", "right": "R1", "caps": "L2", "page": "R2", "space": "△",
+                                 "done": "OPTIONS"}
+    finally:
+        b.eval("__pad.id = 'Test pad (STANDARD GAMEPAD)', true")
+    tap(b, B)
+
+
+def test_keyboard_suggests_words(shelf):
+    """Names from the library finish the word: up from the numbers to them, A to take one."""
+    b = open_keyboard(shelf)
+    keys(b, "op")
+    b.wait("a suggestion", lambda: b.eval("[...document.querySelectorAll('#osk .osk-suggest')].some((s) => s.textContent === 'Opening')"), 5)
+    b.eval("document.querySelector('#osk [data-key=\"1\"]').focus()")
+    tap(b, UP)
+    assert b.eval("document.activeElement.classList.contains('osk-suggest')"), b.eval("document.activeElement.outerHTML")
+    b.eval("[...document.querySelectorAll('#osk .osk-suggest')].find((s) => s.textContent === 'Opening').focus()")
+    tap(b, A)
+    assert b.eval(f"{FIELD}.value") == "Opening"
+    assert b.eval(ON_KEY), "taking a suggestion lost the keyboard's focus"
+    tap(b, B)
+
+
+def test_no_suggestions_for_a_password(shelf):
+    b = open_app(shelf, "#/downloads")
+    b.eval("(() => { const i = document.createElement('input'); i.type = 'password'; i.id = 'pw-field'; "
+           "document.querySelector('#view .page').prepend(i); window.__asked = 0; const f = window.fetch; "
+           "window.fetch = (u, ...r) => { if (String(u).includes('/api/words')) window.__asked++; return f(u, ...r); }; })()")
+    a_on(b, "#pw-field")
+    keys(b, "open")
+    b.pump(0.6)
+    assert b.eval("document.querySelectorAll('#osk .osk-suggest').length") == 0
+    assert b.eval("window.__asked") == 0, "asked the server about a password"
+    tap(b, B)
+
+
 def test_keyboard_height(shelf):
-    """Short enough to leave most of the page in sight: at most 40 % of a 1280×800 window."""
+    """Short enough to leave the page in sight: at most half of a 1280×800 window (40 % until the
+    console layout's number row and suggestions, owner 2026-12-13)."""
     b = open_keyboard(shelf)
     for page in ("letters", "symbols"):
         h = b.eval("document.getElementById('osk').getBoundingClientRect().height")
         print(f"\nkeyboard height ({page}):", h)
-        assert h <= 0.4 * 800, (page, h)
+        assert h <= 0.5 * 800, (page, h)
         tap(b, RT)
     tap(b, B)
 

@@ -133,6 +133,7 @@ export const api = {
   tagRename: (name, to) => request("POST", "admin/tags/rename", { name, to }),
   tagJob: () => request("GET", "admin/tags/job"),
   genres: () => request("GET", "me/genres"),
+  words: (q) => request("GET", `words?q=${encodeURIComponent(q)}`),
   // New picks make today's mixes again (the server keys them by your picks).
   saveGenres: (picks) => request("PUT", "me/genres", { picks }).then((r) => { invalidate("mixes"); return r; }),
   genresAsked: () => request("POST", "me/genres/asked"),

@@ -2961,7 +2961,7 @@ body.console .np-like { align-self: center; margin-top: 0; }
    Kept short (under 40 % of a 1280×800 window): the typed text and the LT / RT hints share a line,
    and the page of keys keeps the letters' three rows of height on the symbols page's two. */
 .osk {
-  --osk-key: 38px; --osk-gap: 5px;
+  --osk-key: 38px; --osk-gap: 4px; --osk-side: 196px;
   position: fixed; z-index: 95; left: 0; right: 0; bottom: 0;
   display: flex; flex-direction: column; align-items: center; gap: var(--osk-gap);
   padding: 8px 16px calc(10px + var(--safe-b));
@@ -2969,29 +2969,36 @@ body.console .np-like { align-self: center; margin-top: 0; }
 }
 body.console .osk { zoom: var(--console-zoom); }
 body.console dialog .osk { zoom: 1; }
-.osk-top { display: flex; align-items: center; gap: 14px; width: min(680px, 100%); }
 .osk-text {
-  flex: 1; min-width: 0; height: 32px; padding: 3px 14px; border-radius: 10px;
+  width: min(900px, 100%); height: 30px; padding: 2px 14px; border-radius: 10px;
   background: var(--tray); color: var(--ink); font-size: 20px; font-weight: 600;
   white-space: pre; overflow: hidden;
 }
 .osk-caret { display: inline-block; width: 2px; height: 1.15em; margin: 0 1px; vertical-align: text-bottom; background: var(--cobalt); }
-.osk-hint { display: flex; gap: 12px; color: var(--ink-2); font-size: 14px; font-weight: 600; white-space: nowrap; }
-.osk-hint b {
-  display: inline-block; padding: 1px 6px; border-radius: 6px; margin-right: 2px;
-  background: var(--tray); color: var(--ink); font-size: 12px; font-weight: 800;
+/* Names from the library that finish the word: a strip of their own, kept even when empty so the keys don't jump. */
+.osk-suggest-row { display: flex; gap: 6px; width: min(900px, 100%); height: 28px; overflow: hidden; }
+.osk .osk-suggest {
+  flex: 0 1 auto; height: 28px; min-height: 0; padding: 0 14px; font-size: 15px; font-weight: 600; border-radius: 14px;
+  max-width: 260px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
 }
-.osk-hint .osk-caps.on { color: var(--cobalt); }
-.osk-hint .osk-page { display: inline-block; min-width: 2.6em; } /* &123 or ABC: the text line keeps its width */
-.osk-hint .osk-caps.on b { background: var(--cobalt); color: var(--cobalt-ink); }
-.osk-keys {
-  display: flex; flex-direction: column; gap: var(--osk-gap); width: 100%; align-items: center;
-  min-height: calc(3 * var(--osk-key) + 2 * var(--osk-gap));
+.osk-board { display: flex; flex-direction: column; gap: var(--osk-gap); width: min(900px, 100%); }
+.osk-board .osk-row { display: flex; gap: 14px; }
+.osk-main { flex: 1; display: flex; gap: 6px; min-width: 0; }
+.osk-side { flex: none; width: var(--osk-side); display: flex; gap: 6px; }
+.osk .osk-key {
+  position: relative; flex: 1 1 0; min-width: 0; height: var(--osk-key); padding: 0;
+  justify-content: center; font-size: 21px; font-weight: 700;
 }
-.osk-row { display: flex; justify-content: center; gap: 6px; width: min(680px, 100%); }
-.osk .osk-key { flex: 0 1 62px; min-width: 0; height: var(--osk-key); padding: 0; justify-content: center; font-size: 21px; font-weight: 700; }
-.osk .osk-wide { flex-basis: 120px; font-size: 17px; }
-.osk .osk-space { flex-basis: 260px; font-size: 17px; }
+.osk .osk-action { font-size: 16px; gap: 8px; }
+.osk .osk-caps, .osk .osk-page { flex: 1.4 1 0; }
+.osk .osk-space { flex: 4 1 0; }
+.osk .osk-caps.on { background: var(--cobalt); color: var(--cobalt-ink); }
+/* The controller's own button for the key, PlayStation's or Xbox's. */
+.osk-glyph {
+  display: inline-block; padding: 1px 6px; border-radius: 6px;
+  background: var(--tray); color: var(--ink-2); font-size: 12px; font-weight: 800; line-height: 1.4;
+}
+.osk .btn-primary .osk-glyph, .osk .osk-caps.on .osk-glyph { background: color-mix(in srgb, var(--cobalt-ink) 22%, transparent); color: inherit; }
 
 /* Controller page: the controllers Shelf sees and console mode's last switches, one per line. */
 .pad-seen { display: flex; flex-direction: column; gap: 4px; font-variant-numeric: tabular-nums; color: var(--ink-2); text-align: right; white-space: pre-wrap; overflow-wrap: anywhere; }
