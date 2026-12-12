@@ -283,6 +283,18 @@ Redmi 9.
   (its Admin is the web page). Tests `tests/test_tagwrite.py`, `test_tagedit.py`,
   `test_tagedit_api.py`, `tests/browser/tags_check.py`. Tried on a copy of a real FLAC and a
   made MP3 with cover, lyrics, comment and TXXX frames: only the asked fields changed.
+- **2.1.6 (unreleased): the console keyboard, PS4 style.** Owner (2026-12-13): like the PS4's
+  on-screen keyboard; gyro aiming considered and dropped. Spec
+  `docs/superpowers/specs/2026-12-13-console-keyboard-design.md`. `osk.js`: number row always on,
+  letters with ' , . - / (RT: the other symbols, number row kept), side column (⌫ beside the
+  numbers, ◀ ▶ beside q–p, Clear, Done), Caps and &@# keys doing LT/RT, suggestions strip above
+  (`GET /api/words?q=`, `words.py`: names with a word starting with the typed one, artists then
+  albums, genres, songs, 5 at most, from 2 letters; never for password or number fields; an answer
+  for a changed word dropped); each key shows the pad's button (`padmap.padFamily`: Sony vendor
+  054c / DualSense / DualShock / "Wireless Controller" → □ △ L1 R1 L2 R2 OPTIONS, else X Y LB RB LT
+  RT Start). Keys 38 px, up to 900 px wide; the height limit went from 40 % to 50 % of a 1280×800
+  window (console zoom ×1.35 and two more rows). Tests `tests/test_words.py`,
+  `tests/js/padmap.test.mjs`, the keyboard checks in `tests/browser/console_check.py`.
 - **2.1.6 (unreleased): genre picks.** Owner (2026-12-12): people pick genres for better
   recommendations; picks steer Home, Mixes and Autoplay; Less means "play it less", not "never";
   built as a lean on every song (not "picks count as plays"). Spec

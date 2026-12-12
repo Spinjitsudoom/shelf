@@ -168,7 +168,9 @@ own Favourites, playlists, listening history and Connect devices.
 
 ## Game controller
 
-Press a button on a controller and Shelf switches to a couch-friendly console mode (bigger, a short menu on the left, a keyboard on screen for search); a mouse click, touch or key switches back. The buttons and the Controller settings page are in the release notes. The Android app also takes the controller's player buttons.
+Press a button on a controller and Shelf switches to a couch-friendly console mode (bigger, a short menu on the left, a keyboard on screen for search); a mouse click, touch or key switches back.
+
+The on-screen keyboard is laid out like a console's: the number row always there, the action keys (backspace, cursor, Clear, Done) in a column on the right, and names from your library suggested above the keys as you type (up from the numbers to reach them). Each key shows your controller's own button, PlayStation symbols for a DualShock 4 or DualSense and Xbox names otherwise: □/X backspace, △/Y space, L1/R1 move the cursor, L2/LT capitals, R2/RT the other symbols, OPTIONS/Start Done, B closes it. Through Steam Input a PlayStation controller shows Xbox names, as Steam presents it as one. The buttons and the Controller settings page are in the release notes. The Android app also takes the controller's player buttons.
 
 ## Android apps
 
