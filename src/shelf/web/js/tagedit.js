@@ -1,0 +1,283 @@
+// The tag editor in Admin: the Edit tags group (search, Browse all artists) and its own pages,
+// every artist, one artist (with Rename), and an album's editor. Edits are written into the
+// music files by the server (tagedit.py). Admin tools stay in Admin: nothing here shows in
+// the rest of Shelf (owner, 2026-12-12).
+
+import { api, invalidate } from "./api.js";
+import { esc, plural, toast } from "./util.js";
+
+const ONLY_ADMINS = `<div class="page"><div class="empty"><strong>Only admins can open this</strong>Ask the person who runs this server. <a href="#/" style="text-decoration:underline">Go home</a></div></div>`;
+const CHUNK = 200; // artists drawn at a time as the list scrolls
+const POLL_MS = 500;
+
+const artistHref = (name) => `#/admin/tags/artist/${encodeURIComponent(name)}`;
+const albumHref = (id, song) => `#/admin/tags/album/${id}${song ? `?song=${song}` : ""}`;
+const back = (href, label) => `<a class="back-link" href="${href}"><svg><use href="#i-back"/></svg>${esc(label)}</a>`;
+
+// ---------- the Edit tags group in Admin ----------
+
+/** The group's search: albums, songs and artists, each opening its page. */
+export function mountTagSearch(box) {
+  box.innerHTML = `
+    <p class="people-note">Fix a song’s or an album’s details. The changes are written into the music files, so other apps see them too.</p>
+    <div class="tags-find">
+      <label class="set-search tags-search">
+        <svg aria-hidden="true"><use href="#i-search"/></svg>
+        <input type="search" placeholder="Search songs and albums" aria-label="Search songs and albums to edit" autocomplete="off">
+      </label>
+      <a class="btn" href="#/admin/tags/artists">Browse all artists</a>
+    </div>
+    <div class="tags-results"></div>`;
+  const input = box.querySelector("input");
+  const out = box.querySelector(".tags-results");
+  let timer = 0, asked = 0;
+  input.addEventListener("input", () => {
+    clearTimeout(timer);
+    const q = input.value.trim();
+    if (!q) { out.innerHTML = ""; return; }
+    timer = setTimeout(async () => {
+      const n = ++asked;
+      const r = await api.tagSearch(q).catch(() => null);
+      if (n !== asked) return;
+      out.innerHTML = resultsHtml(r);
+    }, 250);
+  });
+}
+
+function resultsHtml(r) {
+  if (!r) return `<p class="people-note">Couldn’t search right now.</p>`;
+  const part = (title, items) => items.length ? `<h3 class="row-title-plain">${title}</h3><ul class="tags-hits">${items.join("")}</ul>` : "";
+  const html = [
+    part("Albums", r.albums.map((a) => `<li><a class="tags-hit" href="${albumHref(a.id)}">${esc(a.title)}<span>${esc(a.artist)}${a.year ? ` · ${a.year}` : ""} · ${plural(a.songs, "song")}</span></a></li>`)),
+    part("Songs", r.songs.map((s) => `<li><a class="tags-hit" href="${albumHref(s.albumId, s.id)}">${esc(s.title)}<span>${esc(s.artist)} · ${esc(s.album)}</span></a></li>`)),
+    part("Artists", r.artists.map((a) => `<li><a class="tags-hit" href="${artistHref(a.name)}">${esc(a.name)}<span>${plural(a.albums, "album")}</span></a></li>`)),
+  ].join("");
+  return html || `<p class="people-note">Nothing found.</p>`;
+}
+
+// ---------- the pages ----------
+
+/** #/admin/tags/…: every artist, one artist, or an album's editor. */
+export async function tagsView(el, route, { session, dialog, guard }) {
+  if (!session.user?.admin) { el.innerHTML = ONLY_ADMINS; return null; }
+  if (route.page === "artists") return artistsPage(el);
+  if (route.page === "artist") return artistPage(el, route.artist, dialog);
+  return albumPage(el, route.id, route.song, dialog, guard);
+}
+
+async function artistsPage(el) {
+  const all = await api.tagArtists();
+  el.innerHTML = `
+    <div class="page tags-page">
+      ${back("#/admin?g=tags", "Admin")}
+      <header class="page-head"><h1 class="page-title">All artists</h1></header>
+      <div class="tags-tools">
+        <input class="tags-filter" type="search" placeholder="Filter artists" aria-label="Filter artists" autocomplete="off">
+        <nav class="tags-letters" aria-label="Jump to a letter"></nav>
+      </div>
+      <p class="people-note tags-count"></p>
+      <ul class="tags-artists"></ul>
+      <div class="tags-more" aria-hidden="true"></div>
+    </div>`;
+  const list = el.querySelector(".tags-artists");
+  const more = el.querySelector(".tags-more");
+  const letters = el.querySelector(".tags-letters");
+  const letterOf = (name) => { const c = name.trim()[0]?.toUpperCase() ?? "#"; return /[A-Z]/.test(c) ? c : "#"; };
+  let shown = [], drawn = 0;
+  const drawMore = (upTo = drawn + CHUNK) => {
+    const add = shown.slice(drawn, upTo);
+    let last = drawn ? letterOf(shown[drawn - 1].name) : null;
+    list.insertAdjacentHTML("beforeend", add.map((a) => {
+      const l = letterOf(a.name);
+      const head = l !== last ? `<li class="tags-letter" id="tags-letter-${l}">${l}</li>` : "";
+      last = l;
+      return `${head}<li><a class="tags-artist" href="${artistHref(a.name)}">${esc(a.name)}<span>${plural(a.albums, "album")} · ${plural(a.songs, "song")}</span></a></li>`;
+    }).join(""));
+    drawn += add.length;
+  };
+  const filter = () => {
+    const q = el.querySelector(".tags-filter").value.trim().toLowerCase();
+    shown = q ? all.filter((a) => a.name.toLowerCase().includes(q)) : all;
+    list.innerHTML = "";
+    drawn = 0;
+    drawMore();
+    el.querySelector(".tags-count").textContent = plural(shown.length, "artist");
+    const have = [...new Set(shown.map((a) => letterOf(a.name)))];
+    letters.innerHTML = have.map((l) => `<button type="button" class="tags-jump" data-letter="${l}">${l}</button>`).join("");
+  };
+  letters.addEventListener("click", (e) => {
+    const l = e.target.closest("[data-letter]")?.dataset.letter;
+    if (!l) return;
+    const at = shown.findIndex((a) => letterOf(a.name) === l);
+    if (at >= drawn) drawMore(at + CHUNK);
+    el.querySelector(`#tags-letter-${CSS.escape(l)}`)?.scrollIntoView({ block: "start" });
+  });
+  el.querySelector(".tags-filter").addEventListener("input", filter);
+  const seen = new IntersectionObserver((entries) => {
+    if (entries.some((e) => e.isIntersecting) && drawn < shown.length) drawMore();
+  });
+  seen.observe(more);
+  filter();
+  return () => seen.disconnect();
+}
+
+async function artistPage(el, name, dialog) {
+  let a;
+  try {
+    a = await api.tagArtist(name);
+  } catch (e) {
+    el.innerHTML = `<div class="page">${back("#/admin/tags/artists", "All artists")}<div class="empty"><strong>No songs credit ${esc(name)}</strong>${esc(e.message || "")}</div></div>`;
+    return null;
+  }
+  el.innerHTML = `
+    <div class="page tags-page">
+      ${back("#/admin/tags/artists", "All artists")}
+      <header class="page-head tags-head"><h1 class="page-title">${esc(a.name)}</h1>
+        <button class="btn tags-rename" type="button">Rename artist</button></header>
+      <div class="tags-job" hidden></div>
+      ${a.albums.length ? `<h3 class="row-title-plain">Albums</h3><ul class="tags-hits">${a.albums.map((x) =>
+        `<li><a class="tags-hit" href="${albumHref(x.id)}">${esc(x.title)}<span>${x.year ?? "No year"} · ${plural(x.songs, "song")}</span></a></li>`).join("")}</ul>` : ""}
+      ${a.otherSongs.length ? `<h3 class="row-title-plain">Songs on other albums</h3><ul class="tags-hits">${a.otherSongs.map((s) =>
+        `<li><a class="tags-hit" href="${albumHref(s.albumId, s.id)}">${esc(s.title)}<span>${esc(s.album)}</span></a></li>`).join("")}</ul>` : ""}
+    </div>`;
+  el.querySelector(".tags-rename").addEventListener("click", async () => {
+    const v = await dialog({
+      title: `Rename ${a.name}`,
+      text: "The new name is written into every song that credits them, as artist and album artist.",
+      fields: [{ name: "to", label: "New name", value: a.name }],
+      confirm: "Next",
+    });
+    const to = v?.to?.trim();
+    if (!to || to === a.name) return;
+    const p = await api.tagRenamePreview(a.name, to);
+    const join = p.merges ? ` ${to} already has ${plural(p.merges, "album")}: these join them.` : "";
+    const ok = await dialog({
+      title: `Rename ${a.name} to ${to}?`,
+      text: `Changes ${plural(p.songs, "song")} in ${plural(p.albums, "album")}.${join}`,
+      confirm: "Rename",
+    });
+    if (!ok) return;
+    const box = el.querySelector(".tags-job");
+    let state;
+    try {
+      state = await runJob(api.tagRename(a.name, to), box);
+    } catch (e) {
+      toast(e.message || "Couldn’t rename");
+      return;
+    }
+    invalidate();
+    if (state.failed.length) return; // the list of files it couldn't write stays on this page
+    toast(`Renamed to ${to}`);
+    location.hash = artistHref(to);
+  });
+  return null;
+}
+
+const ALBUM_FIELDS = [["album", "Album"], ["albumArtist", "Album artist"], ["year", "Year"], ["genre", "Genre"]];
+const SONG_FIELDS = [["trackNo", "#"], ["title", "Title"], ["artist", "Artist"], ["discNo", "Disc"], ["genre", "Genre"]];
+const NUMBERS = new Set(["year", "trackNo", "discNo"]);
+
+async function albumPage(el, id, pick, dialog, guard) {
+  const [a, genres] = await Promise.all([api.tagAlbum(id), api.tagGenres().catch(() => [])]);
+  let failed = [];
+  const input = (field, value, label, song = null) => `<input class="tags-input${NUMBERS.has(field) ? " tags-num" : ""}" data-field="${field}"${song ? ` data-song="${song}"` : ""}
+      value="${esc(value ?? "")}" data-was="${esc(value ?? "")}" aria-label="${esc(label)}" autocomplete="off" spellcheck="false"
+      ${NUMBERS.has(field) ? 'inputmode="numeric" maxlength="4"' : 'maxlength="500"'}${field === "genre" ? ' list="tags-genres"' : ""}>`;
+  const draw = (album) => {
+    el.innerHTML = `
+      <div class="page tags-page tags-album">
+        ${back(artistHref(album.albumArtist), album.albumArtist)}
+        <header class="page-head"><h1 class="page-title">Edit tags</h1></header>
+        <datalist id="tags-genres">${genres.map((g) => `<option value="${esc(g)}">`).join("")}</datalist>
+        <div class="tags-album-fields">
+          ${ALBUM_FIELDS.map(([f, label]) => `<label class="field"><span>${label}</span>${input(f, album[f], label)}</label>`).join("")}
+        </div>
+        <p class="people-note">Album, album artist, year and genre are written into every song on it.</p>
+        <div class="tags-table-wrap"><table class="tags-table">
+          <thead><tr>${SONG_FIELDS.map(([, label]) => `<th>${label}</th>`).join("")}<th></th></tr></thead>
+          <tbody>${album.songs.map((s) => `<tr data-song="${s.id}"${s.id === pick ? ' class="picked"' : ""}>
+            ${SONG_FIELDS.map(([f, label]) => `<td>${input(f, s[f], `${label}: ${s.title}`, s.id)}</td>`).join("")}
+            <td class="tags-format">${esc(s.format)}</td></tr>`).join("")}</tbody>
+        </table></div>
+        <div class="tags-job" hidden></div>
+        ${failed.length ? failedHtml(failed) : ""}
+        <div class="tags-actions">
+          <button class="btn" type="button" data-tags="cancel">Cancel</button>
+          <button class="btn btn-primary tags-save" type="button" disabled>Save</button>
+        </div>
+      </div>`;
+    el.querySelector("tr.picked")?.scrollIntoView({ block: "center" });
+    count();
+  };
+  const changedInputs = () => [...el.querySelectorAll(".tags-input")].filter((i) => i.value.trim() !== i.dataset.was);
+  const count = () => {
+    const changed = changedInputs();
+    el.querySelectorAll(".tags-input").forEach((i) => i.classList.toggle("changed", changed.includes(i)));
+    const albumWide = changed.some((i) => !i.dataset.song);
+    const songs = albumWide ? el.querySelectorAll("tr[data-song]").length : new Set(changed.map((i) => i.dataset.song)).size;
+    const save = el.querySelector(".tags-save");
+    save.disabled = !changed.length;
+    save.textContent = changed.length ? `Save ${plural(songs, "song")}` : "Save";
+    guard(changed.length ? () => dialog({ title: "Leave without saving?", text: "The changes on this album aren’t saved.", confirm: "Leave", danger: true }) : null);
+  };
+  const body = () => {
+    const out = { album: {}, songs: {} };
+    for (const i of changedInputs()) {
+      const v = i.value.trim();
+      if (i.dataset.song) (out.songs[i.dataset.song] ??= {})[i.dataset.field] = v;
+      else out.album[i.dataset.field] = v;
+    }
+    return out;
+  };
+  const off = new AbortController(); // the page's box is shared by every page: these go when it's left
+  el.addEventListener("input", (e) => { if (e.target.matches(".tags-input")) count(); }, { signal: off.signal });
+  el.addEventListener("click", async (e) => {
+    if (e.target.closest("[data-tags=cancel]")) { draw(a); return; }
+    const save = e.target.closest(".tags-save");
+    if (!save) return;
+    const bad = changedInputs().find((i) => NUMBERS.has(i.dataset.field) && i.value.trim() && !/^\d{1,4}$/.test(i.value.trim()));
+    if (bad) { toast(`${bad.getAttribute("aria-label")} must be a number`); bad.focus(); return; }
+    if (changedInputs().some((i) => i.dataset.field === "title" && !i.value.trim())) { toast("A song needs a title"); return; }
+    save.disabled = true;
+    let state;
+    try {
+      state = await runJob(api.tagSaveAlbum(id, body()), el.querySelector(".tags-job"));
+    } catch (err) {
+      toast(err.message || "Couldn’t save");
+      count();
+      return;
+    }
+    invalidate();
+    failed = state.failed;
+    guard(null);
+    Object.assign(a, await api.tagAlbum(id));
+    draw(a);
+    toast(failed.length ? `Saved, but ${plural(failed.length, "file")} couldn’t be written` : "Saved");
+  }, { signal: off.signal });
+  draw(a);
+  return () => { off.abort(); guard(null); };
+}
+
+function failedHtml(failed) {
+  return `<div class="tags-failed" role="alert"><h3 class="row-title-plain">Couldn’t write ${plural(failed.length, "file")}</h3>
+    <ul>${failed.map((f) => `<li><strong>${esc(f.title || f.path)}</strong> ${esc(f.reason)}<span class="health-path">${esc(f.path)}</span></li>`).join("")}</ul></div>`;
+}
+
+/** Start a job (the request), show how it goes in `box`, and resolve with how it ended. */
+async function runJob(started, box) {
+  let state = await started;
+  box.hidden = false;
+  const show = () => {
+    box.innerHTML = state.running
+      ? `<p class="people-note">Writing ${state.done} of ${plural(state.total, "file")}…</p><progress max="${state.total || 1}" value="${state.done}"></progress>`
+      : state.failed.length ? failedHtml(state.failed) : "";
+  };
+  show();
+  while (state.running) {
+    await new Promise((r) => setTimeout(r, POLL_MS));
+    state = await api.tagJob();
+    show();
+  }
+  if (!state.failed.length) box.hidden = true;
+  return state;
+}

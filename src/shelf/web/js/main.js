@@ -13,6 +13,7 @@ import { VideoMode } from "./video.js";
 import { closeMenu, menuOpen, openMenu } from "./menu.js";
 import { mountMixer } from "./mixer.js";
 import { adminView } from "./admin.js";
+import { tagsView } from "./tagedit.js";
 import { settings } from "./settings.js";
 import { Player } from "./player.js";
 import { nativeApp as android, currentServer, nativeChangeServer, switchServer } from "./server.js";
@@ -109,7 +110,13 @@ function parseRoute() {
     case "search": return { name: "search", q: params.get("q") || "", nav: "search" };
     case "queue": return { name: "queue", nav: "queue" };
     case "settings": return { name: "settings", nav: "settings" };
-    case "admin": return { name: "admin", nav: "admin" };
+    case "admin":
+      if (parts[1] === "tags") {
+        if (parts[2] === "artist") return { name: "admin-tags", page: "artist", artist: decodeURIComponent(parts.slice(3).join("/")), nav: "admin" };
+        if (parts[2] === "album") return { name: "admin-tags", page: "album", id: Number(parts[3]), song: Number(params.get("song")) || null, nav: "admin" };
+        return { name: "admin-tags", page: "artists", nav: "admin" };
+      }
+      return { name: "admin", nav: "admin" };
     case "mixer": return { name: "mixer", nav: "settings" };
     case "console-settings": return { name: "console-settings", nav: "console-settings" };
     case "lyrics": return { name: "lyrics", nav: "lyrics" };
@@ -196,6 +203,7 @@ async function drawRoute(route, key, stale) {
       case "queue": queueView(view, player); break;
       case "settings": unmount = await settingsView(view, player, session); break;
       case "admin": unmount = await adminView(view, session, { dialog }); break;
+      case "admin-tags": unmount = await tagsView(view, route, { session, dialog, guard: (fn) => { leaveGuard = fn; } }); break;
       case "mixer": mixerView(view); unmount = mountMixer(view, local); break;
       case "console-settings": consoleSettingsView(view); break;
       case "lyrics": unmount = lyricsPage(); break;
@@ -297,7 +305,18 @@ async function imageReady(el) {
   if (img) await Promise.race([img.decode().catch(() => {}), new Promise((r) => setTimeout(r, 300))]);
 }
 
+let shownHash = location.hash; // the address of the page on screen
+let leaveGuard = null; // a page with unsaved changes asks this before it's left (resolves true to leave)
+
 async function render() {
+  if (leaveGuard && location.hash !== shownHash) {
+    const ask = leaveGuard, to = location.hash;
+    history.replaceState(null, "", shownHash || "#/"); // stay put while asking
+    if (!(await ask())) return;
+    leaveGuard = null;
+    history.replaceState(null, "", to);
+  }
+  shownHash = location.hash;
   newDraw(); // any page still loading stands down: this one is what was asked for last
   const stale = drawTicket();
   if (currentKey) scrollMemory.set(currentKey, view.scrollTop);

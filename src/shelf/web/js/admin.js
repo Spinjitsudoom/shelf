@@ -8,11 +8,13 @@ import { fmtBytes, row } from "./views.js";
 import { mountWebhooks } from "./webhooks.js";
 import { group, shell, wire } from "./settingsnav.js";
 import { mountAdminPlugins } from "./plugins.js";
+import { mountTagSearch } from "./tagedit.js";
 
 const ADMIN_GROUPS = [
   ["overview", "Overview"],
   ["people", "People"],
   ["library", "Library"],
+  ["tags", "Edit tags"],
   ["health", "Library health"],
   ["access", "Secure address"],
   ["services", "Services"],
@@ -403,6 +405,8 @@ function page(o, dirs, me) {
 
     ${group("library", "Library", libraryPart(o, dirs))}
 
+    ${group("tags", "Edit tags", `<div id="tags-slot"></div>`)}
+
     ${group("health", "Library health", `<div id="health-slot"></div>`)}
 
     ${group("access", "Secure address", `<div id="secure-slot"></div>`)}
@@ -450,6 +454,10 @@ export async function adminView(el, session, { dialog }) {
   const healthBox = document.createElement("section");
   healthBox.className = "health-box";
   healthBox.innerHTML = healthHtml(null);
+  // Edit tags: its search lives on across redraws (what's typed and found stays).
+  const tagsBox = document.createElement("section");
+  tagsBox.className = "tags-box";
+  mountTagSearch(tagsBox);
   // The secure address: asked for once (it asks Tailscale), and kept across redraws.
   const secureBox = document.createElement("section");
   secureBox.className = "secure-box";
@@ -490,6 +498,7 @@ export async function adminView(el, session, { dialog }) {
     el.querySelector("#cd-slot")?.replaceWith(cdBox);
     el.querySelector("#dj-slot")?.replaceWith(djBox);
     el.querySelector("#health-slot")?.replaceWith(healthBox);
+    el.querySelector("#tags-slot")?.replaceWith(tagsBox);
     el.querySelector("#secure-slot")?.replaceWith(secureBox);
     el.querySelector("#hooks-slot")?.replaceWith(hooksBox);
     el.querySelector("#plugins-slot")?.replaceWith(pluginsBox);
@@ -1099,6 +1108,10 @@ export async function adminView(el, session, { dialog }) {
   };
   el.addEventListener("click", onClick);
   el.addEventListener("change", onChange);
+  // #/admin?g=tags opens at that group (the tag editor's pages link back to it), once the page
+  // is drawn and its scroll put back.
+  const g = new URLSearchParams(location.hash.split("?")[1] || "").get("g");
+  if (g) setTimeout(() => el.querySelector(`.set-link[data-goto="${CSS.escape(g)}"]`)?.click());
   return () => { nav.stop(); clearTimeout(healthPoll); clearInterval(timer); clearTimeout(cdTimer); clearTimeout(llmPoll); el.removeEventListener("click", onClick); el.removeEventListener("change", onChange); };
 }
 
