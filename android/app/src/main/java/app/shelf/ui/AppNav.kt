@@ -618,6 +618,18 @@ fun AppNav(container: AppContainer, signedOut: SignedOutHandler, player: PlayerC
         app.shelf.ui.common.SongMenu(t, source.coverUrl(t.albumId, t.cover, 160), items) { menu = null }
     }
     if (whatsNew.isNotEmpty()) app.shelf.whatsnew.WhatsNewDialog(whatsNew, admin = me?.admin == true, onDismiss = { whatsNew = emptyList() })
+    // First sign-in: what do you like? (once, after What's new; an older server never asks)
+    var genresFirst by remember { mutableStateOf<app.shelf.data.GenrePicks?>(null) }
+    LaunchedEffect(me, api) {
+        if (me?.genresAsked == false && api != null)
+            genresFirst = runCatching { api.genres() }.getOrNull()?.takeIf { !it.asked && it.umbrellas.isNotEmpty() }
+    }
+    genresFirst?.let { g ->
+        if (whatsNew.isEmpty()) app.shelf.ui.settings.GenresFirstRun(g) { picks ->
+            genresFirst = null
+            scope.launch { runCatching { if (picks != null) api?.saveGenres(picks) else api?.genresAsked() } }
+        }
+    }
     if (sleepOpen) app.shelf.ui.player.SleepSheet(container.sleep, sleepState, say) { sleepOpen = false }
     if (devicesOpen) app.shelf.ui.player.DevicesSheet(connectUi, onPick = { id ->
         val u = connectUi

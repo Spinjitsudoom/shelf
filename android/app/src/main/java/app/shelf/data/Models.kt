@@ -6,7 +6,22 @@ import kotlinx.serialization.Serializable
 // use are ignored, so a newer server doesn't break an older app.
 
 @Serializable data class User(val id: Int, val username: String, val admin: Boolean = false, val shareActivity: Boolean = true,
-                                val shareLinks: Boolean = false)
+                                val shareLinks: Boolean = false,
+                                /** Offered the genre picker yet; an older server doesn't say, and never asks. */
+                                val genresAsked: Boolean = true)
+
+/** A genre in the picker (src/shelf/picks.py): [pick] 1 is More, -1 Less, 0 neither. */
+@Serializable data class GenreChoice(val genre: String, val name: String, val songs: Int = 0, val pick: Int = 0,
+                                       val narrower: List<GenreChoice> = emptyList())
+
+/** The genre picker: the library's broad genres (each with its narrower ones), picks shown
+ * nowhere else ([other]: genres gone from the library), and whether it was offered. */
+@Serializable data class GenrePicks(val umbrellas: List<GenreChoice> = emptyList(), val other: List<GenreChoice> = emptyList(),
+                                      val asked: Boolean = true) {
+    /** Every pick, as the server takes them. */
+    fun picks(): Map<String, Int> = (umbrellas + umbrellas.flatMap { it.narrower } + other)
+        .filter { it.pick != 0 }.associate { it.genre to it.pick }
+}
 
 /** A share link just made (see ShareLinks). */
 @Serializable data class ShareLink(val token: String, val path: String, val title: String = "", val expiresAt: Double? = null)

@@ -91,6 +91,15 @@ class ShelfApi(private val base: HttpUrl, private val tokenProvider: () -> Strin
 
     /** Something on Home was opened from this row; rows that get used move up. */
     suspend fun homeUsed(row: String) = send("POST", "api/home/used", buildJsonObject { put("row", row) }.toString())
+    // Genre picks: More or Less of a genre steers mixes, Home and Autoplay (src/shelf/picks.py).
+    suspend fun genres(): GenrePicks = call("api/me/genres", GenrePicks.serializer())
+    /** Replaces every pick at once (and counts as having been asked). */
+    suspend fun saveGenres(picks: Map<String, Int>): GenrePicks =
+        call(url("api/me/genres"), GenrePicks.serializer(),
+            buildJsonObject { put("picks", buildJsonObject { picks.forEach { (g, v) -> put(g, v) } }) }.toString().toRequestBody(JSON),
+            method = "PUT")
+    /** The picker was offered at first sign-in and skipped. */
+    suspend fun genresAsked() = send("POST", "api/me/genres/asked", "{}")
     suspend fun setShareActivity(on: Boolean) = send("PATCH", "api/me", buildJsonObject { put("shareActivity", on) }.toString())
     suspend fun people(): List<Person> = call("api/people", ListSerializer(Person.serializer()))
     suspend fun profile(id: Int): Profile = call("api/profile/$id", Profile.serializer())

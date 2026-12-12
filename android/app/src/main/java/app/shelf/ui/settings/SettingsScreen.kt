@@ -103,6 +103,11 @@ fun SettingsScreen(container: AppContainer, appVersion: String, onChangeServer: 
         if (s.crossfade > 0) item {
             Toggle("Crossfade albums too", "Off keeps albums played in order seamless, as they were made.", s.crossfadeAlbums) { v -> set { it.copy(crossfadeAlbums = v) } }
         }
+        item { Section("Your genres") }
+        item {
+            val a = container.api
+            GenresSettings(load = { a?.genres() }, save = { picks -> a!!.saveGenres(picks) })
+        }
         item { Section("Sound", PHONE) }
         item { Toggle("Even out volume", "Songs play at the same loudness, as on the web.", s.normalize) { v -> set { it.copy(normalize = v) } } }
         if (s.normalize) item {
