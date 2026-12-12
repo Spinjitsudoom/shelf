@@ -95,3 +95,24 @@ def test_home_lists_its_rows_in_order(client):
             conn.execute("INSERT INTO home_taps(user_id, row, at) VALUES(1, 'added', ?)", (time.time() - day * DAY,))
     assert [r["key"] for r in client.get("/api/home").json()["rows"]][0] == "added"
     assert client.post("/api/home/used", json={"row": ""}).status_code == 422
+
+
+def test_genre_seeds_more_only_and_at_most_three():
+    p = {"metal": 1, "jazz": 1, "punk": 1, "folk": 1, "soul": 1, "country": -1}
+    got = home.genre_seeds(p, "day-1")
+    assert len(got) == 3 and "country" not in got and set(got) <= set(p)
+    assert home.genre_seeds(p, "day-1") == got  # same all day
+    assert any(set(home.genre_seeds(p, f"day-{i}")) != set(got) for i in range(2, 30))
+    assert home.genre_seeds({"metal": 1, "jazz": -1}, "x") == ["metal"]
+
+
+def test_seed_artists_skip_less_unless_top_two():
+    taste = {k: (k.title(), s) for k, s in [("a", 9), ("b", 7), ("c", 5), ("d", 3)]}
+    for i in range(30):
+        assert "C" not in home.seed_artists(taste, f"day-{i}", less={"c"})
+    assert any("A" in home.seed_artists(taste, f"day-{i}", less={"a"}) for i in range(30))
+
+
+def test_genre_rows_sit_below_more_like():
+    assert home.order(["like:A", "genre:metal", "recent"], {}, False) == ["like:A", "genre:metal", "recent"]
+    assert home.kind("genre:hip hop") == "genre"

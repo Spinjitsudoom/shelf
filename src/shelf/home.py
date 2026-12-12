@@ -7,6 +7,10 @@
   shared playlists).
 - **From artists you follow**: their albums, the newly added first, then the ones you've
   played least.
+- **Because you like …**: up to GENRE_ROWS of the genres you asked for more of (picks.py), a
+  different few each day when there are more, each with albums of that genre that fit your taste.
+  Genres you asked for less of keep their artists out of "More like …" (unless they're among
+  your top two) and their albums out of "Haven't heard these in a while".
 - **The order of the rows** learns from use: each row starts with a base weight, and each time
   you come back to open something from it (once per half hour at most), it climbs (two-week
   half-life), so rows you never touch sink.
@@ -23,6 +27,8 @@ from .videos import fold
 DAY = 86400
 FOLLOW_BONUS = 3.0          # a followed artist counts like a few recent plays
 LIKE_ROWS = 2
+GENRE_ROWS = 3
+GENRE_ROW_MIN = 4           # albums a "Because you like" row needs
 ROW_ALBUMS = 14
 TAP_HALF_LIFE = 14 * DAY
 TAP_GAP = 30 * 60           # uses of one row closer together than this count once
@@ -30,7 +36,7 @@ TAP_WEIGHT = 8.0
 TAP_CAP = 60.0          # a row used all the time can climb above every other
 
 # Where each row starts before your use moves it: higher comes first.
-BASE = {"mixes": 60, "following": 50, "like": 45, "recent": 40, "podcasts": 35, "added": 30, "top": 25, "releases": 20, "rediscover": 10}
+BASE = {"mixes": 60, "following": 50, "like": 45, "genre": 44, "recent": 40, "podcasts": 35, "added": 30, "top": 25, "releases": 20, "rediscover": 10}
 
 
 def kind(key: str) -> str:
@@ -60,13 +66,22 @@ def artist_taste(tracks: list, score: dict[int, float], follows: set[str]) -> di
     return {k: (v[0], v[1]) for k, v in out.items()}
 
 
-def seed_artists(taste: dict[str, tuple[str, float]], seed: str, n: int = LIKE_ROWS) -> list[str]:
-    """`n` of your top four artists (a different pair each day), best liked first."""
-    top = sorted(taste.values(), key=lambda v: -v[1])[:4]
+def seed_artists(taste: dict[str, tuple[str, float]], seed: str, n: int = LIKE_ROWS,
+                 less: set[str] | frozenset[str] = frozenset()) -> list[str]:
+    """`n` of your top four artists (a different pair each day), best liked first. Artists in
+    `less` (folded: their genre is one you want less of) only when they're in your top two."""
+    ranked = sorted(taste.items(), key=lambda kv: -kv[1][1])
+    top = [v for i, (k, v) in enumerate(ranked) if k not in less or i < 2][:4]
     if len(top) <= n:
         return [name for name, _ in top]
     picked = random.Random(seed).sample(top, n)
     return [name for name, _ in sorted(picked, key=lambda v: -v[1])]
+
+
+def genre_seeds(picks: dict[str, int], seed: str, n: int = GENRE_ROWS) -> list[str]:
+    """The More genres to give a "Because you like" row today: all of them, or `n` a day."""
+    more = sorted(g for g, v in picks.items() if v > 0)
+    return more if len(more) <= n else sorted(random.Random(f"{seed}:genres").sample(more, n))
 
 
 def like_albums(picks: list[dict], artist: str, limit: int = ROW_ALBUMS) -> list[int]:
@@ -107,8 +122,8 @@ def order(keys: list[str], used: dict[str, float], new_listener: bool) -> list[s
         i, key = i_key
         k = kind(key)
         w = BASE.get(k, 0)
-        if k == "like":  # the second "More like" row sits a little lower than the first
-            w -= 8 * sum(1 for other in keys[:i] if kind(other) == "like")
+        if k in ("like", "genre"):  # a second "More like" (or "Because you like") row sits a little lower
+            w -= 8 * sum(1 for other in keys[:i] if kind(other) == k)
         if new_listener and k == "added":
             w += 18  # little listening yet: what’s on the shelf matters more (still under who you follow)
         return w + min(TAP_CAP, TAP_WEIGHT * used.get(k, 0.0))

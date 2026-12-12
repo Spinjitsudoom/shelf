@@ -158,3 +158,17 @@ def test_blend_ignores_picks(genre_client):
     before = [t["id"] for t in c.get(f"/api/blend/{sam['id']}").json()["tracks"]]
     c.put("/api/me/genres", json={"picks": {"country": -1, "metal": 1}})
     assert [t["id"] for t in c.get(f"/api/blend/{sam['id']}").json()["tracks"]] == before
+
+
+def test_home_has_because_you_like_rows(genre_client, monkeypatch):
+    from shelf import home
+    c = genre_client
+    monkeypatch.setattr(home, "GENRE_ROW_MIN", 3)  # the test library has three albums a genre
+    c.put("/api/me/genres", json={"picks": {"metal": 1, "country": -1}})
+    rows = {r["key"]: r for r in c.get("/api/home").json()["rows"]}
+    assert rows["genre:metal"]["title"] == "Because you like Metal"
+    assert len(rows["genre:metal"]["albums"]) >= 3
+    assert "genre:country" not in rows
+    country_albums = {f"{a} Album" for a in GENRES["Country"]}
+    for _ in range(5):  # Rediscover is random: never a Country album
+        assert not country_albums & {a["title"] for a in c.get("/api/home").json()["rediscover"]}

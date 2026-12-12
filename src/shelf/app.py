@@ -2640,7 +2640,7 @@ def create_app(cfg: Config, start_scanner: bool = True) -> FastAPI:
                 """
                 SELECT * FROM albums a WHERE a.key NOT IN (
                     SELECT p.album_key FROM plays p WHERE p.played_at > ? AND p.user_id = ?
-                ) ORDER BY RANDOM() LIMIT 14
+                ) ORDER BY RANDOM() LIMIT 40
                 """,
                 (now - 30 * 86400, me_id),
             ).fetchall()
@@ -2650,6 +2650,7 @@ def create_app(cfg: Config, start_scanner: bool = True) -> FastAPI:
                 (now - 7 * 86400, me_id),
             ).fetchone()
             rows = _taste_rows(conn, me_id, now)
+        rediscover = [r for r in rediscover if r["id"] not in rows["lessAlbums"]][:14]  # genres you want less of
         out = {
             "recent": [album_json(r) | {"lastPlayed": r["last_played"]} for r in recent],
             "top": [album_json(r) | {"plays": r["plays"]} for r in top],
@@ -2666,6 +2667,7 @@ def create_app(cfg: Config, start_scanner: bool = True) -> FastAPI:
             "top": ("Most played", out["top"]),
             "rediscover": ("Haven’t heard these in a while", out["rediscover"] if len(out["rediscover"]) >= 4 else []),
             **{f"like:{name}": (f"More like {name}", albums) for name, albums in rows["like"]},
+            **{f"genre:{g}": (f"Because you like {name}", albums) for g, name, albums in rows["genre"]},
         }
         keys = ["mixes", "releases"] + [k for k, (_, albums) in album_rows.items() if albums]
         # Podcasts you follow: the episodes you're partway through, then new ones.
@@ -2704,17 +2706,33 @@ def create_app(cfg: Config, start_scanner: bool = True) -> FastAPI:
             "SELECT track_id, played_at FROM plays WHERE user_id = ? AND played_at > ?", (me_id, now - 400 * 86400))]
         liked = {r[0] for r in conn.execute("SELECT track_id FROM likes WHERE user_id = ?", (me_id,))}
         mine = follows.followed(conn, me_id)
-        taste = home_rows.artist_taste(tracks, mixes.affinity(plays, liked, now), mine)
+        score = mixes.affinity(plays, liked, now)
+        taste = home_rows.artist_taste(tracks, score, mine)
         seed = mixes.day_seed(me_id, now)
+        # Genre picks (picks.py): artists and albums whose songs mostly lean Less.
+        picked, pstamp = _my_picks(me_id)
+        leans = _song_leans(tracks, me_id) if picked else {}
+        less_artists: set[str] = set()
+        less_albums: set[int] = set()
+        if leans:
+            per_artist: dict[str, list[float]] = {}
+            per_album: dict[int, list[float]] = {}
+            for t in tracks:
+                v = leans.get(t["id"], 0.0)
+                per_artist.setdefault(videos.fold(mixes.artist_of(t)), []).append(v)
+                per_album.setdefault(t["album_id"], []).append(v)
+            less_artists = {a for a, vs in per_artist.items() if genre_picks.artist_mult(vs) < 1}
+            less_albums = {a for a, vs in per_album.items() if genre_picks.artist_mult(vs) < 1}
 
         likes_rows = []
+        genre_rows = []
         stamp = mixes.library_stamp(len(tracks))  # not every song a scan finds (see library_stamp)
         by_album = None
         with home_lock:
             making = home_making.setdefault(me_id, threading.Lock())
         with making:  # several devices opening Home at once: the rows are made once, then shared
-            for name in home_rows.seed_artists(taste, seed):
-                key = (me_id, seed, videos.fold(name), stamp)
+            for name in home_rows.seed_artists(taste, seed, less=less_artists):
+                key = (me_id, seed, videos.fold(name), stamp, pstamp)
                 ids = _like_cache.get(key)
                 if ids is None:
                     theirs = [t for t in tracks if credits.credited(t["album_artist_name"], name) or credits.credited(t["artist"], name)]
@@ -2729,6 +2747,20 @@ def create_app(cfg: Config, start_scanner: bool = True) -> FastAPI:
                     if by_album is None:
                         by_album = {r["id"]: r for r in conn.execute("SELECT * FROM albums")}
                     likes_rows.append((name, [album_json(by_album[i]) for i in ids if i in by_album]))
+            # Because you like …: albums of a genre you asked for more of, that fit your taste.
+            for g in home_rows.genre_seeds(picked, seed):
+                key = (me_id, seed, "genre:" + g, stamp, pstamp)
+                ids = _like_cache.get(key)
+                if ids is None:
+                    ids = _genre_albums(tracks, g, score, seed)
+                    if len(_like_cache) > 200:
+                        _like_cache.clear()
+                    _like_cache[key] = ids
+                if len(ids) >= home_rows.GENRE_ROW_MIN:
+                    if by_album is None:
+                        by_album = {r["id"]: r for r in conn.execute("SELECT * FROM albums")}
+                    name = next((u for u in genre_picks.UMBRELLAS if genres.norm(u) == g), None) or _genre_name(tracks, g)
+                    genre_rows.append((g, name, [album_json(by_album[i]) for i in ids if i in by_album]))
 
         following = []
         if mine:
@@ -2740,8 +2772,32 @@ def create_app(cfg: Config, start_scanner: bool = True) -> FastAPI:
         taps = [(r[0], r[1]) for r in conn.execute(
             "SELECT row, at FROM home_taps WHERE user_id = ? AND at > ?", (me_id, now - 120 * 86400))]
         recent_plays = sum(1 for _, at in plays if at > now - 30 * 86400)
-        return {"like": likes_rows, "following": following, "used": home_rows.tap_scores(taps, now),
-                "newListener": recent_plays < 20}
+        return {"like": likes_rows, "genre": genre_rows, "lessAlbums": less_albums, "following": following,
+                "used": home_rows.tap_scores(taps, now), "newListener": recent_plays < 20}
+
+    def _genre_albums(tracks, g: str, score: dict[int, float], seed: str) -> list[int]:
+        """Album ids for "Because you like <g>": the genre's songs you like most (or, new to it,
+        a few of them) and the ones of its songs that fit those best, by album."""
+        known = releases.artist_genres(cfg.db_path)
+        rng = random.Random(f"{seed}:genre:{g}")
+        songs = [t for t in tracks if any(genre_picks.matches(g, x) for x in genres.song_genres(t, known))]
+        if not songs:
+            return []
+        liked = sorted((t for t in songs if score.get(t["id"])), key=lambda t: -(score[t["id"]] + rng.random() * 0.5))[:30]
+        mine = liked or rng.sample(songs, min(30, len(songs)))
+        taken = {t["id"] for t in mine}
+        pool = [t for t in songs if t["id"] not in taken]
+        picks = _recommend(mine, pool, rng.randrange(1, 10**6), 150) if pool else []
+        out: list[int] = []
+        for a in [*(t["albumId"] for t in picks), *(t["album_id"] for t in mine)]:
+            if a not in out:
+                out.append(a)
+        return out[:home_rows.ROW_ALBUMS]
+
+    def _genre_name(tracks, g: str) -> str:
+        """A genre as the library writes it ("Thrash Metal")."""
+        known = releases.artist_genres(cfg.db_path)
+        return next((n for n in genres.library_genres(tracks, known) if genres.norm(n) == g), g.title())
 
     @app.post("/api/home/used")
     def home_used(body: HomeUsedBody):
