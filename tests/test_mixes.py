@@ -98,7 +98,7 @@ def _counting_mixes(monkeypatch, wait=0.0):
     import time as _time
     made = []
 
-    def fake(rows, score, recommend, seed):
+    def fake(rows, score, recommend, seed, lean=None):
         made.append(seed)
         _time.sleep(wait)
         return [{"key": "daily-1", "kind": "daily", "name": "Shelf Mix 1", "description": "", "artists": ["Band"],
