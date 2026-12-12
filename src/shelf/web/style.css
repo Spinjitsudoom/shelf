@@ -3049,3 +3049,33 @@ body.console dialog .osk { zoom: 1; }
 @media (max-width: 720px) {
   .tags-album-fields { grid-template-columns: 1fr 1fr; }
 }
+
+/* ---------- Genre picks (genres.js): neither, More (filled), Less (muted, struck) ---------- */
+.genre-chips { display: flex; flex-wrap: wrap; gap: 8px; }
+.genre-tree { flex-direction: column; flex-wrap: nowrap; gap: 6px; }
+.genre-group { display: flex; flex-direction: column; gap: 6px; }
+.genre-top { display: flex; align-items: center; gap: 4px; }
+.genre-narrower { display: flex; flex-wrap: wrap; gap: 6px; padding: 2px 0 8px 18px; }
+.genre-narrower[hidden] { display: none; }
+.genre-chip {
+  display: inline-flex; align-items: center; gap: 6px; height: 34px; padding: 0 14px; border-radius: 17px;
+  border: 1px solid var(--rule); background: transparent; color: var(--ink); font: inherit; font-size: 14px; cursor: pointer;
+}
+.genre-chip:hover { background: var(--hover); }
+.genre-chip:focus-visible { outline: 2px solid var(--cobalt); outline-offset: 2px; }
+.genre-mark:empty { display: none; }
+.genre-mark { font-weight: 700; }
+.genre-state { font-size: 12px; opacity: .8; }
+.genre-state:empty { display: none; }
+.genre-chip[data-pick="1"] { background: var(--cobalt); border-color: var(--cobalt); color: var(--cobalt-ink); }
+.genre-chip[data-pick="-1"] { color: color-mix(in srgb, var(--ink) 55%, transparent); border-style: dashed; }
+.genre-chip[data-pick="-1"] { text-decoration: line-through; text-decoration-color: color-mix(in srgb, var(--ink) 40%, transparent); }
+.genre-chip[data-pick="-1"] .genre-state, .genre-chip[data-pick="-1"] .genre-mark { text-decoration: none; display: inline-block; }
+.genre-more svg { transition: transform .15s; }
+.genre-more[aria-expanded="true"] svg { transform: rotate(180deg); }
+.genre-note { margin: 0 0 12px; color: color-mix(in srgb, var(--ink) 75%, transparent); }
+.genre-saved { min-height: 1.2em; margin: 8px 0 0; font-size: 13px; }
+.genre-other-title { font-size: 15px; margin: 18px 0 2px; }
+.genre-other-note { margin: 0 0 8px; font-size: 13px; color: color-mix(in srgb, var(--ink) 65%, transparent); }
+.genres-first { max-width: 560px; }
+.genres-first .genre-picker { margin: 4px 0 8px; max-height: 50vh; overflow: auto; padding: 2px; }

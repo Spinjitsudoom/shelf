@@ -132,6 +132,10 @@ export const api = {
   tagRenamePreview: (name, to) => request("GET", `admin/tags/rename?name=${encodeURIComponent(name)}&to=${encodeURIComponent(to)}`),
   tagRename: (name, to) => request("POST", "admin/tags/rename", { name, to }),
   tagJob: () => request("GET", "admin/tags/job"),
+  genres: () => request("GET", "me/genres"),
+  // New picks make today's mixes again (the server keys them by your picks).
+  saveGenres: (picks) => request("PUT", "me/genres", { picks }).then((r) => { invalidate("mixes"); return r; }),
+  genresAsked: () => request("POST", "me/genres/asked"),
   checkUpdate: () => request("POST", "admin/update/check"),
   updateServer: () => request("POST", "admin/update"),
   setWatchFolder: (path) => request("PATCH", "admin/watch", { path }),

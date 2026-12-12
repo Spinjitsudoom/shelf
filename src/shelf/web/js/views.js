@@ -9,6 +9,7 @@ import { likeButton, likes } from "./likes.js";
 import { gripHtml } from "./queuedrag.js";
 import { episodeRow, previewShow, wireEpisodes } from "./podcasts.js";
 import { group, shell, wire } from "./settingsnav.js";
+import { mountGenreSettings } from "./genres.js";
 import { applyPluginTheme, mountMyPlugins, pluginClick, pluginSection } from "./plugins.js";
 import { STYLE_LABEL, describe as describeTransition, isCustom, normalize as normalizeTransition } from "./transitions.js";
 import { EQ_BANDS, EQ_PRESETS, IS_IOS, QUALITY_LABELS, qualityDetail, settings } from "./settings.js";
@@ -1213,6 +1214,7 @@ const SETTINGS_GROUPS = [
   ["apps", "Connected apps"],
   ["quality", "Audio quality"],
   ["playback", "Playback"],
+  ["genres", "Your genres"],
   ["sound", "Sound"],
   ["downloads", "Downloads"],
   ["display", "Display"],
@@ -1294,6 +1296,8 @@ export async function settingsView(el, player, { user, version }) {
       ${row("Autoplay", "When your queue ends, keep playing similar songs from your library.", sw("autoplay", "Autoplay"))}
       ${row("Mono audio", "Plays the left and right channels through both speakers.", sw("mono", "Mono audio"))}`, { scope: DEVICE })}
 
+    ${group("genres", "Your genres", `<div id="genres-settings"></div>`)}
+
     ${group("sound", "Sound", `
       ${row("Volume normalization", `Plays every song at the same loudness. Albums played in order keep their own dynamics.${measuring}`, sw("normalize", "Volume normalization"))}
       ${row("Volume level", "Loud can slightly reduce dynamics in quiet songs.", seg("loudness", [["loud", "Loud"], ["normal", "Normal"], ["quiet", "Quiet"]], "Volume level"), 'data-requires="normalize"')}
@@ -1347,6 +1351,7 @@ export async function settingsView(el, player, { user, version }) {
   page.apply();
   desktopSettings(el.querySelector("#desktop-settings"), page);
   mountMyPlugins(el.querySelector("#plugins-settings"), row).then(() => page.apply());
+  mountGenreSettings(el.querySelector("#genres-settings"), api).then(() => page.apply());
   pluginThemeChoice(el.querySelector("#plugin-theme-row")).then(() => page.apply());
   // #/settings?g=apps opens at that group (the Android app links to its connected apps)
   const g = new URLSearchParams(location.hash.split("?")[1] || "").get("g");

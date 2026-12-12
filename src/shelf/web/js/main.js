@@ -20,6 +20,7 @@ import { nativeApp as android, currentServer, nativeChangeServer, switchServer }
 import { manageLinks, shareLink } from "./sharelinks.js";
 import { manageKeys } from "./apikeys.js";
 import { maybeShowWhatsNew, showWhatsNew } from "./whatsnew.js";
+import { maybeAskGenres } from "./genres.js";
 import { watchServerVersion } from "./freshness.js";
 import { clearNative, mountNative } from "./native.js";
 import { mountSearchDrop } from "./searchdrop.js";
@@ -2275,6 +2276,7 @@ async function showApp() {
   firstRender = false;
   if (!isOffline) cameOnline().catch(() => {});
   if (!isOffline) maybeShowWhatsNew({ version: session.version, admin: !!session.user?.admin });
+  if (!isOffline) maybeAskGenres(session, api); // first sign-in: what do you like? (after What's new)
   // The server updated while this page stayed open: load its new app when nothing plays here.
   if (!isOffline && !serverWatch) {
     serverWatch = watchServerVersion({ version: session.version, playing: () => local.playing || !!video?.active });
