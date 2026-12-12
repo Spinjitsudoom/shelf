@@ -34,6 +34,7 @@ from .shell import Shell
 from . import shell as shell_files
 from . import tagedit
 from . import picks as genre_picks
+from . import words as word_index
 from . import analysis, autoplay, background, catalog, dirsize, fuzzy, searchrank, backups, coverfix, covers, health, smart, subsonic, credits, feedback, genres, lastfm, updates, dj, folders, local_llm, loudness, fingerprint, follows, home as home_rows, lossy, lyrics, imports, missing, webhooks, mixes, moods, party, peaks, playlist_maker, podcasts, releases, requests as wishlist, resume, ripper, secure, shares, scrobble, sound, stats, together, transcode, uploads, videos, watch
 from . import artists as artist_info
 from . import versions
@@ -873,6 +874,22 @@ def create_app(cfg: Config, start_scanner: bool = True) -> FastAPI:
                 if not token:
                     conn.execute("DELETE FROM scrobbles WHERE user_id = ? AND service = 'listenbrainz'", (user.id,))
         return _me_json(user)
+
+    # ---------- word suggestions for the console keyboard (words.py) ----------
+
+    _words: dict = {"key": None, "index": None}
+
+    @app.get("/api/words")
+    def word_suggestions(q: str = Query("", max_length=80)):
+        """Names in the library that finish the word being typed (from 2 letters)."""
+        me()
+        if len(q.strip()) < 2:
+            return {"words": []}
+        snap, known = catalog.get(cfg.db_path), releases.artist_genres(cfg.db_path)
+        key = (id(snap), id(known), len(known))
+        if _words["key"] != key:
+            _words.update(key=key, index=word_index.index(snap.songs, known), ref=(snap, known))
+        return {"words": _words["index"].complete(q)}
 
     # ---------- genre picks (picks.py) ----------
 
