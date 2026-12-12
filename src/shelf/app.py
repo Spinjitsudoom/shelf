@@ -32,6 +32,7 @@ from .pauses import Pauses
 from .shell import Shell
 from . import shell as shell_files
 from . import tagedit
+from . import picks as genre_picks
 from . import analysis, autoplay, background, catalog, dirsize, fuzzy, searchrank, backups, coverfix, covers, health, smart, subsonic, credits, feedback, genres, lastfm, updates, dj, folders, local_llm, loudness, fingerprint, follows, home as home_rows, lossy, lyrics, imports, missing, webhooks, mixes, moods, party, peaks, playlist_maker, podcasts, releases, requests as wishlist, resume, ripper, secure, shares, scrobble, sound, stats, together, transcode, uploads, videos, watch
 from . import artists as artist_info
 from . import versions
@@ -580,6 +581,10 @@ class MeBody(BaseModel):
     listenbrainzToken: str | None = Field(None, max_length=200)  # "" disconnects
 
 
+class GenrePicksBody(BaseModel):
+    picks: dict[str, int]  # genre: 1 (More), -1 (Less), 0 (neither)
+
+
 class PasswordBody(BaseModel):
     current: str = Field(max_length=256)
     new: str = Field(max_length=256)
@@ -814,13 +819,14 @@ def create_app(cfg: Config, start_scanner: bool = True) -> FastAPI:
 
     def _me_json(user: User) -> dict:
         with db() as conn:
-            r = conn.execute("SELECT share_activity, listenbrainz_user, listenbrainz_token, lastfm_user, lastfm_session, subsonic_secret FROM users WHERE id = ?",
+            r = conn.execute("SELECT share_activity, listenbrainz_user, listenbrainz_token, lastfm_user, lastfm_session, subsonic_secret, genres_asked FROM users WHERE id = ?",
                              (user.id,)).fetchone()
         return user.json() | {"shareActivity": bool(r["share_activity"]) if r else True,
                               "listenbrainz": (r["listenbrainz_user"] or "ListenBrainz") if r and r["listenbrainz_token"] else None,
                               "lastfm": (r["lastfm_user"] or "Last.fm") if r and r["lastfm_session"] else None,
                               "lastfmAvailable": lastfm.keys(cfg.db_path) is not None,
                               "subsonic": bool(r and r["subsonic_secret"]),
+                              "genresAsked": bool(r and r["genres_asked"]),
                               "shareLinks": _sharing_on()}
 
     @app.get("/api/session")
@@ -865,6 +871,49 @@ def create_app(cfg: Config, start_scanner: bool = True) -> FastAPI:
                 if not token:
                     conn.execute("DELETE FROM scrobbles WHERE user_id = ? AND service = 'listenbrainz'", (user.id,))
         return _me_json(user)
+
+    # ---------- genre picks (picks.py) ----------
+
+    def _my_picks(me_id: int) -> tuple[dict[str, int], tuple]:
+        """Someone's genre picks, and a stamp that changes whenever they do (for caches)."""
+        with db() as conn:
+            rows = conn.execute("SELECT genre, lean, at FROM genre_picks WHERE user_id = ?", (me_id,)).fetchall()
+        return {r[0]: r[1] for r in rows}, (len(rows), max((r[2] for r in rows), default=0.0))
+
+    def _genres_json(me_id: int) -> dict:
+        rows = catalog.get(cfg.db_path).songs
+        known = releases.artist_genres(cfg.db_path)
+        names = {genres.norm(n): n for n in genres.library_genres(rows, known)}
+        with db() as conn:
+            asked = conn.execute("SELECT genres_asked FROM users WHERE id = ?", (me_id,)).fetchone()
+        return genre_picks.picker(rows, lambda r: genres.song_genres(r, known), names, _my_picks(me_id)[0]) \
+            | {"asked": bool(asked and asked[0])}
+
+    @app.get("/api/me/genres")
+    def my_genres():
+        """The genre picker: the library's broad genres, their narrower ones, and your picks."""
+        return _genres_json(me().id)
+
+    @app.put("/api/me/genres")
+    def save_my_genres(body: GenrePicksBody):
+        """Replaces your genre picks (0 clears one). Counts as having been asked."""
+        picks = {genres.norm(g): (1 if v > 0 else -1) for g, v in body.picks.items() if v and genres.norm(g)}
+        if len(picks) > 300:
+            raise HTTPException(400, "Too many genres")
+        user, now = me(), time.time()
+        with db() as conn:
+            conn.execute("DELETE FROM genre_picks WHERE user_id = ?", (user.id,))
+            conn.executemany("INSERT INTO genre_picks (user_id, genre, lean, at) VALUES (?, ?, ?, ?)",
+                             [(user.id, g, v, now) for g, v in picks.items()])
+            conn.execute("UPDATE users SET genres_asked = 1 WHERE id = ?", (user.id,))
+        return _genres_json(user.id)
+
+    @app.post("/api/me/genres/asked")
+    def genres_asked():
+        """The genre picker was offered (and maybe skipped): it isn't offered again."""
+        with db() as conn:
+            conn.execute("UPDATE users SET genres_asked = 1 WHERE id = ?", (me().id,))
+        return {"ok": True}
 
     # ---------- the watch folder ----------
 

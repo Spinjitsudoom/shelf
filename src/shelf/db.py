@@ -174,6 +174,14 @@ CREATE TABLE IF NOT EXISTS feedback (
     at          REAL NOT NULL
 );
 CREATE INDEX IF NOT EXISTS feedback_user ON feedback(user_id, at);
+-- Genre picks: genres someone wants more (lean 1) or less (lean -1) of (picks.py). Neutral: no row.
+CREATE TABLE IF NOT EXISTS genre_picks (
+    user_id INTEGER NOT NULL,
+    genre   TEXT NOT NULL,   -- as genres.norm gives it
+    lean    INTEGER NOT NULL,
+    at      REAL NOT NULL,
+    PRIMARY KEY (user_id, genre)
+);
 CREATE TABLE IF NOT EXISTS dj_feedback (
     id        INTEGER PRIMARY KEY,
     user_id   INTEGER NOT NULL,
@@ -518,6 +526,7 @@ def init_db(db_path: Path) -> None:
         _add_column(conn, "playlist_tracks", cols, "suggested", "INTEGER NOT NULL DEFAULT 0")  # added from its suggestions
         cols = {r["name"] for r in conn.execute("PRAGMA table_info(users)")}
         _add_column(conn, "users", cols, "share_activity", "INTEGER NOT NULL DEFAULT 1")
+        _add_column(conn, "users", cols, "genres_asked", "INTEGER NOT NULL DEFAULT 0")  # offered the genre picker
         _add_column(conn, "users", cols, "listenbrainz_token", "TEXT")
         _add_column(conn, "users", cols, "listenbrainz_user", "TEXT")
         _add_column(conn, "users", cols, "lastfm_session", "TEXT")
