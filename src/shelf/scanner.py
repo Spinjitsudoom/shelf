@@ -139,10 +139,67 @@ def _write_track(conn: sqlite3.Connection, values: dict) -> None:
     conn.execute(f"INSERT INTO tracks ({cols}) VALUES ({marks}) ON CONFLICT(path) DO UPDATE SET {updates}", values)
 
 
+def track_values(path: Path, mtime: float, size: int, info, now: float) -> dict:
+    """A song's row in tracks, from its file's tags (`added_at` counts only for a new song)."""
+    disc_no = info.disc_no
+    if disc_no is None and _DISC_DIR.match(path.parent.name.strip()):
+        disc_no = int(re.search(r"\d+", path.parent.name).group())
+    return dict(
+        path=str(path), mtime=mtime, size=size, title=info.title, artist=info.artist,
+        album_artist=info.album_artist, album=info.album or album_dir(path).name,
+        album_key=album_key(path, info.album), track_no=info.track_no,
+        disc_no=disc_no, year=info.year, genre=info.genre,
+        duration=info.duration, codec=info.codec, mime=info.mime,
+        bitrate=info.bitrate, sample_rate=info.sample_rate, bits=info.bits,
+        lufs=info.lufs, peak=info.peak, loud_checked=int(info.lufs is not None),
+        has_art=int(info.has_art), bpm=None, musical_key=None, rhythm_checked=0, cutoff=None, cutoff_checked=0,
+        fp_checked=0, extra=json.dumps(info.extra) if info.extra else None,
+        added_at=now,
+    )
+
+
+# What's measured from a song's sound: a file whose tags were edited (its audio unchanged)
+# keeps these, though its date and size changed.
+_MEASURED = ("bpm", "musical_key", "rhythm_checked", "cutoff", "cutoff_checked", "fp_checked")
+
+
+def rescan_paths(conn: sqlite3.Connection, paths: list[Path]) -> None:
+    """Read these songs' tags again after Shelf edited them (same files, same audio): their rows
+    keep their ids and measurements. The caller rebuilds the albums."""
+    now = time.time()
+    for path in paths:
+        try:
+            st = Path(path).stat()
+        except OSError:
+            continue
+        info = read_tags(Path(path))
+        if info is None:
+            continue
+        values = track_values(Path(path), st.st_mtime, st.st_size, info, now)
+        for k in _MEASURED:
+            values.pop(k)
+        if not values["loud_checked"]:  # no loudness in the tags: keep what was measured
+            for k in ("lufs", "peak", "loud_checked"):
+                values.pop(k)
+        _write_track(conn, values)
+
+
 def _signature(size, title, artist, duration) -> tuple:
     """What makes two files the same song for following a move: the same size, title, artist
     and length (to the second)."""
     return (size, (title or "").casefold(), (artist or "").casefold(), round(duration or 0))
+
+
+def carry_cover(conn: sqlite3.Connection, old: str, new: str, found_dir: Path | None) -> None:
+    """An album now under another key takes the cover found or kept for it along."""
+    conn.execute("UPDATE OR IGNORE covers_kept SET album_key = ? WHERE album_key = ?", (new, old))
+    if found_dir is not None:
+        src, dst = coverfix.override_path(found_dir, old), coverfix.override_path(found_dir, new)
+        try:
+            if src.is_file() and not dst.exists():
+                src.replace(dst)
+        except OSError as e:
+            log.warning("Couldn't move the found cover %s: %s", src, e)
 
 
 def _follow_moves(conn: sqlite3.Connection, gone: list[int], arrived: dict[str, dict], found_dir: Path | None) -> set[int]:
@@ -179,14 +236,7 @@ def _follow_moves(conn: sqlite3.Connection, gone: list[int], arrived: dict[str, 
         [new] = new
         if new == old:
             continue
-        conn.execute("UPDATE OR IGNORE covers_kept SET album_key = ? WHERE album_key = ?", (new, old))
-        if found_dir is not None:
-            src, dst = coverfix.override_path(found_dir, old), coverfix.override_path(found_dir, new)
-            try:
-                if src.is_file() and not dst.exists():
-                    src.replace(dst)
-            except OSError as e:
-                log.warning("Couldn't move the found cover %s: %s", src, e)
+        carry_cover(conn, old, new, found_dir)
     if moved:
         log.info("Followed %d songs to their new folders", len(moved))
     return set(moved)
@@ -251,21 +301,7 @@ def scan(cfg: Config, progress=None) -> ScanResult:
             if info is None:
                 result.failed.append(key)
                 continue
-            disc_no = info.disc_no
-            if disc_no is None and _DISC_DIR.match(path.parent.name.strip()):
-                disc_no = int(re.search(r"\d+", path.parent.name).group())
-            pending.append(dict(
-                path=key, mtime=mtime, size=size, title=info.title, artist=info.artist,
-                album_artist=info.album_artist, album=info.album or album_dir(path).name,
-                album_key=album_key(path, info.album), track_no=info.track_no,
-                disc_no=disc_no, year=info.year, genre=info.genre,
-                duration=info.duration, codec=info.codec, mime=info.mime,
-                bitrate=info.bitrate, sample_rate=info.sample_rate, bits=info.bits,
-                lufs=info.lufs, peak=info.peak, loud_checked=int(info.lufs is not None),
-                has_art=int(info.has_art), bpm=None, musical_key=None, rhythm_checked=0, cutoff=None, cutoff_checked=0,
-                fp_checked=0, extra=json.dumps(info.extra) if info.extra else None,
-                added_at=now,
-            ))
+            pending.append(track_values(path, mtime, size, info, now))
             if prev:
                 result.updated += 1
             else:

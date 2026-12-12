@@ -16,7 +16,7 @@ import logging
 import threading
 import time
 from collections import Counter
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, contextmanager
 from contextvars import ContextVar
 from pathlib import Path
 
@@ -31,6 +31,7 @@ from .compress import Compress
 from .pauses import Pauses
 from .shell import Shell
 from . import shell as shell_files
+from . import tagedit
 from . import analysis, autoplay, background, catalog, dirsize, fuzzy, searchrank, backups, coverfix, covers, health, smart, subsonic, credits, feedback, genres, lastfm, updates, dj, folders, local_llm, loudness, fingerprint, follows, home as home_rows, lossy, lyrics, imports, missing, webhooks, mixes, moods, party, peaks, playlist_maker, podcasts, releases, requests as wishlist, resume, ripper, secure, shares, scrobble, sound, stats, together, transcode, uploads, videos, watch
 from . import artists as artist_info
 from . import versions
@@ -79,6 +80,16 @@ class ScanManager:
 
     def trigger(self) -> None:
         self._wake.set()
+
+    @contextmanager
+    def hold(self, timeout: float = 600):
+        """No scan runs meanwhile (a tag edit writing files and their rows): waits for one running."""
+        if not self._lock.acquire(timeout=timeout):
+            raise TimeoutError("A library scan is still running")
+        try:
+            yield
+        finally:
+            self._lock.release()
 
     def _progress(self, n: int) -> None:
         self.state["processed"] = n
@@ -1001,6 +1012,164 @@ def create_app(cfg: Config, start_scanner: bool = True) -> FastAPI:
         if not row:
             raise HTTPException(404, "Album not found")
         return row
+
+    # ---- The tag editor in Admin (tagedit.py): edits written into the files. ----
+    tag_job = app.state.tag_job = tagedit.TagJob(cfg, scanner.hold)
+    _TAG_KEYS = {"album": "album", "albumArtist": "album_artist", "year": "year", "genre": "genre", "title": "title",
+                 "artist": "artist", "trackNo": "track_no", "discNo": "disc_no"}
+
+    def _tag_fields(body, allowed) -> dict:
+        if not isinstance(body, dict):
+            raise HTTPException(400, "Expected an object")
+        out = {}
+        for k, v in body.items():
+            field = _TAG_KEYS.get(k)
+            if field not in allowed:
+                raise HTTPException(400, f"Unknown field {k}")
+            if v is not None and not isinstance(v, (str, int)):
+                raise HTTPException(400, f"Bad value for {k}")
+            if isinstance(v, str) and len(v) > 500:
+                raise HTTPException(400, f"{k} is too long")
+            if field in ("year", "track_no", "disc_no") and v not in (None, ""):
+                try:
+                    v = int(v)
+                except ValueError:
+                    raise HTTPException(400, f"{k} must be a number")
+                if not 0 <= v <= 9999:
+                    raise HTTPException(400, f"{k} is out of range")
+            out[field] = v
+        return out
+
+    def _tag_artists(conn) -> dict[str, dict]:
+        """Every name credited on a song or as an album artist, by folded name."""
+        by: dict[str, dict] = {}
+        for a in conn.execute("SELECT key, artist FROM albums"):
+            for name in credits.names(a["artist"]):
+                e = by.setdefault(videos.fold(name), {"name": name, "albums": set(), "songs": 0})
+                e["albums"].add(a["key"])
+        for t in conn.execute("SELECT artist FROM tracks"):
+            for name in credits.names(t["artist"]):
+                e = by.setdefault(videos.fold(name), {"name": name, "albums": set(), "songs": 0})
+                e["songs"] += 1
+        return by
+
+    @app.get("/api/admin/tags/search")
+    def tag_search(q: str = Query("", max_length=200)):
+        admin_only()
+        with db() as conn:
+            ms = fuzzy.matches(conn, q)
+            if not ms:
+                return {"artists": [], "albums": [], "songs": []}
+            names = [a for a in _tag_artists(conn).values() if all(m.found_in(videos.fold(a["name"])) for m in ms)]
+            bw, bp = fuzzy.where(ms, ["title", "artist"])
+            album_rows = conn.execute(f"SELECT * FROM albums WHERE {bw} LIMIT {SEARCH_FETCH}", bp).fetchall()
+            album_rows = sorted(album_rows, key=lambda r: searchrank.album_key(ms, r))[:12]
+            cols = ["t.title", "t.artist", "a.title"]
+            tw, tp = fuzzy.where(ms, cols, ["t.artist", "a.artist"])
+            track_rows = conn.execute(f"{TRACK_SELECT} WHERE {tw} LIMIT {SEARCH_FETCH}", tp).fetchall()
+            track_rows = sorted(track_rows, key=lambda r: searchrank.track_key(ms, r, 0, 1))[:20]
+        return {
+            "artists": [{"name": a["name"], "albums": len(a["albums"])}
+                        for a in sorted(names, key=lambda a: -len(a["albums"]))[:8]],
+            "albums": [{"id": r["id"], "title": r["title"], "artist": r["artist"], "year": r["year"],
+                        "songs": r["track_count"]} for r in album_rows],
+            "songs": [{"id": r["id"], "title": r["title"], "artist": r["artist"], "album": r["album_title"],
+                       "albumId": r["album_id"]} for r in track_rows],
+        }
+
+    @app.get("/api/admin/tags/artists")
+    def tag_artists():
+        admin_only()
+        with db() as conn:
+            by = _tag_artists(conn)
+        return [{"name": a["name"], "albums": len(a["albums"]), "songs": a["songs"]}
+                for a in sorted(by.values(), key=lambda a: a["name"].casefold())]
+
+    @app.get("/api/admin/tags/artist")
+    def tag_artist(name: str = Query(..., min_length=1, max_length=200)):
+        admin_only()
+        with db() as conn:
+            albums = [a for a in conn.execute("SELECT id, key, title, year, track_count, artist FROM albums "
+                                              "ORDER BY COALESCE(year, 9999), title COLLATE NOCASE")
+                      if credits.credited(a["artist"], name)]
+            mine = {a["key"] for a in albums}
+            others = [t for t in conn.execute(f"{TRACK_SELECT} ORDER BY a.title COLLATE NOCASE, t.track_no")
+                      if t["album_key"] not in mine and credits.credited(t["artist"], name)]
+        if not albums and not others:
+            raise HTTPException(404, "No songs credit that artist")
+        return {"name": credits.display(name),
+                "albums": [{"id": a["id"], "title": a["title"], "year": a["year"], "songs": a["track_count"]} for a in albums],
+                "otherSongs": [{"id": t["id"], "title": t["title"], "album": t["album_title"], "albumId": t["album_id"]}
+                               for t in others]}
+
+    @app.get("/api/admin/tags/album/{album_id}")
+    def tag_album(album_id: int):
+        admin_only()
+        a = _album_row(album_id)
+        with db() as conn:
+            songs = conn.execute("SELECT * FROM tracks WHERE album_key = ? ORDER BY COALESCE(disc_no, 1), "
+                                 "COALESCE(track_no, 9999), path", (a["key"],)).fetchall()
+        return {"id": a["id"], "album": a["title"], "albumArtist": a["artist"], "year": a["year"], "genre": a["genre"],
+                "songs": [{"id": t["id"], "trackNo": t["track_no"], "discNo": t["disc_no"], "title": t["title"],
+                           "artist": t["artist"], "genre": t["genre"], "format": Path(t["path"]).suffix.lstrip(".").upper()}
+                          for t in songs]}
+
+    @app.get("/api/admin/tags/genres")
+    def tag_genres():
+        admin_only()
+        with db() as conn:
+            rows = conn.execute("SELECT DISTINCT genre FROM tracks WHERE genre IS NOT NULL AND genre != ''").fetchall()
+        return sorted({r[0] for r in rows}, key=str.casefold)
+
+    def _start_tags(kind, edits, rename=None):
+        if not edits:
+            raise HTTPException(400, "Nothing to change")
+        if not tag_job.start(kind, edits, uid(), rename=rename):
+            raise HTTPException(409, "Another tag edit is still running")
+        return tag_job.state
+
+    @app.post("/api/admin/tags/album/{album_id}")
+    def tag_album_save(album_id: int, body: dict):
+        admin_only()
+        _album_row(album_id)
+        album = _tag_fields(body.get("album") or {}, tagedit.ALBUM_FIELDS)
+        songs_in = body.get("songs") or {}
+        if not isinstance(songs_in, dict):
+            raise HTTPException(400, "Expected songs as an object")
+        songs = {}
+        for k, v in songs_in.items():
+            try:
+                songs[int(k)] = _tag_fields(v, tagedit.SONG_FIELDS)
+            except ValueError:
+                raise HTTPException(400, "Bad song id")
+        if tag_job.state["running"]:
+            raise HTTPException(409, "Another tag edit is still running")
+        with db() as conn:
+            edits = tagedit.album_edits(conn, album_id, album, songs)
+        return _start_tags("album", edits)
+
+    @app.get("/api/admin/tags/rename")
+    def tag_rename_preview(name: str = Query(..., min_length=1, max_length=200), to: str = Query(..., max_length=200)):
+        admin_only()
+        with db() as conn:
+            return tagedit.rename_preview(conn, name, to.strip())
+
+    @app.post("/api/admin/tags/rename")
+    def tag_rename(body: dict):
+        admin_only()
+        name, to = str(body.get("name") or "").strip(), str(body.get("to") or "").strip()
+        if not name or not to or to == name or len(to) > 200:
+            raise HTTPException(400, "Give the artist a new name")
+        if tag_job.state["running"]:
+            raise HTTPException(409, "Another tag edit is still running")
+        with db() as conn:
+            edits = tagedit.rename_edits(conn, name, to)
+        return _start_tags("rename", edits, rename=(name, to))
+
+    @app.get("/api/admin/tags/job")
+    def tag_job_state():
+        admin_only()
+        return tag_job.state
 
     @app.post("/api/admin/covers/find-missing")
     def find_missing_covers():

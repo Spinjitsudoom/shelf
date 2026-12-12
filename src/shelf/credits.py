@@ -97,6 +97,29 @@ def credited(credit: str | None, artist: str) -> bool:
     return any(fold(n) == want for n in names(credit))
 
 
+def replace_name(credit: str, old: str, new: str) -> str:
+    """The credit with one artist's name changed: the whole credit when it's theirs alone,
+    otherwise just their part, everything around it kept ("Linkin park & Jay-Z" ->
+    "Linkin Park & Jay-Z"). Unchanged when they aren't one of its names."""
+    if fold(credit) == fold(old):
+        return new
+    if not credited(credit, old):
+        return credit
+    want = fold(old)
+    pieces = _LISTS.split(credit)
+    for i in range(0, len(pieces), 2):
+        if fold(pieces[i]) == want:
+            pieces[i] = pieces[i].replace(pieces[i].strip(), new)
+            return "".join(pieces)
+        bits = _PAIRS.split(pieces[i])
+        for j in range(0, len(bits), 2):
+            if fold(bits[j]) == want:
+                bits[j] = bits[j].replace(bits[j].strip(), new)
+                pieces[i] = "".join(bits)
+                return "".join(pieces)
+    return credit
+
+
 def display(artist: str) -> str:
     """The library's spelling of an artist's name."""
     return _state["canon"].get(fold(artist), artist)

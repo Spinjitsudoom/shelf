@@ -1,0 +1,223 @@
+"""The tag editor in Admin: an album's save or an artist's rename becomes edits to files, run as
+one job in the background.
+
+The job holds the scanner's lock (no scan runs meanwhile), writes each file (tagwrite.py: a
+file that can't be written is left as it was and reported), reads the written ones back into
+the library at once, and carries history over. Songs keep their ids (same files), so likes,
+playlists, resume points and measurements stay. An album renamed gets a new key (its folder
+plus its title), so the album row takes the new key keeping its id (share links, its added
+date), and its plays, stars and found cover follow, when every song of it moved together. A
+renamed artist takes their follows along. Every change is kept in `tag_edits`, with what it was.
+"""
+
+from __future__ import annotations
+
+import logging
+import threading
+import time
+from collections import defaultdict
+from dataclasses import dataclass
+from pathlib import Path
+
+from . import credits, scanner
+from .db import session
+from .tagwrite import FIELDS, TagWriteError, write_tags
+from .videos import fold
+
+log = logging.getLogger("shelf.tagedit")
+
+ALBUM_FIELDS = ("album", "album_artist", "year", "genre")
+SONG_FIELDS = ("title", "artist", "track_no", "disc_no", "genre")
+BUSY = "A library scan is still running: try again in a minute"
+
+
+@dataclass
+class FileEdit:
+    track_id: int
+    path: str
+    changes: dict
+
+
+def _norm(field: str, v):
+    if isinstance(v, str):
+        v = v.strip() or None
+    if field in ("track_no", "disc_no", "year") and v is not None:
+        v = int(v)
+    return v
+
+
+def _differs(row, field: str, v) -> bool:
+    return _norm(field, row[field]) != _norm(field, v)
+
+
+def album_edits(conn, album_id: int, album: dict, songs: dict) -> list[FileEdit]:
+    """The files to change for an album's save: `album` (album, album_artist, year, genre) goes
+    into every song, the album genre too unless the song's own genre is in `songs`; `songs` maps
+    a song id to its own fields. Fields already so are left out, and songs with nothing left."""
+    row = conn.execute("SELECT key FROM albums WHERE id = ?", (album_id,)).fetchone()
+    if not row:
+        return []
+    songs = {int(k): v for k, v in songs.items()}
+    out = []
+    for t in conn.execute("SELECT * FROM tracks WHERE album_key = ? ORDER BY COALESCE(disc_no, 1), "
+                          "COALESCE(track_no, 9999), path", (row["key"],)):
+        own = songs.get(t["id"], {})
+        want = {k: v for k, v in album.items() if k in ALBUM_FIELDS}
+        want.update({k: v for k, v in own.items() if k in SONG_FIELDS})
+        changes = {k: _norm(k, v) for k, v in want.items() if _differs(t, k, v)}
+        if changes:
+            out.append(FileEdit(t["id"], t["path"], changes))
+    return out
+
+
+def _credited_songs(conn, name: str) -> list[tuple]:
+    """(song, its album artist credit) for every song crediting `name` as its artist or album
+    artist. A song with no album artist tag has its album's (often its artist folder's name)."""
+    albums = {r["key"]: r["artist"] for r in conn.execute("SELECT key, artist FROM albums")}
+    out = []
+    for t in conn.execute("SELECT * FROM tracks ORDER BY path"):
+        album_artist = t["album_artist"] or albums.get(t["album_key"])
+        if credits.credited(t["artist"], name) or credits.credited(album_artist, name):
+            out.append((t, album_artist))
+    return out
+
+
+def rename_edits(conn, old: str, new: str) -> list[FileEdit]:
+    """Every song crediting `old` (as artist or album artist), with that name changed to `new`.
+    The album artist is written even where the song had none (it came from the artist folder),
+    so the album follows the new name."""
+    out = []
+    for t, album_artist in _credited_songs(conn, old):
+        changes = {}
+        for field, credit in (("artist", t["artist"]), ("album_artist", album_artist)):
+            if credit and credits.credited(credit, old):
+                changed = credits.replace_name(credit, old, new)
+                if changed != t[field]:
+                    changes[field] = changed
+        if changes:
+            out.append(FileEdit(t["id"], t["path"], changes))
+    return out
+
+
+def rename_preview(conn, old: str, new: str) -> dict:
+    """How many songs and albums a rename changes, and how many albums `new` has already (those
+    the renamed ones join)."""
+    songs = _credited_songs(conn, old)
+    keys = {t["album_key"] for t, _ in songs}
+    merges = 0
+    if fold(new) != fold(old):
+        merges = sum(1 for a in conn.execute("SELECT key, artist FROM albums")
+                     if a["key"] not in keys and credits.credited(a["artist"], new))
+    return {"songs": len(songs), "albums": len(keys), "merges": merges}
+
+
+class TagJob:
+    """One tag edit at a time, in the background; `state` says how it's going."""
+
+    def __init__(self, cfg, hold):
+        self.cfg, self.hold = cfg, hold
+        self.state = {"running": False, "kind": None, "done": 0, "total": 0, "failed": [], "finishedAt": None}
+        self._lock = threading.Lock()
+        self._thread: threading.Thread | None = None
+
+    def start(self, kind: str, edits: list[FileEdit], user_id: int, rename: tuple[str, str] | None = None) -> bool:
+        with self._lock:
+            if self.state["running"]:
+                return False
+            self.state = {"running": True, "kind": kind, "done": 0, "total": len(edits), "failed": [],
+                          "finishedAt": None}
+            self._thread = threading.Thread(target=self._run, args=(edits, user_id, rename),
+                                            name="shelf-tag-edit", daemon=True)
+            self._thread.start()
+        return True
+
+    def wait(self, timeout: float = 30) -> None:
+        if self._thread:
+            self._thread.join(timeout)
+
+    def _run(self, edits: list[FileEdit], user_id: int, rename) -> None:
+        try:
+            with self.hold():
+                self._edit(edits, user_id, rename)
+        except TimeoutError:
+            with session(self.cfg.db_path) as conn:
+                titles = self._titles(conn, edits)
+            self.state["failed"] = [{"path": e.path, "title": titles.get(e.track_id, ""), "reason": BUSY} for e in edits]
+        except Exception:
+            log.exception("Tag edit failed")
+            self.state["failed"].append({"path": "", "title": "", "reason": "Something went wrong: see the server's log"})
+        finally:
+            self.state["running"] = False
+            self.state["finishedAt"] = time.time()
+
+    @staticmethod
+    def _titles(conn, edits) -> dict[int, str]:
+        ids = [e.track_id for e in edits]
+        rows = conn.execute(f"SELECT id, title FROM tracks WHERE id IN ({','.join('?' * len(ids))})", ids) if ids else []
+        return {r["id"]: r["title"] for r in rows}
+
+    def _edit(self, edits: list[FileEdit], user_id: int, rename) -> None:
+        with session(self.cfg.db_path) as conn:
+            before = {}
+            for e in edits:
+                r = conn.execute(f"SELECT id, title, album_key, {', '.join(FIELDS)} FROM tracks WHERE id = ?",
+                                 (e.track_id,)).fetchone()
+                if r:
+                    before[e.track_id] = dict(r)
+        written: list[FileEdit] = []
+        for e in edits:
+            row = before.get(e.track_id)
+            if row is None:
+                self.state["failed"].append({"path": e.path, "title": "", "reason": "This song isn't in the library any more"})
+            else:
+                try:
+                    write_tags(Path(e.path), e.changes)
+                    written.append(e)
+                except TagWriteError as x:
+                    self.state["failed"].append({"path": e.path, "title": row["title"], "reason": x.reason})
+            self.state["done"] += 1
+        if not written and not rename:
+            return
+        now = time.time()
+        with session(self.cfg.db_path) as conn:
+            conn.executemany(
+                "INSERT INTO tag_edits(user_id, at, path, field, old, new) VALUES(?, ?, ?, ?, ?, ?)",
+                [(user_id, now, e.path, k, None if before[e.track_id][k] is None else str(before[e.track_id][k]),
+                  None if v is None else str(v)) for e in written for k, v in e.changes.items()])
+            scanner.rescan_paths(conn, [Path(e.path) for e in written])
+            self._follow_albums(conn, before, written)
+            if rename:
+                self._follow_artist(conn, *rename)
+            conn.commit()
+            roots = [r.resolve() for r in self.cfg.music_dirs]
+            scanner.rebuild_albums(conn, roots, self.cfg.found_cover_dir)
+            credits.refresh(conn)
+
+    def _follow_albums(self, conn, before: dict, written: list[FileEdit]) -> None:
+        moved: dict[str, set[str]] = defaultdict(set)
+        for e in written:
+            old = before[e.track_id]["album_key"]
+            new = conn.execute("SELECT album_key FROM tracks WHERE id = ?", (e.track_id,)).fetchone()["album_key"]
+            if new != old:
+                conn.execute("UPDATE plays SET album_key = ? WHERE track_id = ?", (new, e.track_id))
+            moved[old].add(new)
+        for old, new in moved.items():
+            if len(new) != 1:
+                continue  # split up: the album stays where it was
+            [new] = new
+            if new == old or conn.execute("SELECT 1 FROM tracks WHERE album_key = ? LIMIT 1", (old,)).fetchone():
+                continue  # unchanged, or partly left behind
+            if not conn.execute("SELECT 1 FROM albums WHERE key = ?", (new,)).fetchone():
+                conn.execute("UPDATE albums SET key = ? WHERE key = ?", (new, old))  # keeps its id
+            conn.execute("UPDATE OR IGNORE stars SET ref = ? WHERE kind = 'album' AND ref = ?", (new, old))
+            conn.execute("DELETE FROM stars WHERE kind = 'album' AND ref = ?", (old,))
+            scanner.carry_cover(conn, old, new, self.cfg.found_cover_dir)
+
+    @staticmethod
+    def _follow_artist(conn, old: str, new: str) -> None:
+        was, now = fold(old), fold(new)
+        if was == now:
+            return
+        conn.execute("UPDATE OR IGNORE stars SET ref = ? WHERE kind = 'artist' AND ref = ?", (now, was))
+        conn.execute("DELETE FROM stars WHERE kind = 'artist' AND ref = ?", (was,))
+        conn.execute("DELETE FROM artist_cache WHERE key = ?", (was,))

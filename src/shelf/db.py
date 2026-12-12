@@ -390,6 +390,16 @@ CREATE TABLE IF NOT EXISTS playlist_missing (
 );
 CREATE INDEX IF NOT EXISTS playlist_missing_order ON playlist_missing(playlist_id, position);
 
+-- Every field the tag editor in Admin changed in a file, with what it was (tagedit.py).
+CREATE TABLE IF NOT EXISTS tag_edits (
+    id      INTEGER PRIMARY KEY,
+    user_id INTEGER NOT NULL,
+    at      REAL NOT NULL,
+    path    TEXT NOT NULL,
+    field   TEXT NOT NULL,
+    old     TEXT,
+    new     TEXT
+);
 -- Albums whose own cover (or lack of one) the admin chose to keep ("Use the album's own"):
 -- Library health doesn't list them while their cover is still the one kept, and Find covers
 -- leaves them alone.
