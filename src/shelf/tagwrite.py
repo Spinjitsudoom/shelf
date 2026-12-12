@@ -15,6 +15,7 @@ import shutil
 from pathlib import Path
 
 import mutagen
+import mutagen.id3
 
 from . import genres, tags
 
