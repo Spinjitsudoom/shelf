@@ -134,3 +134,11 @@ test("away: a stick held from the game doesn't scroll or count as use back in th
   r.step(pad(), 32); // let go
   assert.deepEqual(r.step(pad({ axes: [0, 0, 0, 0.9] }), 48), { actions: [{ type: "scroll", x: 0, y: 0.9 }], used: true });
 });
+
+test("A PlayStation pad is told apart by its id; anything else gets Xbox names", async () => {
+  const { padFamily } = await import("../../src/shelf/web/js/padmap.js");
+  for (const id of ["Wireless Controller (STANDARD GAMEPAD Vendor: 054c Product: 09cc)", "054c-0ce6-DualSense Wireless Controller", "DualShock 4"])
+    assert.equal(padFamily(id), "playstation", id);
+  for (const id of ["Xbox 360 Controller (XInput STANDARD GAMEPAD)", "Test pad (STANDARD GAMEPAD)", "", undefined])
+    assert.equal(padFamily(id), "xbox", String(id));
+});

@@ -105,3 +105,9 @@ export function createPadReader({ deadZone = 0.5, scrollDeadZone = 0.2, firstRep
 
   return { step };
 }
+
+/** Which buttons' names to show for a pad: "playstation" for Sony's (vendor 054c: DualShock 4,
+ *  DualSense), "xbox" for the rest. Steam Input shows a PlayStation pad as an Xbox one. */
+export function padFamily(id) {
+  return /054c|dualsense|dualshock|playstation|wireless controller/i.test(id || "") ? "playstation" : "xbox";
+}
