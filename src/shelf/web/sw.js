@@ -1,6 +1,6 @@
 // Keeps the app shell available offline and quick to open. Never caches /api (music, covers
 // and library data always come live from the server).
-const CACHE = "shelf-shell-v111";
+const CACHE = "shelf-shell-v112";
 const SHELL = ["./", "style.css", "js/main.js", "js/api.js", "js/player.js", "js/views.js", "js/util.js", "js/menu.js", "js/settings.js", "js/audio.js", "js/mixer.js", "js/connect.js", "js/lyrics.js", "js/library.js", "js/npv.js", "js/video.js", "js/likes.js", "js/transitions.js", "js/transition-editor.js", "js/server.js", "js/admin.js", "js/native.js", "js/offline.js", "js/unreachable.js", "js/sleep.js",
   "js/smart.js", "js/resume.js", "js/sharelinks.js", "js/apikeys.js", "js/whatsnew.js", "js/secure.js", "js/importer.js", "js/webhooks.js", "js/queuedrag.js", "js/requests.js", "js/podcasts.js", "js/dj.js", "js/party.js", "js/visualizer.js", "js/settingsnav.js", "js/searchdrop.js", "js/plugins.js", "js/overlay.js", "js/shelf-page.js", "js/bridge.js", "js/console.js", "js/spatial.js", "js/padmap.js", "js/gamepad.js", "js/osk.js", "js/tagedit.js",
   "js/genres.js", "js/freshness.js", "sounds/sting.m4a", "fonts/fonts.css", "fonts/archivo-latin.woff2", "fonts/caveat-latin.woff2",

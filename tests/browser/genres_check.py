@@ -160,3 +160,16 @@ def test_home_shows_because_you_like_row(shelf):
     request(server, "PUT", "/api/me/genres", token, {"picks": {"metal": 1}})
     go(b, server, "#/")
     b.wait("the row", lambda: "Because you like Metal" in (b.eval("document.querySelector('#view').innerText") or ""))
+
+
+def test_pages_inside_the_android_app_dont_ask(shelf):
+    """The native app asks itself; its web views of server pages (?embed) never do."""
+    server, b, admin = shelf
+    token = as_person(server, b, admin, "eve")
+    b.send("Page.navigate", {"url": "about:blank"}, session=b.page)
+    b.wait("a blank page", lambda: b.eval("location.href === 'about:blank' && document.readyState === 'complete'"))
+    b.send("Page.navigate", {"url": f"{server.base}/?embed#/settings"}, session=b.page)
+    b.wait("the page", lambda: b.eval("document.readyState === 'complete' && !!document.querySelector('#view .page')"))
+    b.pump(2.0)
+    assert not b.eval("!!document.querySelector('dialog.genres-first')")
+    assert picks(server, token) == ({}, False)  # still to be asked, by the app

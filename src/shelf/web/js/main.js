@@ -2276,7 +2276,8 @@ async function showApp() {
   firstRender = false;
   if (!isOffline) cameOnline().catch(() => {});
   if (!isOffline) maybeShowWhatsNew({ version: session.version, admin: !!session.user?.admin });
-  if (!isOffline) maybeAskGenres(session, api); // first sign-in: what do you like? (after What's new)
+  // First sign-in: what do you like? (after What’s new). Not in the Android app’s views of server pages: it asks itself.
+  if (!isOffline && !embedded) maybeAskGenres(session, api);
   // The server updated while this page stayed open: load its new app when nothing plays here.
   if (!isOffline && !serverWatch) {
     serverWatch = watchServerVersion({ version: session.version, playing: () => local.playing || !!video?.active });
