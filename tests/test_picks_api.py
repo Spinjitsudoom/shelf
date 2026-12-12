@@ -98,3 +98,63 @@ def test_picks_are_per_person(genre_client):
 def test_removed_genre_pick_lands_in_other(genre_client):
     data = genre_client.put("/api/me/genres", json={"picks": {"polka": -1}}).json()
     assert data["other"] == [{"genre": "polka", "name": "Polka", "pick": -1}]
+
+
+def suggest(client, ids, n=30):
+    return [t["id"] for t in client.post("/api/suggest", json={"trackIds": ids, "seed": 0, "limit": n}).json()]
+
+
+def first_non(client, got, genre_ids, k):
+    """The first `k` suggestions outside `genre_ids`."""
+    return [i for i in got if i not in genre_ids][:k]
+
+
+def test_less_genre_sinks_in_suggestions(genre_client):
+    c = genre_client
+    jazz, metal = set(songs_of(c, "Jazz")), set(songs_of(c, "Heavy Metal"))
+    c.put("/api/me/genres", json={"picks": {"country": -1}})
+    assert set(first_non(c, suggest(c, [min(jazz)]), jazz, 6)) <= metal
+
+
+def test_more_genre_rises_in_suggestions(genre_client):
+    c = genre_client
+    jazz, country = set(songs_of(c, "Jazz")), set(songs_of(c, "Country"))
+    c.put("/api/me/genres", json={"picks": {"country": 1}})
+    assert set(first_non(c, suggest(c, [min(jazz)]), jazz, 6)) <= country
+
+
+def test_autoplay_keeps_a_chosen_less_genre(genre_client):
+    c = genre_client
+    country = songs_of(c, "Country")
+    c.put("/api/me/genres", json={"picks": {"country": -1}})
+    got = [t["id"] for t in c.get(f"/api/tracks/{country[0]}/similar", params={"anchor": str(country[0]), "limit": 5}).json()]
+    assert sum(1 for i in got if i in set(country)) >= 3
+
+
+def play(client, ids, times):
+    for i in ids:
+        for _ in range(times):
+            assert client.post(f"/api/tracks/{i}/played").status_code < 300
+
+
+def test_saving_picks_remakes_todays_mixes(genre_client):
+    c = genre_client
+    metal, country = songs_of(c, "Heavy Metal"), songs_of(c, "Country")
+    play(c, [metal[0], metal[7]], 5)  # Iron and Steel, 10 plays between them
+    play(c, [country[0], country[7]], 3)  # Dusty and Prairie, 6
+    first = c.get("/api/mixes").json()[0]
+    assert "Iron" in first["description"]
+    c.put("/api/me/genres", json={"picks": {"metal": -1, "country": 1}})
+    assert "Dusty" in c.get("/api/mixes").json()[0]["description"]
+
+
+def test_blend_ignores_picks(genre_client):
+    c = genre_client
+    sam = c.post("/api/users", json={"username": "sam", "password": "sam-pass"}).json()
+    play(c, songs_of(c, "Jazz")[:6], 2)
+    with TestClient(c.app) as other:
+        login(other, "sam", "sam-pass")
+        play(other, songs_of(other, "Heavy Metal")[:6], 2)
+    before = [t["id"] for t in c.get(f"/api/blend/{sam['id']}").json()["tracks"]]
+    c.put("/api/me/genres", json={"picks": {"country": -1, "metal": 1}})
+    assert [t["id"] for t in c.get(f"/api/blend/{sam['id']}").json()["tracks"]] == before

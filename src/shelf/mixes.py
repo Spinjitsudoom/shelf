@@ -18,6 +18,7 @@ import time
 from collections import Counter, defaultdict
 from typing import Callable
 
+from . import picks
 from .videos import fold
 
 DAY = 86400
@@ -60,7 +61,11 @@ def library_stamp(count: int) -> int:
     return count // max(50, count // 50)
 
 
-def daily_mixes(tracks: list, score: dict[int, float], recommend: Recommend, seed: str) -> list[dict]:
+def daily_mixes(tracks: list, score: dict[int, float], recommend: Recommend, seed: str,
+                lean: dict[int, float] | None = None) -> list[dict]:
+    """`lean`: each song's genre lean for this person (picks.py). An artist whose songs mostly
+    lean More counts for more, mostly Less for much less; someone new with More picks gets mixes
+    of the artists in those genres."""
     by_artist: dict[str, list] = defaultdict(list)
     display: dict[str, str] = {}
     for t in tracks:
@@ -69,8 +74,13 @@ def daily_mixes(tracks: list, score: dict[int, float], recommend: Recommend, see
         display.setdefault(key, artist_of(t))
     weight = {a: sum(score.get(t["id"], 0) for t in ts) for a, ts in by_artist.items()}
     history = sum(weight.values()) >= 3
-    if not history:  # someone new: their library is the starting point
+    mult = {a: picks.artist_mult([lean.get(t["id"], 0.0) for t in ts]) for a, ts in by_artist.items()} if lean else {}
+    if not history:  # someone new: their library is the starting point (the genres they want more of)
         weight = {a: len(ts) / 100 for a, ts in by_artist.items()}
+        if any(v > 1 for v in mult.values()):
+            weight = {a: w if mult[a] > 1 else 0.0 for a, w in weight.items()}
+    elif mult:
+        weight = {a: w * mult[a] for a, w in weight.items()}
     genre = {a: Counter(fold(t["genre"]) for t in ts if t["genre"]).most_common(1) for a, ts in by_artist.items()}
     genre = {a: g[0][0] if g else "" for a, g in genre.items()}
 

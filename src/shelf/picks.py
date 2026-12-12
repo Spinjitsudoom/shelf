@@ -103,3 +103,12 @@ def picker(rows, genres_of: Callable[[object], frozenset[str]], names: dict[str,
     other = [{"genre": g, "name": names.get(g) or g.title(), "pick": v}
              for g, v in sorted(picks.items()) if v and g not in shown]
     return {"umbrellas": umbrellas, "other": other}
+
+
+def song_lean(song_genres: frozenset[str], picks: dict[str, int], chosen: frozenset[str] = frozenset()) -> float:
+    """lean_of, except that Less doesn't count against a song sharing a genre with the songs the
+    person chose (`chosen`: Autoplay's starting point): choosing it overrides the pick."""
+    lean = lean_of(song_genres, picks)
+    if lean < 0 and chosen and song_genres & chosen:
+        return 0.0
+    return lean

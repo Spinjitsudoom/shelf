@@ -138,3 +138,31 @@ def test_people_opening_mixes_at_once_share_one_making(client, monkeypatch):
     for t in ts:
         t.join()
     assert answers == [200, 200, 200] and len(made) == 1
+
+
+def test_daily_mixes_without_lean_unchanged():
+    rows = lib()
+    now = time.time()
+    score = mixes.affinity([(1, now - 3600)] * 20 + [(30, now - 7200)] * 10, set(), now)
+    plain = mixes.daily_mixes(rows, score, fake_recommend, "1:2026-300")
+    leaned = mixes.daily_mixes(rows, score, fake_recommend, "1:2026-300", lean={})
+    assert [(m["key"], m["artists"]) for m in leaned] == [(m["key"], m["artists"]) for m in plain]
+
+
+def test_less_genre_sinks_artist_in_mixes():
+    rows = lib()
+    now = time.time()
+    plays = [(1, now - 3600)] * 20 + [(30, now - 7200)] * 10 + [(15, now - 7200)] * 1  # Sabbath, Maneskin, Slipknot
+    score = mixes.affinity(plays, set(), now)
+    assert mixes.daily_mixes(rows, score, fake_recommend, "1:2026-300")[0]["artists"][0] == "Sabbath"
+    lean = {t["id"]: -3.0 for t in rows if t["genre"] == "Metal"}
+    m = mixes.daily_mixes(rows, score, fake_recommend, "1:2026-300", lean=lean)
+    assert m[0]["artists"] == ["Maneskin"]
+    assert any("Sabbath" in x["artists"] for x in m)  # played a lot: still has a mix
+
+
+def test_new_listener_more_picks_build_mixes():
+    rows = lib()
+    lean = {t["id"]: 1.5 for t in rows if t["genre"] == "Pop"}
+    m = mixes.daily_mixes(rows, {}, fake_recommend, "1:2026-300", lean=lean)
+    assert [x["artists"] for x in m] == [["Ranieri"]]

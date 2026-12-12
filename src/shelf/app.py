@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import bisect
+import functools
 import hashlib
 import json
 import os
@@ -3510,6 +3511,27 @@ def create_app(cfg: Config, start_scanner: bool = True) -> FastAPI:
             pool = [r for r in catalog.get(cfg.db_path).songs if r["id"] not in skip]
         return _recommend(mine, pool, body.seed, body.limit)
 
+    def _song_leans(rows, me_id: int) -> dict[int, float]:
+        """Each song's genre lean for this person (picks.py): only the songs that lean."""
+        mine = _my_picks(me_id)[0]
+        if not mine:
+            return {}
+        known = releases.artist_genres(cfg.db_path)
+        out = {}
+        for r in rows:
+            v = genre_picks.lean_of(genres.song_genres(r, known), mine)
+            if v:
+                out[r["id"]] = v
+        return out
+
+    def _picks_now() -> dict[str, int]:
+        """The signed-in person's genre picks; none outside a request."""
+        try:
+            me_id = uid()
+        except Exception:
+            return {}
+        return _my_picks(me_id)[0]
+
     def _turned_down(playlist_id: int | None):
         """This person's skips and removed suggestions, as penalties (see feedback.py)."""
         try:
@@ -3541,7 +3563,8 @@ def create_app(cfg: Config, start_scanner: bool = True) -> FastAPI:
 
     def _recommend(mine, pool, seed: int, limit: int, playlist_id: int | None = None, *,
                    fence: bool = False, recent_artists=(), energies: dict | None = None, energy_target: float | None = None,
-                   boost: set | frozenset = frozenset(), taken=(), anchor=(), fair=None, followed=None) -> list[dict]:
+                   boost: set | frozenset = frozenset(), taken=(), anchor=(), fair=None, followed=None,
+                   picks: bool = True) -> list[dict]:
         """Score `pool` by how well each song fits `mine`: shared artists and genres (a genre most
         of the library has counts for little), artists who started near the same time, and
         tempos and keys that sit well together. `seed` shuffles near-ties (Refresh).
@@ -3556,7 +3579,10 @@ def create_app(cfg: Config, start_scanner: bool = True) -> FastAPI:
         the ones that clearly fit, and artists in `recent_artists` score lower, more so the more
         often they're in it (up to three times). With an energy target, closer energy and
         sounding alike count for more. Autoplay's results are marked `_far` (outside the fence)
-        and `_version` so it keeps them in their places."""
+        and `_version` so it keeps them in their places.
+        `picks`: the signed-in person's genre picks lean each song up or down (picks.py), except
+        that Autoplay doesn't hold Less against the genres of the songs they chose; Blend, made
+        for two, leaves them out."""
         if not mine:
             return []
         fold = videos.fold
@@ -3591,6 +3617,7 @@ def create_app(cfg: Config, start_scanner: bool = True) -> FastAPI:
         keys = {analysis.camelot(t["musical_key"]) for t in mine} - {None}
         friendly = set().union(*(analysis.camelot_neighbours(k) for k in keys)) if keys else set()
         song_down, artist_down, banned = _turned_down(playlist_id)
+        my_picks = _picks_now() if picks else {}
         rng = random.Random(seed)
         recent: dict[str, int] = {}
         for a in recent_artists:
@@ -3654,6 +3681,8 @@ def create_app(cfg: Config, start_scanner: bool = True) -> FastAPI:
             s += 3 * max(0.0, near.get(t["id"], 0.0))
             s += 2.5 * with_them.get(t["id"], 0.0)
             s -= song_down.get(t["id"], 0.0) + artist_down.get(fold(t["album_artist_name"] or t["artist"] or ""), 0.0)
+            if my_picks:
+                s += genre_picks.song_lean(theirs, my_picks, start_genres)
             s += rng.random() * (1.6 if seed else 0.3)
             if recent:
                 s -= 1.5 * min(3, max(recent.get(fold(t["artist"]), 0), recent.get(fold(t["album_artist_name"] or ""), 0)))
@@ -3873,7 +3902,7 @@ def create_app(cfg: Config, start_scanner: bool = True) -> FastAPI:
                 liked = {r[0] for r in conn.execute("SELECT track_id FROM likes WHERE user_id = ?", (user_id,))}
                 return mixes.affinity(plays, liked, now)
             mine, theirs = taste(me_user.id), taste(other_id)
-        result = mixes.blend(rows, mine, theirs, _recommend, f"{min(me_user.id, other_id)}:{max(me_user.id, other_id)}:{mixes.day_seed(0, now)}")
+        result = mixes.blend(rows, mine, theirs, functools.partial(_recommend, picks=False), f"{min(me_user.id, other_id)}:{max(me_user.id, other_id)}:{mixes.day_seed(0, now)}")
         tracks = [(t if isinstance(t, dict) else track_json(t)) | {"blendFor": who} for t, who in result["tracks"]]
         names = sorted([me_user.username, other["username"]], key=str.casefold)
         return {"key": f"blend-{other_id}", "kind": "blend", "name": f"{names[0]} + {names[1]}", "with": other["username"],
@@ -3913,7 +3942,8 @@ def create_app(cfg: Config, start_scanner: bool = True) -> FastAPI:
         with db() as conn:
             mine = conn.execute("SELECT (SELECT COUNT(*) FROM likes WHERE user_id = ?), (SELECT COUNT(*) FROM feedback WHERE user_id = ? AND kind != 'skip')",
                                 (me_id, me_id)).fetchone()
-        key = (me_id, mixes.day_seed(me_id, now), mixes.week_seed(me_id, now), mixes.library_stamp(count), measured, tuple(mine))
+        key = (me_id, mixes.day_seed(me_id, now), mixes.week_seed(me_id, now), mixes.library_stamp(count), measured, tuple(mine),
+               _my_picks(me_id)[1])  # new genre picks: new mixes
         with mix_lock:
             got = _mix_cache.get(key)
             making = mix_making.setdefault(me_id, threading.Lock())
@@ -3966,7 +3996,7 @@ def create_app(cfg: Config, start_scanner: bool = True) -> FastAPI:
         score = mixes.affinity(plays, liked, now)
         by_id = {r["id"]: r for r in rows}
         out: dict[str, dict] = {}
-        for m in mixes.daily_mixes(rows, score, _recommend, mixes.day_seed(me_id, now)):
+        for m in mixes.daily_mixes(rows, score, _recommend, mixes.day_seed(me_id, now), lean=_song_leans(rows, me_id)):
             tracks = mixes.finish_daily(m, track_json)
             out[m["key"]] = {"key": m["key"], "kind": "daily", "name": m["name"], "description": m["description"],
                              "color": m["color"], "tracks": tracks, "covers": _covers_of(tracks, m["artists"])}

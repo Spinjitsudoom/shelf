@@ -51,3 +51,11 @@ def test_picker_lists_umbrellas_with_enough_songs():
     assert metal["name"] == "Metal" and metal["songs"] == 35 and metal["pick"] == 0
     assert [(n["genre"], n["name"], n["songs"], n["pick"]) for n in metal["narrower"]] == [("thrash metal", "Thrash Metal", 6, 1)]
     assert out["other"] == [{"genre": "polka", "name": "Polka", "pick": -1}]
+
+
+def test_chosen_genres_are_spared_less():
+    p = {"country": -1, "metal": 1}
+    assert picks.song_lean(frozenset({"country"}), p, chosen=frozenset({"country"})) == 0.0
+    assert picks.song_lean(frozenset({"country"}), p, chosen=frozenset({"jazz"})) == -3.0
+    assert picks.song_lean(frozenset({"metal"}), p, chosen=frozenset({"metal"})) == 1.5  # More still counts
+    assert picks.song_lean(frozenset({"country"}), p) == -3.0
