@@ -417,6 +417,25 @@ Home has a **Made for you** row, worked out for each person from what they play 
   Autoplay carries on.
 - **Save as playlist** keeps a mix (to edit it, or download it).
 
+### Your genres
+
+Tell Shelf which genres you want **more** or **less** of: tap a genre once for More, again for
+Less, again for neither. Shelf offers the broad genres your library has once, the first time
+you sign in (Skip is fine), and **Settings → Your genres** changes them any time; there each
+broad genre opens to the narrower ones on your shelf ("Metal" to "Thrash Metal", "Doom Metal").
+
+- **More** plays a genre more in your Shelf Mixes, Discover, radio and Autoplay, and adds a
+  **Because you like …** row to Home (up to three a day). Someone new with no plays gets their
+  first mixes from the genres they asked for.
+- **Less** plays it less: Mixes and Autoplay rarely reach for it, and it drops out of Home's
+  suggestions. It's never a block: music you choose yourself always plays, and Autoplay after a
+  song you picked from that genre stays with it.
+- What you play still counts most: picks steer, they don't take over. They're your own, and a
+  Blend with someone else doesn't use them. Browsing, search and your history aren't affected.
+
+Genres come from the songs' genre tags and the artists' genres on MusicBrainz, so a library
+with few genre tags has few to pick from.
+
 ### Smart playlists
 
 **Playlists → Smart playlist** makes a playlist that picks its own songs by rules, and keeps

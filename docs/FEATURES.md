@@ -283,6 +283,27 @@ Redmi 9.
   (its Admin is the web page). Tests `tests/test_tagwrite.py`, `test_tagedit.py`,
   `test_tagedit_api.py`, `tests/browser/tags_check.py`. Tried on a copy of a real FLAC and a
   made MP3 with cover, lyrics, comment and TXXX frames: only the asked fields changed.
+- **2.1.6 (unreleased): genre picks.** Owner (2026-12-12): people pick genres for better
+  recommendations; picks steer Home, Mixes and Autoplay; Less means "play it less", not "never";
+  built as a lean on every song (not "picks count as plays"). Spec
+  `docs/superpowers/specs/2026-12-12-genre-picks-design.md`, plan
+  `docs/superpowers/plans/2026-12-12-genre-picks.md`. `picks.py`: `UMBRELLAS` (22 broad genres,
+  shown at ≥20 songs; narrower ones ≥5 songs, up to 24), `matches` (whole words after
+  `genres.norm`), `lean_of` (most specific pick wins, equal ones that disagree cancel; More
+  +1.5, Less −3.0), `song_lean` (Autoplay: no Less on the chosen songs' genres), `artist_mult`
+  (Mixes: ×1.5 / ×0.3), `picker`. Table `genre_picks(user_id, genre, lean, at)`,
+  `users.genres_asked`; `/api/me/genres` (GET, PUT replaces all, 300 max), `POST
+  /api/me/genres/asked`; `genresAsked` in the session's user. `_recommend(picks=True)` adds the
+  lean (Blend passes `picks=False`); `mixes.daily_mixes(lean=)`; mixes and Home's row caches are
+  keyed by the picks' stamp, so a change shows at once. Home: `genre:<g>` rows "Because you like
+  <Name>" (`home.genre_seeds`, at most 3 a day, `GENRE_ROW_MIN` 4 albums, base 44 under "More
+  like"), Rediscover leaves out albums mostly Less, "More like" seeds skip Less artists outside
+  your top two. Web `genres.js` (first-run dialog after What's new, Settings group "Your
+  genres", saves 600 ms after a tap). Android `ui/settings/GenresScreen.kt` (`GenresFirstRun`
+  from AppNav, `GenresSettings` in Settings; `User.genresAsked` defaults true so an older server
+  never asks); Home rows need nothing new. Tests `tests/test_picks.py`, `test_picks_api.py`,
+  `test_mixes.py`, `test_home_taste.py`, `tests/js/genres.test.mjs`,
+  `tests/browser/genres_check.py`, Android `GenresTest`.
 - **2.1.6 (unreleased): the controller leaves Shelf alone while another window has the focus.**
   Owner (2026-12-12): playing a game with Shelf open, the pad kept working Shelf too (the desktop
   player runs with `backgroundThrottling: false`, and a browser tab still on screen keeps its rAF).
