@@ -261,6 +261,28 @@ Redmi 9.
   nothing on a page change) shows it, and 3 s still hides it again (`CURSOR_IDLE_MS`,
   console.js). Off out of console mode. Web and desktop only (no console layout on Android).
   `tests/browser/console_check.py::test_pointer_hidden_in_console`.
+- **2.1.6 (unreleased): edit tags in Admin.** Owner (2026-12-12): tags come from ArtiSync, but
+  quick fixes from Shelf; edits go into the files; admin tools stay in Admin (no entries in album
+  pages or song menus). Spec `docs/superpowers/specs/2026-12-12-tag-editor-design.md`, plan
+  `docs/superpowers/plans/2026-12-12-tag-editor.md`. `tagwrite.py` `write_tags(path, changes)`:
+  copy to `.<stem>.shelf-edit<ext>` (dot name: the scanner skips it), write only the changed
+  fields with mutagen (ID3 keeps v2.3/v2.4, track/disc totals kept, Vorbis album-artist aliases
+  dropped), read back (`tags._read_mutagen`) and check, `os.replace`; `TagWriteError.reason` for
+  the admin ("In use: try again in a moment" on Windows' refusal, can't write in this folder,
+  drive full, can't tag this kind of file). `tagedit.py`: `album_edits`, `rename_edits` (shared
+  credits via `credits.replace_name`; writes the album artist into songs whose album artist came
+  from the artist folder), `rename_preview`, `TagJob` (one at a time, holds `ScanManager.hold()`,
+  then `scanner.rescan_paths` keeping ids and measurements, album re-key keeping the album's id:
+  plays, album stars, `carry_cover`; renamed artist's follows move; `credits.refresh`), table
+  `tag_edits` (who, when, file, field, old, new). API `/api/admin/tags/{search,artists,artist,
+  album/{id},genres,rename,job}`. Web `tagedit.js`: Admin group Edit tags (`mountTagSearch`),
+  `#/admin/tags/artists` (filter, A–Z, drawn 200 at a time), `#/admin/tags/artist/<name>`
+  (Rename with a count and a merge note), `#/admin/tags/album/<id>?song=` (album fields, song
+  table, genre suggestions, "Save N songs", failures listed); main.js asks before leaving a page
+  with unsaved changes (`leaveGuard`); `#/admin?g=<group>` opens Admin at a group. Android: none
+  (its Admin is the web page). Tests `tests/test_tagwrite.py`, `test_tagedit.py`,
+  `test_tagedit_api.py`, `tests/browser/tags_check.py`. Tried on a copy of a real FLAC and a
+  made MP3 with cover, lyrics, comment and TXXX frames: only the asked fields changed.
 - **2.1.6 (unreleased): the controller leaves Shelf alone while another window has the focus.**
   Owner (2026-12-12): playing a game with Shelf open, the pad kept working Shelf too (the desktop
   player runs with `backgroundThrottling: false`, and a browser tab still on screen keeps its rAF).

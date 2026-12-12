@@ -574,6 +574,21 @@ MusicBrainz asks). **Choose cover** on an album shows what MusicBrainz has, to p
 Found covers are kept in Shelf's data folder (`found-covers/`), never written into your music
 folders, and win over the album's own art from then on; **Use the album's own** goes back.
 
+## Edit tags
+
+**Admin → Edit tags** fixes a song's or an album's details without leaving Shelf: search for a
+song or album, or **Browse all artists** (every artist on the server, A to Z). An album's page
+edits its album, album artist, year and genre (written into every song on it) and each song's
+number, title, artist, disc and genre, saved in one go. An artist's page renames them on every
+song that credits them; renaming to a name that's already there joins the two.
+
+The changes are written into the music files, so other players and taggers see them too. Shelf
+writes a copy next to the file, reads it back to check it, and only then puts it in the file's
+place: a file it can't write (in use, read-only, a kind of file it can't tag) is left exactly as
+it was and listed. Only the fields you changed are touched; covers, ReplayGain, lyrics and
+everything else in the file stay. Likes, plays, playlists, Favourites and found covers stay with
+the songs and albums, and Shelf keeps a record of every change with what it was.
+
 ## Music folders
 
 Add, change or remove music folders in **Admin > Library**. A folder picker lists the
