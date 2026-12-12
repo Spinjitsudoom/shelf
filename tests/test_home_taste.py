@@ -116,3 +116,23 @@ def test_seed_artists_skip_less_unless_top_two():
 def test_genre_rows_sit_below_more_like():
     assert home.order(["like:A", "genre:metal", "recent"], {}, False) == ["like:A", "genre:metal", "recent"]
     assert home.kind("genre:hip hop") == "genre"
+
+
+def test_less_counts_for_each_artist_of_a_shared_credit():
+    import sqlite3
+    from shelf import credits
+    conn = sqlite3.connect(":memory:")
+    conn.row_factory = sqlite3.Row
+    conn.execute("CREATE TABLE tracks (artist TEXT)")
+    conn.execute("CREATE TABLE albums (artist TEXT, track_count INTEGER)")
+    for c in ["Iron", "Steel", "Iron & Steel"]:
+        conn.execute("INSERT INTO tracks VALUES (?)", (c,))
+        conn.execute("INSERT INTO albums VALUES (?, 1)", (c,))
+    credits.refresh(conn)
+    tracks = [track(1, "Iron", album_id=1), *(track(i, "Iron & Steel", album_id=2) for i in (2, 3, 4)),
+              *(track(i, "Steel", album_id=3) for i in (5, 6, 7))]
+    artists, albums = home.leaning_less(tracks, {2: -3.0, 3: -3.0, 4: -3.0})
+    assert "iron" in artists  # 3 of Iron's 4 songs lean Less, all of them shared with Steel
+    assert "steel" not in artists  # 3 of 6: Steel's own three don't lean
+    assert albums == {2}
+    assert home.leaning_less(tracks, {}) == (set(), set())

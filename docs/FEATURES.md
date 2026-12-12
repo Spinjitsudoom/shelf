@@ -303,7 +303,11 @@ Redmi 9.
   from AppNav, `GenresSettings` in Settings; `User.genresAsked` defaults true so an older server
   never asks); Home rows need nothing new. Tests `tests/test_picks.py`, `test_picks_api.py`,
   `test_mixes.py`, `test_home_taste.py`, `tests/js/genres.test.mjs`,
-  `tests/browser/genres_check.py`, Android `GenresTest`.
+  `tests/browser/genres_check.py`, Android `GenresTest`. Follow-ups: a library with no broad
+  genre to offer reports `genresAsked` true (`_genres_to_pick`, once per library state) so the
+  apps don't ask the server at every start; a Less artist counts for each name of a shared credit
+  (`home.leaning_less`); genre names at most 100 characters; the first-run picker checked with a
+  controller (A on a genre, D-pad to the next and to Done).
 - **2.1.6 (unreleased): the controller leaves Shelf alone while another window has the focus.**
   Owner (2026-12-12): playing a game with Shelf open, the pad kept working Shelf too (the desktop
   player runs with `backgroundThrottling: false`, and a browser tab still on screen keeps its rAF).

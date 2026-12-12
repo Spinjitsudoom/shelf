@@ -172,3 +172,14 @@ def test_home_has_because_you_like_rows(genre_client, monkeypatch):
     country_albums = {f"{a} Album" for a in GENRES["Country"]}
     for _ in range(5):  # Rediscover is random: never a Country album
         assert not country_albums & {a["title"] for a in c.get("/api/home").json()["rediscover"]}
+
+
+def test_genre_names_have_a_length_limit(genre_client):
+    assert genre_client.put("/api/me/genres", json={"picks": {"x" * 101: 1}}).status_code == 422
+
+
+def test_nothing_to_pick_counts_as_asked(client):
+    """A library without genres: the apps have nothing to offer, so they're told not to ask."""
+    login(client)
+    assert client.get("/api/session").json()["user"]["genresAsked"] is True
+    assert client.get("/api/me/genres").json()["asked"] is False  # still offered once genres come

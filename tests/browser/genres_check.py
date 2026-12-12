@@ -23,6 +23,7 @@ import pytest
 from mutagen.easyid3 import EasyID3
 
 from harness import CHROMIUM, Browser, Server
+from console_check import PAD_STUB
 
 pytestmark = pytest.mark.skipif(CHROMIUM is None, reason="chromium-browser isn't installed")
 
@@ -74,6 +75,7 @@ def shelf():
         request(server, "POST", "/api/me/genres/asked", admin)  # the admin's own first run isn't under test
         browser = b = Browser(root / "chromium")
         b.send("Page.addScriptToEvaluateOnNewDocument", {"source": ERRORS}, session=b.page)
+        b.send("Page.addScriptToEvaluateOnNewDocument", {"source": PAD_STUB}, session=b.page)  # a stand-in controller
         b.send("Emulation.setDeviceMetricsOverride", {"width": 1280, "height": 800, "deviceScaleFactor": 1, "mobile": False},
                session=b.page)
         yield server, b, admin
@@ -173,3 +175,28 @@ def test_pages_inside_the_android_app_dont_ask(shelf):
     b.pump(2.0)
     assert not b.eval("!!document.querySelector('dialog.genres-first')")
     assert picks(server, token) == ({}, False)  # still to be asked, by the app
+
+
+def test_first_run_with_a_controller(shelf):
+    """The picker works with a pad: A on the focused genre, the D-pad to the next and to Done."""
+    from console_check import A, DOWN, RIGHT, tap
+    server, b, admin = shelf
+    token = as_person(server, b, admin, "fay")
+    go(b, server, "#/")
+    b.wait("the picker", lambda: b.eval("!!document.querySelector('dialog[open].genres-first')"))
+    assert b.eval("document.activeElement?.classList.contains('genre-chip')")
+    first = b.eval("document.activeElement.dataset.genre")
+    tap(b, A)
+    b.wait("More", lambda: b.eval(f"{chip(first)}.dataset.pick === '1'"))
+    tap(b, RIGHT)
+    second = b.eval("document.activeElement.dataset.genre")
+    assert second and second != first
+    tap(b, A)
+    tap(b, A)  # Less
+    tap(b, DOWN)
+    b.wait("on the buttons", lambda: b.eval("!!document.activeElement?.closest('.dialog-actions')"))
+    if b.eval("document.activeElement.value") != "ok":
+        tap(b, RIGHT)
+    assert b.eval("document.activeElement.value") == "ok"
+    tap(b, A)
+    b.wait("saved", lambda: picks(server, token) == ({first: 1, second: -1}, True))

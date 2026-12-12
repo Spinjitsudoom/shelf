@@ -24,8 +24,8 @@ from pathlib import Path
 from fastapi import FastAPI, HTTPException, Query, Request, Response, WebSocket
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, StreamingResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
-from pydantic import BaseModel, Field
-from typing import Literal
+from pydantic import BaseModel, Field, StringConstraints
+from typing import Annotated, Literal
 
 from . import procs
 from .compress import Compress
@@ -583,7 +583,7 @@ class MeBody(BaseModel):
 
 
 class GenrePicksBody(BaseModel):
-    picks: dict[str, int]  # genre: 1 (More), -1 (Less), 0 (neither)
+    picks: dict[Annotated[str, StringConstraints(max_length=100)], int]  # genre: 1 (More), -1 (Less), 0 (neither)
 
 
 class PasswordBody(BaseModel):
@@ -827,7 +827,8 @@ def create_app(cfg: Config, start_scanner: bool = True) -> FastAPI:
                               "lastfm": (r["lastfm_user"] or "Last.fm") if r and r["lastfm_session"] else None,
                               "lastfmAvailable": lastfm.keys(cfg.db_path) is not None,
                               "subsonic": bool(r and r["subsonic_secret"]),
-                              "genresAsked": bool(r and r["genres_asked"]),
+                              # Nothing to pick from (no genres in the library): the apps don't ask.
+                              "genresAsked": bool(r and r["genres_asked"]) or not _genres_to_pick(),
                               "shareLinks": _sharing_on()}
 
     @app.get("/api/session")
@@ -874,6 +875,18 @@ def create_app(cfg: Config, start_scanner: bool = True) -> FastAPI:
         return _me_json(user)
 
     # ---------- genre picks (picks.py) ----------
+
+    _offered: dict = {"key": None, "value": False}
+
+    def _genres_to_pick() -> bool:
+        """Whether the library has any broad genre to offer (worked out again when the library or
+        MusicBrainz's artist genres change)."""
+        snap, known = catalog.get(cfg.db_path), releases.artist_genres(cfg.db_path)
+        key = (id(snap), id(known), len(known))
+        if _offered["key"] != key:
+            value = bool(genre_picks.picker(snap.songs, lambda r: genres.song_genres(r, known), {}, {})["umbrellas"])
+            _offered.update(key=key, value=value, ref=(snap, known))  # ref: keeps the ids from being reused
+        return _offered["value"]
 
     def _my_picks(me_id: int) -> tuple[dict[str, int], tuple]:
         """Someone's genre picks, and a stamp that changes whenever they do (for caches)."""
@@ -2712,17 +2725,7 @@ def create_app(cfg: Config, start_scanner: bool = True) -> FastAPI:
         # Genre picks (picks.py): artists and albums whose songs mostly lean Less.
         picked, pstamp = _my_picks(me_id)
         leans = _song_leans(tracks, me_id) if picked else {}
-        less_artists: set[str] = set()
-        less_albums: set[int] = set()
-        if leans:
-            per_artist: dict[str, list[float]] = {}
-            per_album: dict[int, list[float]] = {}
-            for t in tracks:
-                v = leans.get(t["id"], 0.0)
-                per_artist.setdefault(videos.fold(mixes.artist_of(t)), []).append(v)
-                per_album.setdefault(t["album_id"], []).append(v)
-            less_artists = {a for a, vs in per_artist.items() if genre_picks.artist_mult(vs) < 1}
-            less_albums = {a for a, vs in per_album.items() if genre_picks.artist_mult(vs) < 1}
+        less_artists, less_albums = home_rows.leaning_less(tracks, leans)
 
         likes_rows = []
         genre_rows = []

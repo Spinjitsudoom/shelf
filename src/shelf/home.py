@@ -21,7 +21,7 @@ from __future__ import annotations
 import random
 from collections import defaultdict
 
-from . import credits, mixes
+from . import credits, mixes, picks
 from .videos import fold
 
 DAY = 86400
@@ -76,6 +76,22 @@ def seed_artists(taste: dict[str, tuple[str, float]], seed: str, n: int = LIKE_R
         return [name for name, _ in top]
     picked = random.Random(seed).sample(top, n)
     return [name for name, _ in sorted(picked, key=lambda v: -v[1])]
+
+
+def leaning_less(tracks: list, leans: dict[int, float]) -> tuple[set[str], set[int]]:
+    """The artists (folded; each of a shared credit) and albums whose songs mostly lean Less
+    (picks.artist_mult), from each song's genre lean."""
+    if not leans:
+        return set(), set()
+    per_artist: dict[str, list[float]] = defaultdict(list)
+    per_album: dict[int, list[float]] = defaultdict(list)
+    for t in tracks:
+        v = leans.get(t["id"], 0.0)
+        for name in credits.names(mixes.artist_of(t)):
+            per_artist[fold(name)].append(v)
+        per_album[t["album_id"]].append(v)
+    less = lambda vs: picks.artist_mult(vs) < 1
+    return {a for a, vs in per_artist.items() if less(vs)}, {a for a, vs in per_album.items() if less(vs)}
 
 
 def genre_seeds(picks: dict[str, int], seed: str, n: int = GENRE_ROWS) -> list[str]:
