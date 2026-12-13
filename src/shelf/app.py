@@ -33,6 +33,7 @@ from .pauses import Pauses
 from .shell import Shell
 from . import shell as shell_files
 from . import tagedit
+from . import mbfill, mbtags
 from . import picks as genre_picks
 from . import words as word_index
 from . import albumcover, analysis, autoplay, background, catalog, dirsize, fuzzy, searchrank, backups, coverfix, covers, health, smart, subsonic, credits, feedback, genres, lastfm, updates, dj, folders, local_llm, loudness, fingerprint, follows, home as home_rows, lossy, lyrics, imports, missing, webhooks, mixes, moods, party, peaks, playlist_maker, podcasts, releases, requests as wishlist, resume, ripper, secure, shares, scrobble, sound, stats, together, transcode, uploads, videos, watch
@@ -1298,6 +1299,37 @@ def create_app(cfg: Config, start_scanner: bool = True) -> FastAPI:
             return _stage_cover(albumcover.prepare(data))
         except ValueError:
             raise HTTPException(502, "That cover isn’t a picture Shelf can read")
+
+    _PAGE_KEYS = {v: k for k, v in _TAG_KEYS.items()}
+
+    @app.get("/api/admin/tags/album/{album_id}/musicbrainz")
+    def tag_album_musicbrainz(album_id: int, release: str | None = Query(None, max_length=36)):
+        """The album's details from MusicBrainz, for the tag editor's buttons: from the release
+        picked (`release`, remembered), the one its songs name, one picked before or one found
+        sure; else the releases to choose from."""
+        admin_only()
+        a = _album_row(album_id)
+        if release is not None and not re.fullmatch(r"[0-9a-f-]{36}", release):
+            raise HTTPException(400, "Pick one of the releases")
+        with db() as conn:
+            songs = mbfill.album_songs(conn, a["key"])
+            known = mbfill.known_genres(conn)
+            rid = release or mbfill.tagged_release(a) or mbfill.remembered(conn, a["key"])
+        try:
+            found = mbtags.fetch(rid) if rid else mbtags.find_sure(a["title"], a["artist"], songs)
+            if found is None:
+                return {"choices": mbtags.search(a["title"], a["artist"])}
+            album, per_song = mbfill.details(cfg.db_path, found, songs, known)
+        except releases.Busy:
+            raise HTTPException(503, "MusicBrainz is busy: try again in a minute")
+        except (OSError, ValueError, KeyError):
+            raise HTTPException(502, "Couldn’t reach MusicBrainz")
+        with db() as conn:
+            mbfill.remember(conn, a["key"], found["id"], picked=release is not None)
+            conn.commit()
+        page = lambda d: {_PAGE_KEYS[k]: v for k, v in d.items()}  # noqa: E731
+        return {"release": {k: found[k] for k in ("id", "title", "artist", "year")}, "album": page(album),
+                "songs": {str(sid): page(v) for sid, v in per_song.items()}}
 
     @app.get("/api/admin/tags/cover/{token}")
     def tag_cover_staged(token: str):

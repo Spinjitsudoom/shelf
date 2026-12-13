@@ -432,6 +432,17 @@ CREATE TABLE IF NOT EXISTS cover_revs (
     rev INTEGER NOT NULL
 );
 
+-- Albums looked up on MusicBrainz (mbfill.py): the release they are (picked on the tag editor's
+-- page, or found sure), and the signature of their songs when last looked at, so the pass after
+-- scans asks again only about albums that changed.
+CREATE TABLE IF NOT EXISTS mb_albums (
+    album_key  TEXT PRIMARY KEY,
+    release_id TEXT,
+    picked     INTEGER NOT NULL DEFAULT 0,
+    sig        TEXT,
+    checked_at REAL
+);
+
 CREATE TABLE IF NOT EXISTS meta (
     key   TEXT PRIMARY KEY,
     value TEXT
