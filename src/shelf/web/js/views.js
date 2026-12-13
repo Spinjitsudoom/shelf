@@ -16,6 +16,7 @@ import { EQ_BANDS, EQ_PRESETS, IS_IOS, QUALITY_LABELS, qualityDetail, settings }
 import {
   applyAlbumColor, caseHtml, coverUrl, drawTicket, esc, fallbackColor, fmtAdded, fmtLength, fmtListening, fmtTime, keyBadge, playlistCover, plural, quality, store, toast,
 } from "./util.js";
+import { LIBRARY_TILES, genreHref, sliceLabel, tileColor } from "./tiles.js";
 
 export const ctx = { tracks: [], context: null };
 /** What's switched on for this server (set at sign-in): the DJ is experimental. */
@@ -1023,7 +1024,7 @@ export async function searchView(el, query, player) {
   });
 
   // Nothing typed: what you picked from search lately, and things to browse.
-  let mixes = null;
+  let tiles = null;
   async function drawEmpty() {
     chips.innerHTML = "";
     online.innerHTML = "";
@@ -1032,28 +1033,16 @@ export async function searchView(el, query, player) {
     const recent = store.get(RECENT_KEY, []).map(recentItem).filter(Boolean);
     const draw = () => {
       if (input.value.trim()) return;
-      const tiles = [
-        ...(mixes ?? []).map((m) => ({ href: `#/mix/${m.key}`, title: m.name, color: m.color, covers: m.covers })),
-        { href: "#/albums?sort=added", title: "Recently added", color: "#1e6f5c", icon: "i-albums" },
-        { href: "#/artists", title: "Artists", color: "#8c3b9c", icon: "i-artists" },
-        { href: "#/podcasts", title: "Podcasts", color: "#c2410c", icon: "i-podcast" },
-        { href: "#/releases", title: "Not on your shelf", color: "#2a5db0", icon: "i-disc" },
-        { href: "#/people", title: "Friend activity", color: "#b4235a", icon: "i-people" },
-      ];
       results.innerHTML = `
         ${recent.length ? `<section class="row-section">
           <div class="row-head"><h2 class="section-title">Recent searches</h2><button class="see-all" type="button" data-clear-recent>Clear</button></div>
           <div class="row-shelf">${recent.map((it) => itemCard(it, { recent: true })).join("")}</div>
         </section>` : ""}
-        <h2 class="section-title">Browse all</h2>
-        <div class="browse-grid">${tiles.map((t) => `
-          <a class="browse-tile" href="${esc(t.href)}" style="--tile:${esc(t.color && /^#[0-9a-f]{6}$/i.test(t.color) ? t.color : fallbackColor(t.title))}">
-            <span class="browse-name">${esc(t.title)}</span>
-            ${t.covers?.[0] ? `<img src="${coverUrl(t.covers[0].albumId, t.covers[0].cover, 160)}" alt="" loading="lazy">` : t.icon ? `<svg aria-hidden="true"><use href="#${t.icon}"/></svg>` : ""}
-          </a>`).join("")}</div>`;
+        <h2 class="section-title browse-all-title">Browse all</h2>
+        ${browseSections(tiles)}`;
     };
     draw();
-    if (!mixes) { mixes = await api.mixes().catch(() => []); draw(); }
+    if (!tiles) { tiles = await api.browse().catch(() => ({})); draw(); }
   }
 
   function draw(r, q) {
@@ -1667,6 +1656,108 @@ export async function mixView(el, route) {
       </div>
     </div>`;
   applyAlbumColor(el, /^#[0-9a-f]{6}$/i.test(m.color) ? m.color : null);
+}
+
+// ---------- Browse all, Made for you, and the genre and decade pages (browse.py) ----------
+
+const tileArt = (cover, icon) => cover?.cover
+  ? `<img src="${coverUrl(cover.albumId, cover.cover, 160)}" alt="" loading="lazy" decoding="async">`
+  : icon ? `<svg aria-hidden="true"><use href="#${icon}"/></svg>` : "";
+
+function browseTile({ href, title, color, cover, icon }) {
+  return `<a class="browse-tile" href="${esc(href)}" style="--tile:${tileColor(color, title)}">
+    <span class="browse-name">${esc(title)}</span>${tileArt(cover, icon)}</a>`;
+}
+
+const tileGrid = (tiles) => `<div class="browse-grid">${tiles.map(browseTile).join("")}</div>`;
+
+/** Your library, Genres and Decades (Browse all, and under the search box). */
+function browseSections(data) {
+  const lib = data?.library ?? {};
+  const library = LIBRARY_TILES.map((t) => ({ ...t, cover: lib[t.cover]?.cover, color: t.color }));
+  const genres = (data?.genres ?? []).map((g) => ({ href: genreHref(g.genre), title: g.name, color: g.color, cover: g.cover }));
+  const decades = (data?.decades ?? []).map((d) => ({ href: genreHref(null, d.decade), title: d.name, color: d.color, cover: d.cover }));
+  return `
+    <section class="browse-section"><h2 class="section-title">Your library</h2>${tileGrid(library)}</section>
+    ${genres.length ? `<section class="browse-section"><h2 class="section-title">Genres</h2>${tileGrid(genres)}</section>` : ""}
+    ${decades.length ? `<section class="browse-section"><h2 class="section-title">Decades</h2>${tileGrid(decades)}</section>` : ""}`;
+}
+
+export async function browseView(el) {
+  const stale = drawTicket();
+  setTracks([], null);
+  const data = await api.browse().catch(() => null);
+  if (stale()) return;
+  el.innerHTML = `<div class="page browse-page"><header class="page-head"><h1 class="page-title">Browse all</h1></header>${browseSections(data)}</div>`;
+}
+
+export async function madeView(el) {
+  const stale = drawTicket();
+  setTracks([], null);
+  const list = await api.mixes();
+  if (stale()) return;
+  el.innerHTML = `<div class="page made-page"><header class="page-head"><h1 class="page-title">Made for you</h1></header>
+    ${list.length ? `<div class="shelf">${list.map(mixCard).join("")}</div>`
+      : `<div class="empty"><strong>Nothing made for you yet</strong>Play some music and your mixes turn up here.</div>`}</div>`;
+}
+
+/** One row of cards; Show all opens the rest in place. */
+const expandRow = (title, cards, id) => cards.length ? `
+  <section class="row-section" data-row="${id}">
+    <div class="row-head"><h2 class="section-title">${title}</h2>${cards.length > 6 ? `<button class="see-all" type="button" data-expand="${id}" aria-expanded="false">Show all</button>` : ""}</div>
+    <div class="row-shelf">${cards.join("")}</div>
+  </section>` : "";
+
+export async function genreView(el, route, player) {
+  const stale = drawTicket();
+  const p = await api.browsePage(route.genre, route.decade);
+  if (stale()) return;
+  const href = genreHref(p.genre, p.decade);
+  const words = sliceLabel(p);
+  const context = { label: p.title, href };
+  setTracks(p.tracks, context);
+  const color = tileColor(p.color, p.title);
+  const slices = p.slices.map((s) => ({ href: genreHref(s.genre, s.decade), title: s.name, color: s.color, cover: s.cover }));
+  const near = p.near.map((g) => ({ href: genreHref(g.genre), title: g.name, color: g.color, cover: g.cover }));
+  el.innerHTML = `
+    <div class="genre-page" style="--tile:${color}">
+      <section class="genre-hero">
+        <a class="back-link" href="#/browse" data-action="back"><svg><use href="#i-back"/></svg>Back</a>
+        <p class="hero-kind">${p.kind}</p>
+        <h1 class="genre-title">${esc(p.title)}</h1>
+        <p class="genre-facts">${plural(p.songs, "song")} on your shelf</p>
+        <div class="album-actions">
+          ${p.mixes.length ? `<button class="btn btn-primary" type="button" data-action="play-mix" data-key="${esc(p.mixes[0].key)}"><svg><use href="#i-play"/></svg>Play</button>` : ""}
+          <button class="btn genre-shuffle" type="button" data-genre-shuffle><svg><use href="#i-shuffle"/></svg>Shuffle</button>
+        </div>
+        ${p.cover ? `<img class="genre-hero-cover" src="${coverUrl(p.cover.albumId, p.cover.cover, 320)}" alt="" decoding="async">` : ""}
+      </section>
+      <div class="page genre-body">
+        ${p.mixes.length ? `<section class="row-section"><div class="row-head"><h2 class="section-title">Mixes from your ${esc(words)}</h2></div>
+          <div class="row-shelf">${p.mixes.map(mixCard).join("")}</div></section>` : ""}
+        ${expandRow(`Top ${esc(words)} artists`, p.artists.map((a) => itemCard(searchItem("artist", a))), "artists")}
+        ${expandRow(`${esc(p.title)} albums`, p.albums.map((a) => albumCard(a)), "albums")}
+        ${p.tracks.length ? `<section class="row-section genre-songs"><div class="row-head"><h2 class="section-title">Top ${esc(words)} songs</h2></div>
+          <div>${p.tracks.map((t, i) => trackRow(t, i, { withArt: true })).join("")}</div></section>` : ""}
+        ${slices.length ? `<section class="browse-section"><h2 class="section-title">${esc(p.title)} by ${p.genre ? "decade" : "genre"}</h2>${tileGrid(slices)}</section>` : ""}
+        ${near.length ? `<section class="browse-section"><h2 class="section-title">Near ${esc(words)}</h2>${tileGrid(near)}</section>` : ""}
+      </div>
+    </div>`;
+  const page = el.querySelector(".genre-page");
+  page.addEventListener("click", (e) => {
+    if (e.target.closest("[data-genre-shuffle]")) {
+      player.playList(p.shuffle, 0, { shuffle: true, context });
+      return;
+    }
+    const more = e.target.closest("[data-expand]");
+    if (more) {
+      const row = page.querySelector(`[data-row="${more.dataset.expand}"] .row-shelf, [data-row="${more.dataset.expand}"] .shelf`);
+      const open = row.classList.toggle("shelf");
+      row.classList.toggle("row-shelf", !open);
+      more.setAttribute("aria-expanded", String(open));
+      more.textContent = open ? "Show less" : "Show all";
+    }
+  });
 }
 
 // ---------- people ----------

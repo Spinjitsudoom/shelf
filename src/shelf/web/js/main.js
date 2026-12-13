@@ -36,7 +36,7 @@ import { applyAlbumColor, caseHtml, coverUrl, drawTicket, esc, fmtTime, newDraw,
 import {
   albumView, albumsView, artistHref, artistItems, artistLinks, artistView, artistsView, balanceLabel, ctx, homeView, mixerView,
   partyView, playlistView, playlistsView, queueView, statsView, wrappedView, wrappedStep, refreshRecommendations, refreshSettings, searchView, settingsView, skeleton, profileView,
-  videoCard, youTubeOnly, youTubeOnlyList, likedView, downloadsView, refreshDownloads, mixView, peopleView, releasesView, personDisc,
+  videoCard, youTubeOnly, youTubeOnlyList, likedView, downloadsView, refreshDownloads, mixView, browseView, madeView, genreView, peopleView, releasesView, personDisc,
   features,
 } from "./views.js";
 import { requestsView } from "./requests.js";
@@ -125,6 +125,10 @@ function parseRoute() {
     case "liked": return { name: "liked", nav: "playlists" };
     case "downloads": return { name: "downloads", nav: "playlists" };
     case "mix": return { name: "mix", key: parts[1], nav: "home" };
+    case "browse": return { name: "browse", nav: "browse" };
+    case "made": return { name: "made", nav: "home" };
+    case "genre": return { name: "genre", genre: decodeURIComponent(parts.slice(1).join("/")), decade: Number(params.get("decade")) || null, nav: "browse" };
+    case "decade": return { name: "genre", genre: null, decade: Number(parts[1]) || null, nav: "browse" };
     case "blend": return { name: "mix", blend: Number(parts[1]), nav: "people" };
     case "people": return { name: "people", nav: "people" };
     case "store": return { name: "store", id: parts[1] ? decodeURIComponent(parts[1]) : null, nav: "settings" };
@@ -161,6 +165,9 @@ async function drawRoute(route, key, stale) {
       case "home": if (isOffline) await downloadsView(view); else await homeView(view, player); break;
       case "downloads": await downloadsView(view); break;
       case "mix": await mixView(view, route); sticky = true; break;
+      case "browse": await browseView(view); break;
+      case "made": await madeView(view); break;
+      case "genre": await genreView(view, route, player); break;
       case "releases": {
         await releasesView(view, { admin: !!session.user?.admin });
         // While MusicBrainz is being checked, follow along (and show the result when it's done).

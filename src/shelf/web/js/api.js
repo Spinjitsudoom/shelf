@@ -313,6 +313,8 @@ export const api = {
   djSample: () => request("POST", "dj/sample"),
   mixes: () => request("GET", "mixes"),
   mix: (key) => request("GET", `mixes/${encodeURIComponent(key)}`),
+  browse: () => request("GET", "browse"),
+  browsePage: (genre, decade) => request("GET", `browse/page?${new URLSearchParams({ ...(genre ? { genre } : {}), ...(decade ? { decade } : {}) })}`),
   radio: (kind, value) => request("GET", `radio?${kind}=${encodeURIComponent(value)}`),
   likes: () => request("GET", "likes").catch((e) => savedOr(e, "liked")),
   folders: () => request("GET", "folders"),

@@ -919,6 +919,39 @@ body.q-dragging .track-row[data-queue-index]:not(.q-lifted) { transition: transf
   transform: rotate(25deg); border-radius: 4px; box-shadow: 0 6px 16px rgba(0,0,0,.35);
 }
 .browse-tile svg { box-shadow: none; opacity: .5; right: -8px; bottom: -4px; }
+.browse-section { margin: 0 0 34px; }
+.browse-section > .section-title { margin-bottom: 14px; }
+.browse-all-title { margin-top: 8px; }
+
+/* a genre's or decade's page: its colour behind the head, fading into the page below */
+.genre-page { position: relative; }
+.genre-hero {
+  position: relative; overflow: hidden; padding: 20px 32px 32px; color: #fff;
+  background: linear-gradient(to bottom, var(--tile), color-mix(in srgb, var(--tile) 78%, #000));
+}
+.genre-page .genre-body { position: relative; padding-top: 28px; }
+.genre-page .genre-body::before {
+  content: ""; position: absolute; left: 0; right: 0; top: 0; height: 140px; pointer-events: none; z-index: 0;
+  background: linear-gradient(to bottom, color-mix(in srgb, var(--tile) 78%, #000), color-mix(in srgb, var(--tile) 30%, transparent) 45%, transparent);
+}
+.genre-page .genre-body > * { position: relative; z-index: 1; }
+.genre-hero .back-link { color: #fff; background: rgba(0, 0, 0, .25); border-radius: 999px; padding: 6px 14px 6px 8px; width: fit-content; }
+.genre-hero .hero-kind { color: rgba(255, 255, 255, .85); text-transform: uppercase; letter-spacing: .08em; font-size: 13px; }
+.genre-title { position: relative; z-index: 1; margin: 0 0 6px; max-width: calc(100% - 220px); font-size: clamp(40px, 7vw, 84px); font-weight: 850; font-stretch: 115%; line-height: 1; overflow-wrap: anywhere; }
+.genre-facts { position: relative; z-index: 1; margin: 0 0 18px; color: rgba(255, 255, 255, .85); font-size: 14px; }
+.genre-hero .album-actions { position: relative; z-index: 1; }
+.genre-hero .btn:not(.btn-primary) { color: #fff; border-color: rgba(255, 255, 255, .7); background: rgba(0, 0, 0, .18); }
+.genre-hero .btn-primary { background: #fff; color: #1c2029; }
+.genre-hero-cover {
+  position: absolute; right: 48px; top: 30px; width: 180px; aspect-ratio: 1; border-radius: 6px;
+  transform: rotate(14deg); box-shadow: 0 10px 30px rgba(0, 0, 0, .45);
+}
+.genre-songs { max-width: 980px; }
+@media (max-width: 760px) {
+  .genre-hero { padding: 14px 16px 24px; }
+  .genre-title { max-width: calc(100% - 110px); }
+  .genre-hero-cover { width: 104px; right: 18px; top: 46px; }
+}
 
 /* song rows: each artist is a link */
 .t-sub a:hover { color: var(--ink); text-decoration: underline; }
