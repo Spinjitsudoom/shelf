@@ -154,6 +154,8 @@ class TagJob:
             with session(self.cfg.db_path) as conn:
                 titles = self._titles(conn, edits)
             self.state["failed"] = [{"path": e.path, "title": titles.get(e.track_id, ""), "reason": BUSY} for e in edits]
+            if cover:
+                self.state["failed"].append({"path": "", "title": "Album cover", "reason": BUSY})
         except Exception:
             log.exception("Tag edit failed")
             self.state["failed"].append({"path": "", "title": "", "reason": "Something went wrong: see the server's log"})
@@ -196,7 +198,8 @@ class TagJob:
                 "INSERT INTO tag_edits(user_id, at, path, field, old, new) VALUES(?, ?, ?, ?, ?, ?)",
                 [(user_id, now, e.path, k, None if before[e.track_id][k] is None else str(before[e.track_id][k]),
                   None if v is None else str(v)) for e in written for k, v in e.changes.items()])
-            scanner.rescan_paths(conn, [Path(e.path) for e in written] + (placed["art"] if placed else []))
+            again = dict.fromkeys([Path(e.path) for e in written] + (placed["art"] if placed else []))
+            scanner.rescan_paths(conn, list(again))  # a song both retagged and given the cover: read once
             self._follow_albums(conn, before, written)
             if rename:
                 self._follow_artist(conn, *rename)

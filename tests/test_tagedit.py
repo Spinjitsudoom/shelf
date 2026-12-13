@@ -164,3 +164,21 @@ def test_waits_for_scan(client):
     j.wait(30)
     t.join()
     assert released.is_set() and song(client, "Opening")["year"] == 1990
+
+
+def test_a_cover_only_save_says_when_a_scan_held_it_up(client):
+    import contextlib
+
+    @contextlib.contextmanager
+    def busy():
+        raise TimeoutError("A library scan is still running")
+        yield
+
+    j = tagedit.TagJob(client.app.state.cfg, busy)
+    a = album(client, "Second")
+    with db(client) as conn:
+        ids = [r[0] for r in conn.execute("SELECT id FROM tracks WHERE album_key = (SELECT key FROM albums WHERE id = ?)",
+                                          (a["id"],))]
+    j.start("album", [], 1, cover=tagedit.CoverEdit(ids, ids, b"jpeg"))
+    j.wait(30)
+    assert [f["reason"] for f in j.state["failed"]] == [tagedit.BUSY]
