@@ -151,3 +151,39 @@ def test_read_only_folder(tmp_path):
         assert p.read_bytes() == before
     finally:
         d.chmod(0o755)
+
+
+# ---------- a cover written into a song (the tag editor's album cover) ----------
+
+def _jpeg(colour=(10, 200, 10)):
+    import io
+
+    from PIL import Image
+    out = io.BytesIO()
+    Image.new("RGB", (64, 64), colour).save(out, "JPEG", quality=90)
+    return out.getvalue()
+
+
+@pytest.mark.parametrize("fmt", ["mp3", "flac", "m4a", "ogg", "opus"])
+def test_embed_cover_each_format(tmp_path, fmt):
+    p = tmp_path / f"song.{fmt}"
+    make_track(p, title="Song", artist="Band", album="First", track=3, genre="Pop", fmt=fmt)
+    before = tags.read_tags(p)
+    assert not before.has_art
+    jpeg = _jpeg()
+    tagwrite.embed_cover(p, jpeg)
+    after = tags.read_tags(p)
+    assert after.has_art and tags.embedded_art(p) == jpeg
+    assert (after.title, after.artist, after.album, after.track_no, after.genre) == ("Song", "Band", "First", 3, "Pop")
+    assert abs(after.duration - before.duration) < 0.1
+    assert leftovers(tmp_path) == []
+
+
+def test_embed_cover_refuses_what_cant_hold_one(tmp_path):
+    p = tmp_path / "song.wma"
+    make_track(p, title="Song", artist="Band", album="First", track=1, fmt="wma")
+    was = p.read_bytes()
+    with pytest.raises(TagWriteError) as e:
+        tagwrite.embed_cover(p, _jpeg())
+    assert "can’t hold a cover" in e.value.reason
+    assert p.read_bytes() == was and leftovers(tmp_path) == []

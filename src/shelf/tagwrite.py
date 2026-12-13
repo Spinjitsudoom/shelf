@@ -9,13 +9,16 @@ ReplayGain, lyrics, MusicBrainz ids) stays, and an ID3 tag keeps its version.
 
 from __future__ import annotations
 
+import base64
 import errno
 import os
 import shutil
 from pathlib import Path
 
 import mutagen
+import mutagen.flac
 import mutagen.id3
+import mutagen.mp4
 
 from . import genres, tags
 
@@ -129,10 +132,45 @@ def _reason(e: OSError, default: str) -> str:
 def write_tags(path: Path, changes: dict) -> None:
     """Write `changes` (field -> value; None or "" removes the field) into the file at `path`.
     Raises TagWriteError, with the original untouched, when it can't."""
-    path = Path(path)
     want = _clean(changes)
     if not want:
         return
+
+    def apply(f, family):
+        for field, value in want.items():
+            _set(f, family, field, value)
+
+    _safely(Path(path), apply, lambda after: _check(after, want))
+
+
+def embed_cover(path: Path, jpeg: bytes) -> None:
+    """Write `jpeg` into the file at `path` as its front cover (the tag editor writes it only into
+    songs that have none). Raises TagWriteError, with the original untouched, when it can't."""
+
+    def apply(f, family):
+        if isinstance(f, mutagen.flac.FLAC):
+            f.add_picture(_picture(jpeg))
+        elif family == "id3":
+            f.tags.add(mutagen.id3.APIC(encoding=3, mime="image/jpeg", type=3, desc="Cover", data=jpeg))
+        elif family == "mp4":
+            f.tags["covr"] = [mutagen.mp4.MP4Cover(jpeg, imageformat=mutagen.mp4.MP4Cover.FORMAT_JPEG)]
+        elif family == "vorbis":
+            f.tags["metadata_block_picture"] = [base64.b64encode(_picture(jpeg).write()).decode("ascii")]
+        else:
+            raise TagWriteError("This kind of file can’t hold a cover")
+
+    _safely(Path(path), apply, lambda after: after is not None and after.has_art)
+
+
+def _picture(jpeg: bytes):
+    pic = mutagen.flac.Picture()
+    pic.type, pic.mime, pic.desc, pic.data = 3, "image/jpeg", "Cover", jpeg
+    return pic
+
+
+def _safely(path: Path, apply, check) -> None:
+    """Copy the file next to itself, `apply(file, tag family)` to the copy, save it, read it back
+    and `check(info)` it; only then does it take the original's place."""
     try:
         before = _read_back(path)
     except Exception:
@@ -160,8 +198,7 @@ def write_tags(path: Path, changes: dict) -> None:
             raise TagWriteError("Can’t tag this kind of file")
         if family == "id3":
             version = 3 if f.tags.version[1] == 3 else 4
-        for field, value in want.items():
-            _set(f, family, field, value)
+        apply(f, family)
         try:
             f.save(v2_version=version) if version else f.save()
         except OSError as e:
@@ -169,7 +206,7 @@ def write_tags(path: Path, changes: dict) -> None:
         except Exception as e:
             raise TagWriteError("Can’t tag this kind of file") from e
         after = _read_back(tmp)
-        if not _check(after, want) or (before and abs(after.duration - before.duration) > 1):
+        if not check(after) or (before and abs(after.duration - before.duration) > 1):
             raise TagWriteError("The file didn’t read back right after writing, so it was left as it was")
         try:
             os.replace(tmp, path)
