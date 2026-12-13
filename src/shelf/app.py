@@ -1151,19 +1151,6 @@ def create_app(cfg: Config, start_scanner: bool = True) -> FastAPI:
             out[field] = v
         return out
 
-    def _tag_artists(conn) -> dict[str, dict]:
-        """Every name credited on a song or as an album artist, by folded name."""
-        by: dict[str, dict] = {}
-        for a in conn.execute("SELECT key, artist FROM albums"):
-            for name in credits.names(a["artist"]):
-                e = by.setdefault(videos.fold(name), {"name": name, "albums": set(), "songs": 0})
-                e["albums"].add(a["key"])
-        for t in conn.execute("SELECT artist FROM tracks"):
-            for name in credits.names(t["artist"]):
-                e = by.setdefault(videos.fold(name), {"name": name, "albums": set(), "songs": 0})
-                e["songs"] += 1
-        return by
-
     @app.get("/api/admin/tags/search")
     def tag_search(q: str = Query("", max_length=200)):
         admin_only()
@@ -1171,7 +1158,7 @@ def create_app(cfg: Config, start_scanner: bool = True) -> FastAPI:
             ms = fuzzy.matches(conn, q)
             if not ms:
                 return {"artists": [], "albums": [], "songs": []}
-            names = [a for a in _tag_artists(conn).values() if all(m.found_in(videos.fold(a["name"])) for m in ms)]
+            names = [a for a in tagedit.artist_index(conn).values() if all(m.found_in(videos.fold(a["name"])) for m in ms)]
             bw, bp = fuzzy.where(ms, ["title", "artist"])
             album_rows = conn.execute(f"SELECT * FROM albums WHERE {bw} LIMIT {SEARCH_FETCH}", bp).fetchall()
             album_rows = sorted(album_rows, key=lambda r: searchrank.album_key(ms, r))[:12]
@@ -1192,20 +1179,31 @@ def create_app(cfg: Config, start_scanner: bool = True) -> FastAPI:
     def tag_artists():
         admin_only()
         with db() as conn:
-            by = _tag_artists(conn)
-        return [{"name": a["name"], "albums": len(a["albums"]), "songs": a["songs"]}
+            by = tagedit.artist_index(conn)
+        return [{"name": a["name"], "albums": len(a["albums"]), "songs": len(a["songs"])}
                 for a in sorted(by.values(), key=lambda a: a["name"].casefold())]
 
     @app.get("/api/admin/tags/artist")
     def tag_artist(name: str = Query(..., min_length=1, max_length=200)):
         admin_only()
         with db() as conn:
-            albums = [a for a in conn.execute("SELECT id, key, title, year, track_count, artist FROM albums "
-                                              "ORDER BY COALESCE(year, 9999), title COLLATE NOCASE")
-                      if credits.credited(a["artist"], name)]
-            mine = {a["key"] for a in albums}
-            others = [t for t in conn.execute(f"{TRACK_SELECT} ORDER BY a.title COLLATE NOCASE, t.track_no")
-                      if t["album_key"] not in mine and credits.credited(t["artist"], name)]
+            me = tagedit.artist_index(conn).get(videos.fold(name), {"albums": set(), "songs": []})
+            # Only theirs, by key and by id (in chunks, SQLite's limit on ?s), not the whole library.
+            keys, ids = sorted(me["albums"]), me["songs"]
+            albums, others = [], []
+            for i in range(0, len(keys), 500):
+                part = keys[i:i + 500]
+                albums += conn.execute(f"SELECT id, key, title, year, track_count FROM albums "
+                                       f"WHERE key IN ({','.join('?' * len(part))})", part).fetchall()
+            for i in range(0, len(ids), 500):
+                part = ids[i:i + 500]
+                others += conn.execute(
+                    "SELECT t.id, t.title, t.track_no, t.album_key, a.id AS album_id, a.title AS album_title "
+                    f"FROM tracks t JOIN albums a ON a.key = t.album_key WHERE t.id IN ({','.join('?' * len(part))})",
+                    part).fetchall()
+        albums.sort(key=lambda a: (a["year"] if a["year"] is not None else 9999, a["title"].casefold()))
+        others = sorted((t for t in others if t["album_key"] not in me["albums"]),
+                        key=lambda t: (t["album_title"].casefold(), t["track_no"] or 0))
         if not albums and not others:
             raise HTTPException(404, "No songs credit that artist")
         return {"name": credits.display(name),

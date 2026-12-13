@@ -92,6 +92,28 @@ def test_search_and_edit_an_album(shelf):
     assert b.eval("window.__errors") == []
 
 
+def test_typing_on_calls_off_the_search_on_its_way(shelf):
+    """On the server six searches piled up, each taking 20-odd seconds."""
+    server, b, token = shelf
+    go(b, server, "#/admin")
+    b.wait("the Edit tags group", lambda: b.eval("!!document.querySelector('#set-tags .tags-search input')"))
+    b.eval("""(() => { const real = window.fetch; window.__searches = [];
+      window.fetch = (url, init) => {
+        if (String(url).includes("admin/tags/search")) {
+          window.__searches.push(init.signal);
+          return new Promise((ok, no) => { const t = setTimeout(() => ok(real(url, init)), 1500);
+            init.signal.addEventListener("abort", () => { clearTimeout(t); no(new DOMException("called off", "AbortError")); }); });
+        }
+        return real(url, init);
+      }; return true; })()""")
+    type_into(b, "#set-tags .tags-search input", "fir")
+    b.wait("asked", lambda: b.eval("window.__searches.length === 1"))
+    type_into(b, "#set-tags .tags-search input", "first")
+    b.wait("the first called off", lambda: b.eval("window.__searches[0].aborted"))
+    b.wait("results for the second", lambda: b.eval("!!document.querySelector('#set-tags a[href^=\"#/admin/tags/album/\"]')"), 10)
+    assert b.eval("window.__errors") == [] and "offline" not in b.eval("document.body.className")
+
+
 def test_song_from_search_is_picked(shelf):
     server, b, token = shelf
     go(b, server, "#/admin")

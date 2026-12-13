@@ -28,6 +28,8 @@ from .videos import fold
 
 log = logging.getLogger("shelf.mbfill")
 MUSICBRAINZ = 0  # tag_edits.user_id of the pass's changes
+BATCH = 20  # albums written in one tag job
+FLUSH_AFTER = 120.0  # seconds an album waits for its batch at most
 
 
 def album_songs(conn, album_key: str) -> list[dict]:
@@ -182,6 +184,10 @@ class Filler:
         return [k for k, songs in sorted(by.items()) if gaps(songs) and seen.get(k) != signature(songs)]
 
     def _run(self) -> None:
+        # Albums with something to write wait in `batch` and go in one tag job (each job re-reads
+        # the library's albums, seconds on a big one), every BATCH albums or FLUSH_AFTER seconds.
+        batch: list[tuple[str, str, list[FileEdit]]] = []
+        since = 0.0
         try:
             todo = self._pending()
             self.state["total"] = len(todo)
@@ -191,18 +197,38 @@ class Filler:
                 with session(self.cfg.db_path) as conn:
                     if not enabled(conn):
                         break
-                self._one(key)
+                got = self._look(key)
                 self.state["done"] += 1
+                if got is None:
+                    continue
+                rid, edits = got
+                if not edits:
+                    self._done([(key, rid)])
+                    continue
+                if not batch:
+                    since = time.monotonic()
+                batch.append((key, rid, edits))
+                if len(batch) >= BATCH or time.monotonic() - since >= FLUSH_AFTER:
+                    self._flush(batch)
+                    batch = []
         except Exception:
             log.exception("Filling details from MusicBrainz failed")
         finally:
+            try:
+                with session(self.cfg.db_path) as conn:
+                    still_on = enabled(conn)
+                if batch and still_on and not self._stop.is_set():  # switched off: nothing more written
+                    self._flush(batch)
+            except Exception:
+                log.exception("Writing details from MusicBrainz failed")
             self.state["running"] = False
 
-    def _one(self, key: str) -> None:
+    def _look(self, key: str) -> tuple[str | None, list[FileEdit]] | None:
+        """(the release or None, the edits) for an album; None when it's left for the next pass."""
         with session(self.cfg.db_path) as conn:
             album = conn.execute("SELECT * FROM albums WHERE key = ?", (key,)).fetchone()
             if album is None:
-                return
+                return None
             songs = album_songs(conn, key)
             rid = tagged_release(album) or remembered(conn, key)
             known = known_genres(conn)
@@ -214,18 +240,24 @@ class Filler:
                 edits = fill_edits(songs, found, values, per_song)
         except releases.Busy:
             log.info("MusicBrainz is busy: %s is left for the next pass", album["title"])
-            return
+            return None
         except (OSError, ValueError, KeyError) as e:
             log.info("Couldn't look up %s on MusicBrainz: %s", album["title"], e)
-            return
-        if edits and not self._write(edits):
-            return
+            return None
+        return (found["id"] if found else None), edits
+
+    def _flush(self, batch: list[tuple[str, str | None, list[FileEdit]]]) -> None:
+        if self._write([e for _, _, edits in batch for e in edits]):
+            self._done([(key, rid) for key, rid, _ in batch])
+
+    def _done(self, albums: list[tuple[str, str | None]]) -> None:
+        """Remembered as looked at, with their songs' signature after the pass's own writes."""
         with session(self.cfg.db_path) as conn:
-            sig = signature(album_songs(conn, key))  # after its own writes
-            conn.execute("INSERT INTO mb_albums(album_key, release_id, sig, checked_at) VALUES(?, ?, ?, ?) "
-                         "ON CONFLICT(album_key) DO UPDATE SET sig = excluded.sig, checked_at = excluded.checked_at, "
-                         "release_id = COALESCE(excluded.release_id, release_id)",
-                         (key, found["id"] if found else None, sig, time.time()))
+            for key, rid in albums:
+                conn.execute("INSERT INTO mb_albums(album_key, release_id, sig, checked_at) VALUES(?, ?, ?, ?) "
+                             "ON CONFLICT(album_key) DO UPDATE SET sig = excluded.sig, checked_at = excluded.checked_at, "
+                             "release_id = COALESCE(excluded.release_id, release_id)",
+                             (key, rid, signature(album_songs(conn, key)), time.time()))
             conn.commit()
 
     def _write(self, edits: list[FileEdit]) -> bool:

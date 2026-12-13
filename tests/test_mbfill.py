@@ -234,3 +234,50 @@ def test_a_missing_title_is_filled(client, library):
     run(filler(client, mb()))
     titles = {tags.read_tags(s["path"]).title for s in songs_of(client, "First")}
     assert titles == {"Opening (Remaster)", "Closer (Remaster)"}
+
+
+def test_albums_are_written_together(client, library, monkeypatch):
+    """Each tag job re-reads the library's albums (seconds on the server): the pass writes a batch
+    of albums in one job, not one job per album."""
+    from conftest import make_track
+    R2 = "22222222-2222-2222-2222-222222222222"
+    make_track(library / "Band" / "Third" / "01 Up.mp3", title="Up", artist="Band", album="Third", track=1)
+    make_track(library / "Band" / "Third" / "02 Down.mp3", title="Down", artist="Band", album="Third", track=2)
+    client.app.state.scanner.run_once()
+    first = mb()
+
+    def get(url, timeout=20):
+        if "query=" in url and "third" in url.lower():
+            return json.dumps({"releases": [search_hit(R2, title="Third")]}).encode()
+        if f"release/{R2}" in url:
+            return json.dumps(release(R2, titles=("Up", "Down"), title="Third")).encode()
+        return first(url, timeout)
+
+    job = client.app.state.tag_job
+    starts = []
+    real = job.start
+    monkeypatch.setattr(job, "start", lambda *a, **kw: (starts.append(len(a[1])), real(*a, **kw))[1])
+    run(filler(client, get))
+    assert len(starts) == 1 and starts[0] == 4  # First's two songs and Third's two, one job
+    for title in ("First", "Third"):
+        assert tags.read_tags(songs_of(client, title)[0]["path"]).genre == "Hard Rock"
+    again = mb()
+    run(filler(client, again))
+    assert again.calls == []  # both remembered as done
+
+
+def test_switched_off_mid_pass_writes_nothing_more(client, monkeypatch):
+    f = filler(client, None)
+    real = f._look
+
+    def look_then_off(key):
+        got = real(key)
+        with session(client.app.state.cfg.db_path) as conn:
+            mbfill.set_enabled(conn, False)
+            conn.commit()
+        return got
+
+    monkeypatch.setattr(mbtags, "_get", mb())
+    monkeypatch.setattr(f, "_look", look_then_off)
+    run(f)
+    assert tags.read_tags(songs_of(client, "First")[0]["path"]).genre is None

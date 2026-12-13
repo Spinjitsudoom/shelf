@@ -23,17 +23,19 @@ function setOffline(on) {
   window.dispatchEvent(new CustomEvent("connection-changed", { detail: { offline: on } }));
 }
 
-async function request(method, path, body) {
+async function request(method, path, body, { signal } = {}) {
   let res;
   try {
     res = await fetch(`api/${path}`, {
       method,
+      signal, // a request no longer wanted (a newer search) is called off
       credentials: "same-origin",
       // A Blob (a picture) goes as it is; anything else as JSON.
       headers: body ? { "Content-Type": body instanceof Blob ? body.type || "application/octet-stream" : "application/json" } : undefined,
       body: body ? (body instanceof Blob ? body : JSON.stringify(body)) : undefined,
     });
-  } catch {
+  } catch (err) {
+    if (err?.name === "AbortError") throw err; // called off, not offline
     setOffline(true);
     throw new ApiError(0, "You’re offline");
   }
@@ -124,7 +126,7 @@ export const api = {
   deleteUser: (id) => request("DELETE", `users/${id}`),
   adminOverview: () => request("GET", "admin/overview"),
   adminPauses: () => request("GET", "admin/pauses"),
-  tagSearch: (q) => request("GET", `admin/tags/search?q=${encodeURIComponent(q)}`),
+  tagSearch: (q, signal) => request("GET", `admin/tags/search?q=${encodeURIComponent(q)}`, undefined, { signal }),
   tagArtists: () => request("GET", "admin/tags/artists"),
   tagArtist: (name) => request("GET", `admin/tags/artist?name=${encodeURIComponent(name)}`),
   tagAlbum: (id) => request("GET", `admin/tags/album/${id}`),

@@ -35,17 +35,19 @@ export function mountTagSearch(box) {
   mountFill(box.querySelector(".tags-mbfill"));
   const input = box.querySelector("input");
   const out = box.querySelector(".tags-results");
-  let timer = 0, asked = 0;
+  let timer = 0, asked = 0, pending = null;
   input.addEventListener("input", () => {
     clearTimeout(timer);
+    pending?.abort(); // typing on calls off the search still on its way
     const q = input.value.trim();
     if (!q) { out.innerHTML = ""; return; }
     timer = setTimeout(async () => {
       const n = ++asked;
-      const r = await api.tagSearch(q).catch(() => null);
-      if (n !== asked) return;
+      pending = new AbortController();
+      const r = await api.tagSearch(q, pending.signal).catch((e) => (e?.name === "AbortError" ? undefined : null));
+      if (n !== asked || r === undefined) return;
       out.innerHTML = resultsHtml(r);
-    }, 250);
+    }, 300);
   });
 }
 

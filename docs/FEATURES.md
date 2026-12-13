@@ -323,6 +323,15 @@ Redmi 9.
   contact); `releases.urgent()` puts requests someone waits for (the MB buttons, the cover
   chooser, a disc put in the ripper) ahead of background ones, which keep out of the way for 3 s
   after; the Admin list of changes updates in place (stays open and scrolled while the pass runs).
+- **2.1.6 (unreleased): Edit tags quick on a big library.** Owner (2026-12-13): on the server
+  (51,000 songs) All artists took 3-6 s, an artist's page 4-13 s, searches 13-29 s (piled up).
+  `tagedit.artist_index(conn)`: every credited name (folded) with its album keys and song ids,
+  kept until `library_rev` changes or `credits.refresh` relearns names; All artists, search and
+  an artist's page read it (the page fetches only that artist's albums and songs by key/id, no
+  longer the whole library sorted). The search box calls off the search on its way when typing
+  on (`api.request(..., { signal })`). The MusicBrainz pass writes 20 albums (or 2 minutes'
+  worth) per tag job instead of one, each job re-reading all albums (3-4 s on the server); turned
+  off mid-pass it writes nothing more. Fake 47,000-song library: artist page 189 → 2 ms.
 - **2.1.6 (unreleased): the console keyboard, PS4 style.** Owner (2026-12-13): like the PS4's
   on-screen keyboard; gyro aiming considered and dropped. Spec
   `docs/superpowers/specs/2026-12-13-console-keyboard-design.md`. `osk.js`: number row always on,

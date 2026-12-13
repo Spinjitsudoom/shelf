@@ -79,6 +79,31 @@ def album_edits(conn, album_id: int, album: dict, songs: dict) -> list[FileEdit]
     return out
 
 
+_index: dict = {"stamp": None, "value": {}}
+_index_lock = threading.Lock()
+
+
+def artist_index(conn) -> dict[str, dict]:
+    """Every name credited on a song or as an album artist, by folded name: {"name", "albums":
+    album keys they're the album artist of, "songs": ids of songs crediting them}. Worked out once
+    and kept until the library changes (its change counters) or the library's names are learned
+    again (credits.refresh): splitting 51,000 songs' credits took seconds on every page."""
+    songs_rev, albums_rev = conn.execute("SELECT songs, albums FROM library_rev").fetchone()
+    stamp = (songs_rev, albums_rev, id(credits._state["known"]))
+    with _index_lock:
+        if _index["stamp"] == stamp:
+            return _index["value"]
+        by: dict[str, dict] = {}
+        for a in conn.execute("SELECT key, artist FROM albums"):
+            for name in credits.names(a["artist"]):
+                by.setdefault(fold(name), {"name": name, "albums": set(), "songs": []})["albums"].add(a["key"])
+        for t in conn.execute("SELECT id, artist FROM tracks"):
+            for name in credits.names(t["artist"]):
+                by.setdefault(fold(name), {"name": name, "albums": set(), "songs": []})["songs"].append(t["id"])
+        _index.update(stamp=stamp, value=by)
+        return by
+
+
 def _credited_songs(conn, name: str) -> list[tuple]:
     """(song, its album artist credit) for every song crediting `name` as its artist or album
     artist. A song with no album artist tag has its album's (often its artist folder's name)."""

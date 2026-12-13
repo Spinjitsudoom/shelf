@@ -8,6 +8,7 @@ from fastapi.testclient import TestClient
 
 from conftest import make_track
 from shelf import tagedit
+from shelf.db import session
 
 ROUTES = [
     ("get", "/api/admin/tags/search?q=first"), ("get", "/api/admin/tags/artists"),
@@ -256,3 +257,35 @@ def test_a_kept_cover_from_admin_gives_way(client, monkeypatch):
     assert wait_job(client)["failed"] == []
     assert near(shown_colour(client, aid)[1], (0, 0, 255))
     assert not any(found_dir.iterdir())
+
+
+def test_the_artist_list_is_worked_out_once_until_the_library_changes(client, monkeypatch):
+    """51,000 songs' credits split on every page and every search took seconds on the server."""
+    from shelf import credits
+    login(client)
+    calls = []
+    real = credits.names
+    monkeypatch.setattr(credits, "names", lambda c: (calls.append(c), real(c))[1])
+    first = client.get("/api/admin/tags/artists").json()
+    assert calls
+    client.get("/api/admin/tags/search", params={"q": "zzz"})  # Shelf's search index: built once, its own
+    calls.clear()
+    assert client.get("/api/admin/tags/artists").json() == first
+    client.get("/api/admin/tags/search", params={"q": "band"})
+    client.get("/api/admin/tags/artist", params={"name": "Band"})
+    assert calls == []  # all from the list already worked out
+    with session(client.app.state.cfg.db_path) as conn:
+        conn.execute("UPDATE tracks SET artist = 'Band & Guest' WHERE title = 'Opening'")
+        conn.commit()
+    names = [a["name"] for a in client.get("/api/admin/tags/artists").json()]
+    assert "Guest" in names or "Band & Guest" in names  # the change is seen
+
+
+def test_the_artist_index(client):
+    with session(client.app.state.cfg.db_path) as conn:
+        idx = tagedit.artist_index(conn)
+        songs = {r["title"]: r["id"] for r in conn.execute("SELECT id, title FROM tracks")}
+        assert tagedit.artist_index(conn) is idx  # kept
+    band = idx["band"]
+    assert band["name"] in ("Band", "band") and len(band["albums"]) == 2
+    assert sorted(band["songs"]) == sorted(songs.values())
