@@ -154,7 +154,10 @@ def test_disc_only_for_several_discs():
     assert vals[1]["disc_no"] == 2
 
 
-def test_a_shared_credit_counts_as_the_artist():
+def test_a_shared_credit_counts_as_the_artist(monkeypatch):
+    from shelf import credits
+    monkeypatch.setitem(credits._state, "known", frozenset({"band"}))  # Band is in the library on their own
+    monkeypatch.setitem(credits._state, "cache", {})
     r = mbtags.fetch(R1, get=fake({f"release/{R1}": release(R1)}))
     cand = {"id": R1, "title": "First", "artist": "Band & Friend", "score": 100, "tracks": 2}
     assert mbtags.is_sure("First", "Band", cand, SONGS, r)
