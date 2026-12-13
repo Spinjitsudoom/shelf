@@ -102,6 +102,25 @@ def gaps(songs: list[dict]) -> set[str]:
     return set().union(*(_empty(s) for s in songs)) if songs else set()
 
 
+def _has_title(path: str) -> bool:
+    """Whether the file has a title tag of its own (Shelf shows the file's name when it hasn't,
+    so a title equal to the name can be either). Unreadable: taken as having one."""
+    if Path(path).suffix.lower() not in (".mp3", ".flac", ".ogg", ".oga", ".opus", ".m4a", ".mp4"):
+        return True  # WAV's own INFO tags and the like: not sure, so left alone
+    try:
+        import mutagen
+
+        f = mutagen.File(path)
+        if f is None or f.tags is None:
+            return False
+        for k in f.tags.keys():  # Vorbis/APE/ASF "title", ID3 (MP3, WAV, AIFF) TIT2, MP4 ©nam
+            if str(k).lower() in ("title", "tit2", "\xa9nam") and str(f.tags[k]).strip(" []'\x00"):
+                return True
+        return False
+    except Exception:
+        return True
+
+
 def fill_edits(songs: list[dict], release: dict, album: dict, per_song: dict[int, dict]) -> list[FileEdit]:
     """The edits that fill only the empty fields; a disc number only on a release of several discs."""
     out = []
@@ -111,7 +130,10 @@ def fill_edits(songs: list[dict], release: dict, album: dict, per_song: dict[int
             continue
         want = {"title": v["title"], "artist": v["artist"], "album_artist": album["album_artist"],
                 "track_no": v["track_no"], "year": album["year"], "genre": album["genre"]}
-        changes = {f: want[f] for f in _empty(s) if want.get(f) not in (None, "")}
+        empty = _empty(s)
+        if "title" in empty and _has_title(s["path"]):
+            empty.discard("title")
+        changes = {f: want[f] for f in empty if want.get(f) not in (None, "")}
         if release["discs"] > 1 and s["disc_no"] is None and v.get("disc_no"):
             changes["disc_no"] = v["disc_no"]
         if changes:

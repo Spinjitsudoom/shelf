@@ -204,3 +204,33 @@ def test_an_admin_save_waits_for_the_pass(client):
     started = time.monotonic()
     r = client.post(f"/api/admin/tags/album/{album_id(client, 'First')}", json={"album": {"year": "1999"}})
     assert r.status_code == 200 and time.monotonic() - started >= 0.4
+
+
+def test_a_title_that_matches_its_file_name_is_kept(client, library):
+    """A song tagged "Opening" in "Opening.mp3" has a title, though it reads like its file name."""
+    from conftest import make_track
+    import shutil
+    shutil.rmtree(library / "band")
+    folder = library / "Band" / "2001 - First"
+    for f in folder.glob("*.mp3"):
+        f.rename(folder / (f.name.split(" ", 1)[1]))  # "Opening.mp3", "Closer.mp3"
+    client.app.state.scanner.run_once()
+    assert "title" in mbfill.gaps(songs_of(client, "First"))  # looks empty from the library
+    run(filler(client, mb()))
+    titles = {tags.read_tags(s["path"]).title for s in songs_of(client, "First")}
+    assert titles == {"Opening", "Closer"}  # not MusicBrainz's "(Remaster)"
+    assert tags.read_tags(songs_of(client, "First")[0]["path"]).genre == "Hard Rock"
+
+
+def test_a_missing_title_is_filled(client, library):
+    import subprocess
+    folder = library / "Band" / "2001 - First"
+    for f in folder.glob("*.mp3"):  # the title tags taken out
+        out = f.with_name("x" + f.name)
+        subprocess.run(["ffmpeg", "-v", "error", "-y", "-i", str(f), "-map_metadata", "0", "-metadata", "title=",
+                        "-c", "copy", str(out)], check=True)
+        out.replace(f)
+    client.app.state.scanner.run_once()
+    run(filler(client, mb()))
+    titles = {tags.read_tags(s["path"]).title for s in songs_of(client, "First")}
+    assert titles == {"Opening (Remaster)", "Closer (Remaster)"}
