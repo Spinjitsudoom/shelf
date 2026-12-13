@@ -11,7 +11,10 @@ import android.view.KeyEvent
 import android.widget.RemoteViews
 import androidx.annotation.OptIn
 import androidx.media3.common.util.UnstableApi
+import androidx.media3.common.Player
 import androidx.media3.session.MediaButtonReceiver
+import androidx.media3.session.PlaybackPendingIntentBuilder
+import app.shelf.playback.PlaybackService
 import app.shelf.data.Track
 
 /** The widget's two lines: the song and who it's by (and where it plays, when that's another device). */
@@ -26,8 +29,8 @@ data class WidgetState(val track: Track, val playing: Boolean, val device: Strin
 
 /**
  * The home-screen widget: the cover, song and artist, with previous, play/pause and next.
- * The player service pushes every change. The buttons are media-button presses, so they work
- * like headphone buttons: with Shelf closed, play picks up where it left off.
+ * The player service pushes every change. The buttons are media-button presses: with Shelf
+ * closed, play picks up where it left off, like headphone buttons (see [button]).
  *
  * (Its class name is the WebView app's, so widgets already on home screens keep working.)
  */
@@ -58,20 +61,35 @@ class NowPlayingWidget : AppWidgetProvider() {
             val playing = state?.playing == true
             v.setImageViewResource(R.id.widget_play, if (playing) R.drawable.widget_pause_dark else R.drawable.widget_play_dark)
             v.setContentDescription(R.id.widget_play, if (playing) "Pause" else "Play")
-            v.setOnClickPendingIntent(R.id.widget_play, key(context, KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE))
+            v.setOnClickPendingIntent(R.id.widget_play, button(context, KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE))
             if (state == null) {
                 // Nothing loaded: skipping means nothing, so these open Shelf.
                 v.setOnClickPendingIntent(R.id.widget_prev, open)
                 v.setOnClickPendingIntent(R.id.widget_next, open)
             } else {
-                v.setOnClickPendingIntent(R.id.widget_prev, key(context, KeyEvent.KEYCODE_MEDIA_PREVIOUS))
-                v.setOnClickPendingIntent(R.id.widget_next, key(context, KeyEvent.KEYCODE_MEDIA_NEXT))
+                v.setOnClickPendingIntent(R.id.widget_prev, button(context, KeyEvent.KEYCODE_MEDIA_PREVIOUS))
+                v.setOnClickPendingIntent(R.id.widget_next, button(context, KeyEvent.KEYCODE_MEDIA_NEXT))
             }
             manager.updateAppWidget(ids, v)
         }
 
-        /** A media-button press, handed to the player service by Media3's receiver (which starts it if need be). */
-        private fun key(context: Context, code: Int): PendingIntent {
+        /**
+         * A button press. Play/pause goes through Media3's receiver, which starts the player
+         * service if need be (so it works with Shelf closed, like headphone buttons). That
+         * receiver drops every other key on Android 8 and later, so previous and next go straight
+         * to the player service, as the notification's buttons do.
+         */
+        internal fun button(context: Context, code: Int): PendingIntent {
+            val command = when (code) {
+                KeyEvent.KEYCODE_MEDIA_PREVIOUS -> Player.COMMAND_SEEK_TO_PREVIOUS
+                KeyEvent.KEYCODE_MEDIA_NEXT -> Player.COMMAND_SEEK_TO_NEXT
+                else -> null
+            }
+            if (command != null) {
+                return PlaybackPendingIntentBuilder(context, command, PlaybackService::class.java)
+                    .setSessionId("") // the player's session (its default id)
+                    .build()
+            }
             val i = Intent(Intent.ACTION_MEDIA_BUTTON).setComponent(ComponentName(context, MediaButtonReceiver::class.java))
                 .putExtra(Intent.EXTRA_KEY_EVENT, KeyEvent(KeyEvent.ACTION_DOWN, code))
             return PendingIntent.getBroadcast(context, 200 + code, i, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
