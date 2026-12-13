@@ -187,6 +187,50 @@ def test_a_new_cover(shelf):
     assert b.eval("window.__errors") == []
 
 
+# MusicBrainz, stood in for in the page: unsure first (a release to pick), then that release's details.
+def MB_STUB(songs):
+    values = {"release": {"id": "1" * 36, "title": "First", "artist": "Band", "year": 1999},
+              "album": {"album": "First", "albumArtist": "Band", "year": 1999, "genre": "Hard Rock"},
+              "songs": {str(songs[0]): {"title": "Opening (Remastered)", "artist": "Band", "trackNo": 1, "genre": "Hard Rock"}}}
+    choices = {"choices": [{"id": "1" * 36, "title": "First", "artist": "Band", "year": 1999, "country": "GB",
+                            "format": "CD", "tracks": 2, "score": 100}]}
+    return f"""(() => {{ const real = window.fetch; window.__mbAsked = [];
+      window.fetch = (url, init) => {{
+        if (String(url).includes("/musicbrainz")) {{
+          window.__mbAsked.push(String(url));
+          const body = String(url).includes("release=") ? {json.dumps(values)} : {json.dumps(choices)};
+          return Promise.resolve(new Response(JSON.stringify(body), {{ status: 200, headers: {{ "Content-Type": "application/json" }} }}));
+        }}
+        return real(url, init);
+      }}; return true; }})()"""
+
+
+def test_musicbrainz_fills_fields(shelf):
+    server, b, token = shelf
+    aid = next(a["id"] for a in server.get("/api/albums", token) if a["title"] in ("First", "Firsts"))
+    songs = [s["id"] for s in server.get(f"/api/admin/tags/album/{aid}", token)["songs"]]
+    go(b, server, f"#/admin/tags/album/{aid}")
+    b.wait("the buttons", lambda: b.eval("document.querySelectorAll('.tags-mb').length === 9"))
+    b.eval(MB_STUB(songs))
+    # The first press: not sure, so the releases to pick from; the pick fills the year.
+    b.eval("document.querySelector('.tags-mb[data-mb=year]').click(), true")
+    b.wait("the chooser", lambda: b.eval("!!document.querySelector('dialog[open] .release-pick')"))
+    assert "GB · CD · 2 tracks" in text(b, "dialog[open]")
+    b.eval("document.querySelector('dialog[open] .release-pick').click(), true")
+    b.wait("the year filled", lambda: b.eval("document.querySelector('.tags-input[data-field=year]:not([data-song])').value === '1999'"))
+    assert b.eval("!document.querySelector('dialog[open]')")
+    # The title column: the paired song's title, the other left alone and said so.
+    b.eval("document.querySelector('.tags-mb[data-mb=title]').click(), true")
+    b.wait("a title filled", lambda: b.eval(f"document.querySelector('tr[data-song=\"{songs[0]}\"] .tags-input[data-field=title]').value === 'Opening (Remastered)'"))
+    assert "Filled 1 of 2 songs" in text(b, "#toast")
+    assert b.eval("document.querySelectorAll('.tags-input.changed').length") >= 2
+    assert "Save 2 songs" in text(b, ".tags-save")
+    assert len(b.eval("window.__mbAsked")) == 2  # the release stays settled for later presses
+    b.eval("document.querySelector('[data-tags=cancel]').click(), true")
+    b.wait("cancelled", lambda: b.eval("!document.querySelector('.tags-input.changed')"))
+    assert b.eval("window.__errors") == []
+
+
 def test_nothing_outside_admin(shelf):
     server, b, token = shelf
     aid = album_id(server, token, "Firsts")

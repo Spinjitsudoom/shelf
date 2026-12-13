@@ -3039,6 +3039,22 @@ body.console dialog .osk { zoom: 1; }
 .tags-cover img { width: 100%; height: 100%; object-fit: cover; }
 .tags-cover.changed { outline: 2px solid var(--cobalt); outline-offset: 2px; }
 .tags-cover-tools { display: flex; flex-wrap: wrap; gap: 8px; margin: 6px 0; }
+/* A field's MusicBrainz button, beside its label (tagedit.js); the chooser of releases (releasepick.js). */
+.tags-label { display: flex; align-items: center; gap: 6px; }
+.tags-mb {
+  padding: 1px 6px; border: 0; border-radius: 6px; background: var(--tray); box-shadow: inset 0 0 0 1px var(--rule);
+  color: var(--ink-2); font: 800 10.5px var(--font); letter-spacing: .04em; line-height: 1.6; cursor: pointer;
+}
+.tags-mb:hover, .tags-mb:focus-visible { color: var(--cobalt-ink); background: var(--cobalt); box-shadow: none; }
+.tags-mb:disabled { opacity: .5; cursor: progress; }
+.release-dialog { width: min(560px, calc(100vw - 32px)); }
+.release-list { list-style: none; margin: 0; padding: 0; max-height: 56vh; overflow-y: auto; }
+.release-pick {
+  display: flex; flex-direction: column; gap: 2px; width: 100%; padding: 8px 10px; border: 0; border-radius: 8px;
+  background: none; text-align: left; color: var(--ink-2); font-size: 13px; cursor: pointer;
+}
+.release-pick:hover, .release-pick:focus-visible { background: var(--hover); }
+.release-pick b { color: var(--ink); font-size: 14.5px; }
 .tags-input {
   width: 100%; min-width: 0; padding: 8px 10px; border: 0; border-radius: 8px;
   font: 500 14.5px var(--font); color: var(--ink); background: var(--tray); box-shadow: inset 0 0 0 1px var(--rule);

@@ -6,6 +6,7 @@
 import { api, invalidate } from "./api.js";
 import { esc, plural, toast } from "./util.js";
 import { pickCover } from "./coverpick.js";
+import { pickRelease } from "./releasepick.js";
 
 const ONLY_ADMINS = `<div class="page"><div class="empty"><strong>Only admins can open this</strong>Ask the person who runs this server. <a href="#/" style="text-decoration:underline">Go home</a></div></div>`;
 const CHUNK = 200; // artists drawn at a time as the list scrolls
@@ -177,6 +178,11 @@ async function artistPage(el, name, dialog) {
 const ALBUM_FIELDS = [["album", "Album"], ["albumArtist", "Album artist"], ["year", "Year"], ["genre", "Genre"]];
 const SONG_FIELDS = [["trackNo", "#"], ["title", "Title"], ["artist", "Artist"], ["discNo", "Disc"], ["genre", "Genre"]];
 const NUMBERS = new Set(["year", "trackNo", "discNo"]);
+const SONG_NAMES = { trackNo: "Track number", title: "Title", artist: "Artist", discNo: "Disc", genre: "Genre" };
+/** A field's MusicBrainz button: an album field's, or a song column's (fills every song). */
+const mbButton = (field, label, column = false) =>
+  `<button class="tags-mb" type="button" data-mb="${field}"${column ? ' data-column="1"' : ""} title="Fill from MusicBrainz"
+    aria-label="Fill ${esc(label)}${column ? " of every song" : ""} from MusicBrainz">MB</button>`;
 const COVER_MAX = 20 * 1024 * 1024;
 
 async function albumPage(el, id, pick, dialog, guard) {
@@ -205,7 +211,7 @@ async function albumPage(el, id, pick, dialog, guard) {
           <div class="tags-cover">${coverHtml(album)}</div>
           <div class="tags-album-main">
             <div class="tags-album-fields">
-              ${ALBUM_FIELDS.map(([f, label]) => `<label class="field"><span>${label}</span>${input(f, album[f], label)}</label>`).join("")}
+              ${ALBUM_FIELDS.map(([f, label]) => `<div class="field"><span class="tags-label">${label}${mbButton(f, label)}</span>${input(f, album[f], label)}</div>`).join("")}
             </div>
             <div class="tags-cover-tools">
               <button class="btn btn-small" type="button" data-tags="upload">Upload a picture</button>
@@ -214,9 +220,9 @@ async function albumPage(el, id, pick, dialog, guard) {
             </div>
           </div>
         </div>
-        <p class="people-note">Album, album artist, year and genre are written into every song on it. A new cover goes into the album’s folder as cover.jpg, and into its songs that have no picture of their own.</p>
+        <p class="people-note">Album, album artist, year and genre are written into every song on it. A new cover goes into the album’s folder as cover.jpg, and into its songs that have no picture of their own. <b>MB</b> fills a field from MusicBrainz (a column’s fills every song); nothing is written until you save.</p>
         <div class="tags-table-wrap"><table class="tags-table">
-          <thead><tr>${SONG_FIELDS.map(([, label]) => `<th>${label}</th>`).join("")}<th></th></tr></thead>
+          <thead><tr>${SONG_FIELDS.map(([f, label]) => `<th><span class="tags-label">${label}${mbButton(f, SONG_NAMES[f], true)}</span></th>`).join("")}<th></th></tr></thead>
           <tbody>${album.songs.map((s) => `<tr data-song="${s.id}"${s.id === pick ? ' class="picked"' : ""}>
             ${SONG_FIELDS.map(([f, label]) => `<td>${input(f, s[f], `${label}: ${s.title}`, s.id)}</td>`).join("")}
             <td class="tags-format">${esc(s.format)}</td></tr>`).join("")}</tbody>
@@ -253,6 +259,40 @@ async function albumPage(el, id, pick, dialog, guard) {
     if (staged) out.cover = staged.cover;
     return out;
   };
+  // MusicBrainz's details for this album, once its release is settled (the first button press).
+  let mb = null;
+  const fill = async (button) => {
+    const field = button.dataset.mb;
+    const column = button.dataset.column === "1";
+    if (!mb) {
+      button.disabled = true;
+      try {
+        let r = await api.tagMusicBrainz(id);
+        if (r.choices) r = await pickRelease(a.album, r.choices, (release) => api.tagMusicBrainz(id, release));
+        if (!r) return;
+        mb = r;
+      } catch (err) {
+        toast(err.message || "Couldn’t reach MusicBrainz");
+        return;
+      } finally { button.disabled = false; }
+    }
+    const set = (i, v) => { if (v !== null && v !== undefined && v !== "") i.value = String(v); };
+    if (!column) {
+      const v = mb.album[field];
+      if (v === null || v === undefined || v === "") { toast(`MusicBrainz has no ${field === "albumArtist" ? "album artist" : field} for this album`); return; }
+      set(el.querySelector(`.tags-input[data-field="${field}"]:not([data-song])`), v);
+    } else {
+      const inputs = [...el.querySelectorAll(`.tags-input[data-field="${field}"][data-song]`)];
+      let filled = 0;
+      for (const i of inputs) {
+        const v = mb.songs[i.dataset.song]?.[field];
+        if (v !== null && v !== undefined && v !== "") { set(i, v); filled++; }
+      }
+      if (!filled) toast(field === "discNo" ? "This release has one disc" : `MusicBrainz has no ${SONG_NAMES[field].toLowerCase()} for these songs`);
+      else if (filled < inputs.length) toast(`Filled ${filled} of ${plural(inputs.length, "song")}: the rest aren’t on ${mb.release.title}`);
+    }
+    count();
+  };
   const off = new AbortController(); // the page's box is shared by every page: these go when it's left
   const useCover = (picked) => { staged = picked; showCover(); count(); };
   el.addEventListener("input", (e) => { if (e.target.matches(".tags-input")) count(); }, { signal: off.signal });
@@ -268,6 +308,8 @@ async function albumPage(el, id, pick, dialog, guard) {
   }, { signal: off.signal });
   el.addEventListener("click", async (e) => {
     if (e.target.closest("[data-tags=cancel]")) { staged = null; draw(a); return; }
+    const mbPress = e.target.closest("[data-mb]");
+    if (mbPress) { fill(mbPress); return; }
     if (e.target.closest("[data-tags=upload]")) { el.querySelector(".tags-cover-file").click(); return; }
     if (e.target.closest("[data-tags=musicbrainz]")) {
       pickCover(id, a.album, { onPick: async ({ mbid }) => useCover(await api.tagStageCoverMbid(mbid)) });

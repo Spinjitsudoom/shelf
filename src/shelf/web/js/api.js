@@ -128,6 +128,7 @@ export const api = {
   tagArtists: () => request("GET", "admin/tags/artists"),
   tagArtist: (name) => request("GET", `admin/tags/artist?name=${encodeURIComponent(name)}`),
   tagAlbum: (id) => request("GET", `admin/tags/album/${id}`),
+  tagMusicBrainz: (id, release) => request("GET", `admin/tags/album/${id}/musicbrainz${release ? `?release=${encodeURIComponent(release)}` : ""}`),
   tagGenres: () => request("GET", "admin/tags/genres"),
   tagSaveAlbum: (id, body) => request("POST", `admin/tags/album/${id}`, body),
   tagRenamePreview: (name, to) => request("GET", `admin/tags/rename?name=${encodeURIComponent(name)}&to=${encodeURIComponent(to)}`),
