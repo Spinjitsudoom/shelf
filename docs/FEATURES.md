@@ -283,6 +283,22 @@ Redmi 9.
   (its Admin is the web page). Tests `tests/test_tagwrite.py`, `test_tagedit.py`,
   `test_tagedit_api.py`, `tests/browser/tags_check.py`. Tried on a copy of a real FLAC and a
   made MP3 with cover, lyrics, comment and TXXX frames: only the asked fields changed.
+- **2.1.6 (unreleased): album covers in the tag editor.** Owner (2026-12-13): cover.jpg in the
+  album's folder, and the picture into the songs without one. Spec
+  `docs/superpowers/specs/2026-12-13-tag-editor-cover-design.md`, plan
+  `docs/superpowers/plans/2026-12-13-tag-editor-cover.md`. `albumcover.py`: `prepare` (JPEG q90,
+  ≤1500 px), `place` (every `cover.*` in the album folder, and what a disc folder would show
+  first, moved to `<data>/covers-replaced/`; then `cover.jpg`), `shares_folder` (then
+  `coverfix.save` for the album instead). `tagwrite.embed_cover` (ID3 APIC, MP4 covr, FLAC
+  picture, Ogg METADATA_BLOCK_PICTURE; ASF/APE refused) over the shared `_safely` copy-check-
+  replace. `TagJob.start(..., cover=CoverEdit)`: folder picture, art-less songs, found/kept cover
+  for the album dropped, `tag_edits` row field `cover`. Cover revisions: table `cover_revs`,
+  `covers.version/bump/load_revs`, so a cover.jpg replaced at the same path gets a new `?v=`.
+  API `POST /api/admin/tags/cover` (raw picture, 20 MB) and `/cover/mbid`, `GET
+  /api/admin/tags/cover/{token}` (staged in `<data>/tag-covers`, a day), save body `cover`.
+  Web: cover thumbnail and buttons on the album page ("Save cover"), `coverpick.js` (the
+  MusicBrainz chooser, shared with Library health). Android: none. Tests `test_albumcover.py`,
+  `test_cover_revs.py`, additions to `test_tagwrite.py`, `test_tagedit_api.py`, `tags_check.py`.
 - **2.1.6 (unreleased): the console keyboard, PS4 style.** Owner (2026-12-13): like the PS4's
   on-screen keyboard; gyro aiming considered and dropped. Spec
   `docs/superpowers/specs/2026-12-13-console-keyboard-design.md`. `osk.js`: number row always on,

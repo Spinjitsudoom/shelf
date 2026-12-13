@@ -603,6 +603,13 @@ edits its album, album artist, year and genre (written into every song on it) an
 number, title, artist, disc and genre, saved in one go. An artist's page renames them on every
 song that credits them; renaming to a name that's already there joins the two.
 
+An album's page also sets its cover: **Upload a picture** (JPEG, PNG or WebP) or **Find on
+MusicBrainz**, then Save. The cover goes into the album's folder as cover.jpg, and into each of
+its songs that has no picture of its own (songs that have one keep it). A cover picture already
+in the folder is moved into Shelf's data folder (`covers-replaced`), never deleted. A folder
+that holds other albums' songs too gets no cover.jpg (it would become their cover as well): the
+cover is kept by Shelf for that album instead. Pictures are saved as JPEGs of at most 1500 px.
+
 The changes are written into the music files, so other players and taggers see them too. Shelf
 writes a copy next to the file, reads it back to check it, and only then puts it in the file's
 place: a file it can't write (in use, read-only, a kind of file it can't tag) is left exactly as
