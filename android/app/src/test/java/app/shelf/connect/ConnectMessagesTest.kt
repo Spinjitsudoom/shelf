@@ -58,6 +58,8 @@ class ConnectMessagesTest {
         assertEquals("album/5", nativeRoute("#/album/5"))
         assertEquals("favourites", nativeRoute("#/liked"))
         assertEquals("artist/AC%2FDC", nativeRoute("#/artist/AC%2FDC"))
+        assertEquals("genre/r%26b?decade=1990", nativeRoute("#/genre/r%26b?decade=1990"))
+        assertEquals("decade/1980", nativeRoute("#/decade/1980"))
         assertNull(nativeRoute("#/"))
         assertNull(nativeRoute(null))
     }

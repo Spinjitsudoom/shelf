@@ -87,6 +87,11 @@ object Routes {
         page.trimStart('/').ifBlank { "index.html" }.split('/').joinToString("/") { android.net.Uri.encode(it) }
     fun pluginPage(id: String, page: String) = "web/plugin/${android.net.Uri.encode(id)}/${android.net.Uri.encode(page.trimStart('/').ifBlank { "index.html" })}" // blank is its index
     fun mix(key: String) = "mix/${android.net.Uri.encode(key)}"
+    const val MADE = "made"
+    const val RELEASES = "web/releases"
+    /** A genre's page, a decade's, or both: the web's addresses (#/genre/rock?decade=1990, #/decade/1990). */
+    fun genre(genre: String?, decade: Int?) = if (genre == null) "decade/$decade"
+        else "genre/${android.net.Uri.encode(genre)}" + (decade?.let { "?decade=$it" } ?: "")
     fun trackRadio(id: Int) = "radio/track/$id"
     fun artistRadio(name: String) = "radio/artist/${android.net.Uri.encode(name)}"
 }
@@ -443,7 +448,8 @@ fun AppNav(container: AppContainer, signedOut: SignedOutHandler, player: PlayerC
             }
             composable(Routes.SEARCH) {
                 app.shelf.ui.search.SearchScreen(container.api!!, onPlay, openAlbum, openArtist, onShow = { nav.navigate(Routes.podcast(it)) }, say = say,
-                    onPlaylist = { nav.navigate(Routes.playlist(it)) }, onProfile = { nav.navigate(Routes.profile(it)) }, pluginLinks = pluginLinks)
+                    onPlaylist = { nav.navigate(Routes.playlist(it)) }, onProfile = { nav.navigate(Routes.profile(it)) }, pluginLinks = pluginLinks,
+                    onBrowse = { r -> if (r == Routes.LIBRARY) nav.navigateTab(r) else nav.navigate(r) })
             }
             composable(Routes.LIBRARY) {
                 LibraryScreen(source, { nav.navigate(Routes.FAVOURITES) }, { nav.navigate(Routes.playlist(it)) }, openAlbum, openArtist, signedOut,
@@ -523,6 +529,18 @@ fun AppNav(container: AppContainer, signedOut: SignedOutHandler, player: PlayerC
                 }
             }
             composable("mix/{key}") { MixScreen(it.arguments!!.getString("key")!!, source, onPlay, back, signedOut) }
+            composable(Routes.MADE) { app.shelf.ui.browse.MadeForYouScreen(source, { nav.navigate(Routes.mix(it)) }, back, signedOut) }
+            if (api != null) {
+                composable("genre/{genre}?decade={decade}", listOf(navArgument("genre") { type = NavType.StringType },
+                    navArgument("decade") { type = NavType.IntType; defaultValue = 0 })) {
+                    app.shelf.ui.browse.GenreScreen(it.arguments!!.getString("genre"), it.arguments!!.getInt("decade").takeIf { d -> d > 0 }, api, source,
+                        onPlay, { k -> nav.navigate(Routes.mix(k)) }, openAlbum, openArtist, { r -> nav.navigate(r) }, back, signedOut, say)
+                }
+                composable("decade/{decade}", listOf(navArgument("decade") { type = NavType.IntType })) {
+                    app.shelf.ui.browse.GenreScreen(null, it.arguments!!.getInt("decade"), api, source,
+                        onPlay, { k -> nav.navigate(Routes.mix(k)) }, openAlbum, openArtist, { r -> nav.navigate(r) }, back, signedOut, say)
+                }
+            }
             composable(Routes.SETTINGS) {
                 app.shelf.ui.settings.SettingsScreen(container, app.shelf.BuildConfig.VERSION_NAME, onChangeServer, onSignOut, back,
                     onAdmin = { nav.navigate(Routes.ADMIN) }, onEqualizer = { nav.navigate(Routes.EQUALIZER) },
@@ -556,6 +574,10 @@ fun AppNav(container: AppContainer, signedOut: SignedOutHandler, player: PlayerC
             }
             composable(Routes.REQUESTS) {
                 app.shelf.ui.web.WebPageScreen(container.store.server ?: "", container.store.token, "?embed#/requests", back)
+            }
+            composable(Routes.RELEASES) {
+                // New releases from the artists you follow that aren't on the shelf: the web app's page
+                app.shelf.ui.web.WebPageScreen(container.store.server ?: "", container.store.token, "?embed#/releases", back)
             }
         }
         }

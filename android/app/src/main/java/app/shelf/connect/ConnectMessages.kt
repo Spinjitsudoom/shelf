@@ -129,6 +129,8 @@ fun webHref(route: String): String = if (route == "favourites") "#/liked" else "
 /** The app's page for a web link, or null when there isn't one. */
 fun nativeRoute(href: String?): String? {
     val path = href?.removePrefix("#/")?.substringBefore('?')?.takeIf { it.isNotBlank() && href.startsWith("#/") } ?: return null
+    // A genre's page keeps its decade ("90s Rock": #/genre/rock?decade=1990).
+    if (path.startsWith("genre/")) return href.removePrefix("#/")
     return if (path == "liked") "favourites" else path
 }
 

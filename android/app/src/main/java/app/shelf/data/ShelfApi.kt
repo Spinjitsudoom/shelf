@@ -269,6 +269,14 @@ class ShelfApi(private val base: HttpUrl, private val tokenProvider: () -> Strin
     suspend fun reorderPlaylist(id: Int, entryIds: List<Int>) =
         send("PUT", "api/playlists/$id/order", buildJsonObject { putJsonArray("entryIds") { entryIds.forEach { add(it) } } }.toString())
 
+    /** Browse all's tiles: genres, decades, and covers for Your library's. */
+    suspend fun browse(): BrowseAll = call("api/browse", BrowseAll.serializer())
+
+    /** A genre's page, a decade's, or both ("90s Rock"). */
+    suspend fun browsePage(genre: String?, decade: Int?): BrowsePage = call(url("api/browse/page").newBuilder().apply {
+        genre?.let { addQueryParameter("genre", it) }; decade?.let { addQueryParameter("decade", it.toString()) }
+    }.build(), BrowsePage.serializer())
+
     /** Song or artist radio: the seed, then songs from across the library that fit it. */
     suspend fun radio(track: Int? = null, artist: String? = null): MixDetail = call(url("api/radio").newBuilder().apply {
         track?.let { addQueryParameter("track", it.toString()) }; artist?.let { addQueryParameter("artist", it) }

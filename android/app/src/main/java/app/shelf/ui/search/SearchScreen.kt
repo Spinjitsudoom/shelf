@@ -28,6 +28,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextField
 import androidx.compose.material3.TextFieldDefaults
 import androidx.compose.runtime.Composable
+import app.shelf.ui.browse.browseSections
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -92,7 +93,10 @@ private val FILTERS = listOf("all" to "All", "songs" to "Songs", "artists" to "A
 @Composable
 fun SearchScreen(api: ShelfApi, onPlay: (List<Track>, Int, PlayContext) -> Unit, onAlbum: (Int) -> Unit, onArtist: (String) -> Unit,
                  onShow: (Int) -> Unit = {}, say: (String) -> Unit = {}, onPlaylist: (Int) -> Unit = {}, onProfile: (Int) -> Unit = {},
-                 pluginLinks: app.shelf.ui.common.PluginLinks? = null) {
+                 pluginLinks: app.shelf.ui.common.PluginLinks? = null, onBrowse: (String) -> Unit = {}) {
+    // Browse all's tiles, under the search box while nothing is typed.
+    var tiles by remember { mutableStateOf<app.shelf.data.BrowseAll?>(null) }
+    LaunchedEffect(Unit) { tiles = try { api.browse() } catch (e: app.shelf.data.ShelfError) { null } }
     val vm: SearchViewModel = viewModel(factory = viewModelFactory { initializer { SearchViewModel(api::search) } })
     val query by vm.query.collectAsStateWithLifecycle()
     val results by vm.results.collectAsStateWithLifecycle()
@@ -166,9 +170,11 @@ fun SearchScreen(api: ShelfApi, onPlay: (List<Track>, Int, PlayContext) -> Unit,
                             Text(q, style = MaterialTheme.typography.bodyLarge, color = Shelf.colors.ink)
                         }
                     }
-                } else item {
+                } else if (tiles == null) item {
                     Text("Find anything on your shelf.", style = MaterialTheme.typography.bodyLarge, color = Shelf.colors.ink2, modifier = Modifier.padding(16.dp))
                 }
+                if (tiles != null) browseSections(tiles, { c -> c?.let { api.coverUrl(it.albumId, it.cover, 160) } }, onBrowse)
+                item { androidx.compose.foundation.layout.Spacer(Modifier.padding(12.dp)) }
             }
             Load.Loading -> Box(Modifier.fillMaxSize().padding(top = 40.dp), contentAlignment = Alignment.TopCenter) {
                 CircularProgressIndicator(color = Shelf.colors.cobalt, strokeWidth = 3.dp)

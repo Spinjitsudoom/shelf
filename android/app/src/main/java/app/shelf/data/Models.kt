@@ -108,6 +108,25 @@ data class PlaylistDetail(
     val missingSongs: List<MissingSong> = emptyList(),
 )
 
+/** A Browse all tile, or a card on a genre or decade page (browse.py): a genre, a decade, or both. */
+@Serializable data class BrowseTile(val genre: String? = null, val decade: Int? = null, val name: String = "", val songs: Int = 0,
+                                    val color: String? = null, val cover: CoverRef? = null)
+
+/** A cover and colour for one of Your library's tiles. */
+@Serializable data class TileArt(val cover: CoverRef? = null, val color: String? = null)
+
+@Serializable data class BrowseAll(val genres: List<BrowseTile> = emptyList(), val decades: List<BrowseTile> = emptyList(),
+                                   val library: Map<String, TileArt?> = emptyMap())
+
+/** A genre's or decade's page: its mixes, artists, albums, songs, and the pages near it. */
+@Serializable
+data class BrowsePage(
+    val kind: String = "Genre", val title: String, val genre: String? = null, val decade: Int? = null, val songs: Int = 0,
+    val color: String? = null, val cover: CoverRef? = null, val mixes: List<MixSummary> = emptyList(),
+    val artists: List<ArtistSummary> = emptyList(), val albums: List<Album> = emptyList(), val tracks: List<Track> = emptyList(),
+    val slices: List<BrowseTile> = emptyList(), val near: List<BrowseTile> = emptyList(), val shuffle: List<Track> = emptyList(),
+)
+
 @Serializable
 data class MixSummary(
     val key: String, val name: String, val description: String = "", val color: String? = null,

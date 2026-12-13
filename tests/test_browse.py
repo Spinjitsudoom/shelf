@@ -9,7 +9,8 @@ NOW = 1_800_000_000.0
 
 def song(i, *, artist="A", album=1, genre="Rock", year=1995, added=0.0, cover="c.jpg"):
     return {"id": i, "title": f"Song {i}", "artist": artist, "album_artist_name": artist, "album_id": album,
-            "album_key": f"k{album}", "year": year, "genre": genre, "added_at": added, "cover_src": cover}
+            "album_key": f"k{album}", "year": year, "genre": genre, "added_at": added, "cover_src": cover,
+            "disc_no": 1, "track_no": i}
 
 
 def genres_of(r):

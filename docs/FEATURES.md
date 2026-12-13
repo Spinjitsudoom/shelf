@@ -323,6 +323,27 @@ Redmi 9.
   contact); `releases.urgent()` puts requests someone waits for (the MB buttons, the cover
   chooser, a disc put in the ripper) ahead of background ones, which keep out of the way for 3 s
   after; the Admin list of changes updates in place (stays open and scrolled while the pass runs).
+- **2.1.6 (unreleased): Browse all, genre and decade pages.** Owner (2026-12-13, from a mockup:
+  the genre page is the two versions combined). Spec
+  `docs/superpowers/specs/2026-12-13-browse-genres-design.md`. The grid button in the top search
+  bar opens `#/browse` (it opened Albums): Your library (Albums, Artists, Playlists, Podcasts, Made
+  for you, New releases, Recently added, Friend activity), Genres (broad genres with ≥ 20 songs,
+  most first) and Decades (≥ 20 songs, oldest first); each tile its lead album's colour (darkened
+  to 4.5:1 for white text, `tiles.js` `tileColor`) with that cover tilted in the corner; the same
+  tiles under an empty search box (they replaced the per-mix tiles). `#/made`: every mix of the
+  day. `#/genre/<genre>`, `#/decade/<year>`, `#/genre/<genre>?decade=<year>`: header (colour
+  fading into the page, lead cover tilted, Play = its Mix, Shuffle = 100 of its songs), Mixes
+  from your <x> (Mix, Deep Cuts, New in, Favourites; each a normal mix under key
+  `g.<kind>.<decade|0>.<base64url genre>` through `/api/mixes/{key}`, so mix pages, play context
+  and saving work everywhere), top artists and albums (30, Show all), top 10 songs, by decade /
+  by genre cards, Near <x> (broader, narrower, then broad genres sharing artists).
+  Server `browse.py` (pure) + `/api/browse`, `/api/browse/page`; cached per person, day, library
+  change and hearts. Android: the tiles under the search box (its own library tiles: Your
+  library, Favourites, Podcasts, Made for you, New releases (web page), Friend activity),
+  `MadeForYouScreen`, `GenreScreen` (`ui/browse/BrowseScreens.kt`, `Tiles.kt`), routes `made`,
+  `genre/{genre}?decade=`, `decade/{decade}`; Connect keeps a genre page's decade. Tests
+  `test_browse.py`, `test_browse_api.py`, `tests/js/tiles.test.mjs`, `tests/browser/browse_check.py`,
+  Android `TilesTest`, `ConnectMessagesTest`.
 - **2.1.6 (unreleased): Edit tags quick on a big library.** Owner (2026-12-13): on the server
   (51,000 songs) All artists took 3-6 s, an artist's page 4-13 s, searches 13-29 s (piled up).
   `tagedit.artist_index(conn)`: every credited name (folded) with its album keys and song ids,

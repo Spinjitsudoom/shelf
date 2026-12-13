@@ -419,6 +419,22 @@ Home has a **Made for you** row, worked out for each person from what they play 
   Autoplay carries on.
 - **Save as playlist** keeps a mix (to edit it, or download it).
 
+All of them are on one page too: **Made for you** on Browse all.
+
+### Browse all, genres and decades
+
+The grid button at the end of the search bar opens **Browse all** (on phones, it's under the
+search box): tiles for your library, every broad genre the shelf has at least 20 songs of, and
+every decade. Each tile takes its colour from one of its albums, with that cover tilted in the
+corner.
+
+A genre's or a decade's page has its own mixes, worked out from your listening: **<Genre> Mix**
+(what you play most of it, with songs that fit), **Deep Cuts** (songs of it you haven't played
+in six months, from the artists you play first), **New in** (newest added) and **Favourites**
+(your hearted ones). Then its top artists, albums and songs, a card for each decade (on a genre's
+page) or genre (on a decade's), so "90s Rock" is a tap away, and the genres near it. Play starts
+its Mix; Shuffle plays a hundred of its songs at random.
+
 ### Your genres
 
 Tell Shelf which genres you want **more** or **less** of: tap a genre once for More, again for
