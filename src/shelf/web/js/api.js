@@ -29,8 +29,9 @@ async function request(method, path, body) {
     res = await fetch(`api/${path}`, {
       method,
       credentials: "same-origin",
-      headers: body ? { "Content-Type": "application/json" } : undefined,
-      body: body ? JSON.stringify(body) : undefined,
+      // A Blob (a picture) goes as it is; anything else as JSON.
+      headers: body ? { "Content-Type": body instanceof Blob ? body.type || "application/octet-stream" : "application/json" } : undefined,
+      body: body ? (body instanceof Blob ? body : JSON.stringify(body)) : undefined,
     });
   } catch {
     setOffline(true);
@@ -132,6 +133,8 @@ export const api = {
   tagRenamePreview: (name, to) => request("GET", `admin/tags/rename?name=${encodeURIComponent(name)}&to=${encodeURIComponent(to)}`),
   tagRename: (name, to) => request("POST", "admin/tags/rename", { name, to }),
   tagJob: () => request("GET", "admin/tags/job"),
+  tagStageCover: (file) => request("POST", "admin/tags/cover", file),
+  tagStageCoverMbid: (mbid) => request("POST", "admin/tags/cover/mbid", { mbid }),
   genres: () => request("GET", "me/genres"),
   words: (q) => request("GET", `words?q=${encodeURIComponent(q)}`),
   // New picks make today's mixes again (the server keys them by your picks).

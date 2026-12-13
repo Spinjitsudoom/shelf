@@ -5,6 +5,7 @@
 
 import { api, invalidate } from "./api.js";
 import { esc, plural, toast } from "./util.js";
+import { pickCover } from "./coverpick.js";
 
 const ONLY_ADMINS = `<div class="page"><div class="empty"><strong>Only admins can open this</strong>Ask the person who runs this server. <a href="#/" style="text-decoration:underline">Go home</a></div></div>`;
 const CHUNK = 200; // artists drawn at a time as the list scrolls
@@ -176,10 +177,21 @@ async function artistPage(el, name, dialog) {
 const ALBUM_FIELDS = [["album", "Album"], ["albumArtist", "Album artist"], ["year", "Year"], ["genre", "Genre"]];
 const SONG_FIELDS = [["trackNo", "#"], ["title", "Title"], ["artist", "Artist"], ["discNo", "Disc"], ["genre", "Genre"]];
 const NUMBERS = new Set(["year", "trackNo", "discNo"]);
+const COVER_MAX = 20 * 1024 * 1024;
 
 async function albumPage(el, id, pick, dialog, guard) {
   const [a, genres] = await Promise.all([api.tagAlbum(id), api.tagGenres().catch(() => [])]);
   let failed = [];
+  let staged = null; // a picked cover waiting for Save: { cover, image } from the server
+  const coverHtml = (album) => {
+    const src = staged?.image || (album.cover ? `api/albums/${id}/cover?size=320&v=${album.cover}` : "");
+    return src ? `<img src="${esc(src)}" alt="Cover of ${esc(album.album)}">` : `<span>No cover</span>`;
+  };
+  const showCover = () => {
+    const box = el.querySelector(".tags-cover");
+    box.innerHTML = coverHtml(a);
+    box.classList.toggle("changed", !!staged);
+  };
   const input = (field, value, label, song = null) => `<input class="tags-input${NUMBERS.has(field) ? " tags-num" : ""}" data-field="${field}"${song ? ` data-song="${song}"` : ""}
       value="${esc(value ?? "")}" data-was="${esc(value ?? "")}" aria-label="${esc(label)}" autocomplete="off" spellcheck="false"
       ${NUMBERS.has(field) ? 'inputmode="numeric" maxlength="4"' : 'maxlength="500"'}${field === "genre" ? ' list="tags-genres"' : ""}>`;
@@ -189,10 +201,20 @@ async function albumPage(el, id, pick, dialog, guard) {
         ${back(artistHref(album.albumArtist), album.albumArtist)}
         <header class="page-head"><h1 class="page-title">Edit tags</h1></header>
         <datalist id="tags-genres">${genres.map((g) => `<option value="${esc(g)}">`).join("")}</datalist>
-        <div class="tags-album-fields">
-          ${ALBUM_FIELDS.map(([f, label]) => `<label class="field"><span>${label}</span>${input(f, album[f], label)}</label>`).join("")}
+        <div class="tags-album-head">
+          <div class="tags-cover">${coverHtml(album)}</div>
+          <div class="tags-album-main">
+            <div class="tags-album-fields">
+              ${ALBUM_FIELDS.map(([f, label]) => `<label class="field"><span>${label}</span>${input(f, album[f], label)}</label>`).join("")}
+            </div>
+            <div class="tags-cover-tools">
+              <button class="btn btn-small" type="button" data-tags="upload">Upload a picture</button>
+              <button class="btn btn-small" type="button" data-tags="musicbrainz">Find on MusicBrainz</button>
+              <input class="tags-cover-file" type="file" accept="image/jpeg,image/png,image/webp" hidden>
+            </div>
+          </div>
         </div>
-        <p class="people-note">Album, album artist, year and genre are written into every song on it.</p>
+        <p class="people-note">Album, album artist, year and genre are written into every song on it. A new cover goes into the album’s folder as cover.jpg, and into its songs that have no picture of their own.</p>
         <div class="tags-table-wrap"><table class="tags-table">
           <thead><tr>${SONG_FIELDS.map(([, label]) => `<th>${label}</th>`).join("")}<th></th></tr></thead>
           <tbody>${album.songs.map((s) => `<tr data-song="${s.id}"${s.id === pick ? ' class="picked"' : ""}>
@@ -216,9 +238,10 @@ async function albumPage(el, id, pick, dialog, guard) {
     const albumWide = changed.some((i) => !i.dataset.song);
     const songs = albumWide ? el.querySelectorAll("tr[data-song]").length : new Set(changed.map((i) => i.dataset.song)).size;
     const save = el.querySelector(".tags-save");
-    save.disabled = !changed.length;
-    save.textContent = changed.length ? `Save ${plural(songs, "song")}` : "Save";
-    guard(changed.length ? () => dialog({ title: "Leave without saving?", text: "The changes on this album aren’t saved.", confirm: "Leave", danger: true }) : null);
+    save.disabled = !changed.length && !staged;
+    save.textContent = staged ? (changed.length ? `Save cover and ${plural(songs, "song")}` : "Save cover")
+      : changed.length ? `Save ${plural(songs, "song")}` : "Save";
+    guard(changed.length || staged ? () => dialog({ title: "Leave without saving?", text: "The changes on this album aren’t saved.", confirm: "Leave", danger: true }) : null);
   };
   const body = () => {
     const out = { album: {}, songs: {} };
@@ -227,12 +250,29 @@ async function albumPage(el, id, pick, dialog, guard) {
       if (i.dataset.song) (out.songs[i.dataset.song] ??= {})[i.dataset.field] = v;
       else out.album[i.dataset.field] = v;
     }
+    if (staged) out.cover = staged.cover;
     return out;
   };
   const off = new AbortController(); // the page's box is shared by every page: these go when it's left
+  const useCover = (picked) => { staged = picked; showCover(); count(); };
   el.addEventListener("input", (e) => { if (e.target.matches(".tags-input")) count(); }, { signal: off.signal });
+  el.addEventListener("change", async (e) => {
+    if (!e.target.matches(".tags-cover-file")) return;
+    const file = e.target.files[0];
+    e.target.value = "";
+    if (!file) return;
+    if (file.size > COVER_MAX) { toast("That picture is too big (20 MB at most)"); return; }
+    try {
+      useCover(await api.tagStageCover(file));
+    } catch (err) { toast(err.message || "Couldn’t use that picture"); }
+  }, { signal: off.signal });
   el.addEventListener("click", async (e) => {
-    if (e.target.closest("[data-tags=cancel]")) { draw(a); return; }
+    if (e.target.closest("[data-tags=cancel]")) { staged = null; draw(a); return; }
+    if (e.target.closest("[data-tags=upload]")) { el.querySelector(".tags-cover-file").click(); return; }
+    if (e.target.closest("[data-tags=musicbrainz]")) {
+      pickCover(id, a.album, { onPick: async ({ mbid }) => useCover(await api.tagStageCoverMbid(mbid)) });
+      return;
+    }
     const save = e.target.closest(".tags-save");
     if (!save) return;
     const bad = changedInputs().find((i) => NUMBERS.has(i.dataset.field) && i.value.trim() && !/^\d{1,4}$/.test(i.value.trim()));
@@ -249,6 +289,7 @@ async function albumPage(el, id, pick, dialog, guard) {
     }
     invalidate();
     failed = state.failed;
+    staged = null;
     guard(null);
     Object.assign(a, await api.tagAlbum(id));
     draw(a);

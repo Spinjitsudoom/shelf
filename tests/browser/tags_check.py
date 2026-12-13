@@ -1,6 +1,6 @@
 """The tag editor in Admin, in a real browser (headless Chromium): the Edit tags group's search,
 the album editor saving into the files, every artist with a filter, renaming an artist, and
-nothing of it showing outside Admin. Admin tools stay in Admin (owner, 2026-12-12).
+nothing of it showing outside Admin, and an album's cover picked, cancelled and saved. Admin tools stay in Admin (owner, 2026-12-12).
 
 Run it by name (it isn't part of the normal suite):
 
@@ -141,6 +141,49 @@ def test_every_artist_and_rename(shelf):
     b.wait("renamed", lambda: b.eval("location.hash") == "#/admin/tags/artist/The%20Band", 30)
     names = [a["name"] for a in server.get("/api/admin/tags/artists", token)]
     assert names == ["The Band"]
+    assert b.eval("window.__errors") == []
+
+
+UPLOAD = """((kind) => {
+  const input = document.querySelector('.tags-cover-file');
+  const make = kind === 'text' ? Promise.resolve(new Blob(['not a picture'], { type: 'image/png' }))
+    : new Promise((done) => { const c = document.createElement('canvas'); c.width = c.height = 40;
+        const g = c.getContext('2d'); g.fillStyle = '#2040e0'; g.fillRect(0, 0, 40, 40); c.toBlob(done, 'image/png'); });
+  return make.then((blob) => { const dt = new DataTransfer(); dt.items.add(new File([blob], 'new.png', { type: 'image/png' }));
+    input.files = dt.files; input.dispatchEvent(new Event('change', { bubbles: true })); return true; });
+})"""
+
+
+def cover_src(b):
+    return b.eval("document.querySelector('.tags-cover img')?.getAttribute('src') || ''")
+
+
+def test_a_new_cover(shelf):
+    server, b, token = shelf
+    aid = next(a["id"] for a in server.get("/api/albums", token) if a["title"] in ("First", "Firsts"))  # renamed earlier
+    go(b, server, f"#/admin/tags/album/{aid}")
+    b.wait("the cover", lambda: b.eval("!!document.querySelector('.tags-cover img') && !!document.querySelector('[data-tags=upload]')"
+                                        " && !!document.querySelector('[data-tags=musicbrainz]')"))
+    old = cover_src(b)
+    assert f"api/albums/{aid}/cover" in old
+    # Not a picture: the server says so, nothing waits to be saved.
+    b.eval(UPLOAD + "('text')")
+    b.wait("refused", lambda: "isn’t a picture" in text(b, "#toast"))
+    assert cover_src(b) == old and b.eval("document.querySelector('.tags-save').disabled")
+    # A picture: shown, waiting; Cancel brings the old one back.
+    b.eval(UPLOAD + "('png')")
+    b.wait("the new cover shown", lambda: cover_src(b).startswith("api/admin/tags/cover/"))
+    assert text(b, ".tags-save") == "Save cover" and not b.eval("document.querySelector('.tags-save').disabled")
+    b.eval("document.querySelector('[data-tags=cancel]').click(), true")
+    b.wait("back to the old one", lambda: cover_src(b) == old)
+    assert b.eval("document.querySelector('.tags-save').disabled")
+    # Saved: cover.jpg in the album's folder, and the album's cover has a new address.
+    b.eval(UPLOAD + "('png')")
+    b.wait("the new cover shown again", lambda: cover_src(b).startswith("api/admin/tags/cover/"))
+    b.eval("document.querySelector('.tags-save').click(), true")
+    b.wait("saved", lambda: f"api/albums/{aid}/cover" in cover_src(b) and cover_src(b) != old, 30)
+    assert (server.cfg.music_dirs[0] / "Band" / "2001 - First" / "cover.jpg").is_file()
+    assert b.eval("document.querySelector('.tags-save').disabled")
     assert b.eval("window.__errors") == []
 
 

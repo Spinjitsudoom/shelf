@@ -9,6 +9,7 @@ import { mountWebhooks } from "./webhooks.js";
 import { group, shell, wire } from "./settingsnav.js";
 import { mountAdminPlugins } from "./plugins.js";
 import { mountTagSearch } from "./tagedit.js";
+import { pickCover } from "./coverpick.js";
 
 const ADMIN_GROUPS = [
   ["overview", "Overview"],
@@ -234,45 +235,21 @@ function speedHtml(p) {
       `<li><b>${r.seconds} s</b> <span class="health-path">${esc(r.method)} ${esc(r.path)}</span> <span class="health-by">${esc(ago(r.at))}</span></li>`).join("")}</ul>` : ""}`;
 }
 
-/** Pick a cover for an album from what MusicBrainz has. */
-async function chooseCover(albumId, title, done) {
-  const d = document.createElement("dialog");
-  d.className = "dialog cover-dialog";
-  d.innerHTML = `<form method="dialog"><h2>A cover for ${esc(title)}</h2>
-    <p class="cover-status">Looking on MusicBrainz…</p><div class="cover-grid"></div>
-    <div class="dialog-actions"><button class="btn" type="button" data-cover="own">Use the album’s own</button><button class="btn" value="cancel">Close</button></div></form>`;
-  document.body.append(d);
-  d.addEventListener("close", () => d.remove());
-  d.showModal();
-  const status = d.querySelector(".cover-status");
-  // Listening from the start: "Use the album's own" works while MusicBrainz is still being asked
-  // (slow when it's busy, or while Find missing covers is running).
-  d.addEventListener("click", async (e) => {
-    const own = e.target.closest('[data-cover="own"]');
-    const pick = e.target.closest(".cover-pick");
-    if (!own && !pick) return;
-    status.textContent = own ? "Going back to the album’s own cover…" : "Downloading the cover…";
-    try {
-      if (own) {
+/** Pick a cover for an album from what MusicBrainz has, or keep its own (coverpick.js). */
+function chooseCover(albumId, title, done) {
+  pickCover(albumId, title, {
+    own: true,
+    onPick: async (choice) => {
+      if (choice.own) {
         const album = await api.dropFoundCover(albumId);
         toast(album.hadFound ? "Back to the album’s own cover. It won’t be listed again." : "Keeping the album’s own cover. It won’t be listed again.");
       } else {
-        await api.useCover(albumId, pick.dataset.mbid);
+        await api.useCover(albumId, choice.mbid);
         toast(`New cover for ${title}`);
       }
-      d.close();
       done?.();
-    } catch (err) { status.textContent = err.message; }
+    },
   });
-  try {
-    const found = await api.coverCandidates(albumId);
-    status.textContent = found.length ? "Pick the one that’s this album. It’s downloaded at full size." : "MusicBrainz has nothing under that title and artist.";
-    d.querySelector(".cover-grid").innerHTML = found.map((c) => `
-      <button class="cover-pick" type="button" data-mbid="${esc(c.mbid)}">
-        <img src="${esc(c.image)}" alt="" loading="lazy" onerror="this.closest('.cover-pick').hidden = true">
-        <span><b>${esc(c.title)}</b>${esc(c.artist)}${c.year ? `, ${c.year}` : ""}${c.type ? ` (${esc(c.type)})` : ""}</span>
-      </button>`).join("");
-  } catch (err) { if (d.open) status.textContent = err.message; }
 }
 
 /** Copies of the database: accounts, likes, playlists and play history, which a rescan can't bring back. */
