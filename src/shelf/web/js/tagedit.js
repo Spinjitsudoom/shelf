@@ -55,19 +55,33 @@ const FIELD_NAMES = { title: "Title", artist: "Artist", albumArtist: "Album arti
 /** The pass after scans that fills missing details from MusicBrainz: its switch, how it's going,
  *  and the changes it made. */
 function mountFill(box) {
-  let timer = 0;
+  let timer = 0, shown = "";
+  box.innerHTML = `${row("Fill in missing details from MusicBrainz",
+    `After each scan, albums with an empty year, genre, album artist, track number or title are looked up, and when MusicBrainz surely has the same album, the empty ones are written into the files. Nothing already filled in is changed.<br><span class="tags-mbfill-status"></span>`,
+    `<button class="switch" type="button" role="switch" data-mbfill aria-checked="true" aria-label="Fill in missing details from MusicBrainz"></button>`)}
+    <details class="tags-mbfill-recent" hidden><summary>Recent changes from MusicBrainz</summary><ul></ul></details>`;
+  const status = box.querySelector(".tags-mbfill-status");
+  const recent = box.querySelector(".tags-mbfill-recent");
+  const list = recent.querySelector("ul");
+  // Updated in place every few seconds while it runs: the list stays open, scrolled where it was.
   const draw = (s) => {
-    const status = !s.online ? "Online lookups are off on this server (artist_info in its settings), so this doesn’t run."
-      : s.running ? `Looking up ${s.done} of ${plural(s.total, "album")}…` : "";
-    box.innerHTML = `${row("Fill in missing details from MusicBrainz",
-      `After each scan, albums with an empty year, genre, album artist, track number or title are looked up, and when MusicBrainz surely has the same album, the empty ones are written into the files. Nothing already filled in is changed.${status ? `<br><span class="tags-mbfill-status">${esc(status)}</span>` : ""}`,
-      `<button class="switch" type="button" role="switch" data-mbfill aria-checked="${s.on}" aria-label="Fill in missing details from MusicBrainz"></button>`)}
-      ${s.recent.length ? `<details class="tags-mbfill-recent"><summary>Recent changes from MusicBrainz</summary><ul>${s.recent.map((c) =>
-        `<li><strong>${esc(c.title)}</strong> ${esc(FIELD_NAMES[c.field] || c.field)}: ${c.old ? esc(c.old) : "<i>empty</i>"} → ${esc(c.new ?? "")}<span class="health-path">${esc(c.path)}</span></li>`).join("")}</ul></details>` : ""}`;
+    box.querySelector("[data-mbfill]").setAttribute("aria-checked", String(s.on));
+    status.textContent = s.running ? `Looking up ${s.done} of ${plural(s.total, "album")}…`
+      : !s.online ? "Online lookups are off on this server (artist_info in its settings), so this doesn’t run." : "";
+    status.hidden = !status.textContent;
+    const html = s.recent.map((c) =>
+      `<li><strong>${esc(c.title)}</strong> ${esc(FIELD_NAMES[c.field] || c.field)}: ${c.old ? esc(c.old) : "<i>empty</i>"} → ${esc(c.new ?? "")}<span class="health-path">${esc(c.path)}</span></li>`).join("");
+    if (html !== shown) {
+      const top = list.scrollTop;
+      list.innerHTML = html;
+      list.scrollTop = top;
+      shown = html;
+    }
+    recent.hidden = !s.recent.length;
     clearTimeout(timer);
     if (s.running) timer = setTimeout(() => { if (box.isConnected) load(); }, 3000);
   };
-  const load = () => api.tagFill().then(draw).catch(() => { box.innerHTML = ""; });
+  const load = () => api.tagFill().then(draw).catch(() => { status.textContent = ""; });
   box.addEventListener("click", async (e) => {
     const sw = e.target.closest("[data-mbfill]");
     if (!sw) return;

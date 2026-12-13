@@ -89,3 +89,17 @@ def test_not_admin_403(client):
     sam = TestClient(client.app)
     login(sam, "sam", "sam-pass")
     assert sam.get(url(client)).status_code == 403
+
+
+def test_a_button_press_goes_ahead_of_the_pass(client, monkeypatch):
+    seen = []
+    inner = fake({"release/?query": {"releases": [search_hit(R1)]}, f"release/{R1}": release(R1), **GENRES})
+
+    def get(u, timeout=20):
+        seen.append(getattr(releases._waiting, "on", False))
+        return inner(u, timeout)
+
+    monkeypatch.setattr(mbtags, "_get", get)
+    login(client)
+    assert client.get(url(client)).status_code == 200
+    assert seen and all(seen)

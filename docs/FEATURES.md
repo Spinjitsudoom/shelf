@@ -318,6 +318,11 @@ Redmi 9.
   column, `releasepick.js` (the release chooser), the switch, progress and recent changes in the
   Edit tags group. Android: none (Admin is web). Tests `test_mbtags.py`, `test_mbtags_api.py`,
   `test_mbfill.py`, `tags_check.py`.
+  Then (owner, 2026-12-13, MusicBrainz answering "busy" a lot): `releases.AGENT` is now
+  `Shelf/<version> ( https://github.com/Spinjitsudoom/shelf )` (MusicBrainz's asked-for form with a
+  contact); `releases.urgent()` puts requests someone waits for (the MB buttons, the cover
+  chooser, a disc put in the ripper) ahead of background ones, which keep out of the way for 3 s
+  after; the Admin list of changes updates in place (stays open and scrolled while the pass runs).
 - **2.1.6 (unreleased): the console keyboard, PS4 style.** Owner (2026-12-13): like the PS4's
   on-screen keyboard; gyro aiming considered and dropped. Spec
   `docs/superpowers/specs/2026-12-13-console-keyboard-design.md`. `osk.js`: number row always on,

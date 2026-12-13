@@ -246,6 +246,31 @@ def test_musicbrainz_switch(shelf):
     assert b.eval("window.__errors") == []
 
 
+def test_musicbrainz_changes_stay_open_while_it_runs(shelf):
+    """The list is refreshed every few seconds while the pass runs: it stays open, scrolled where it was."""
+    import time
+    server, b, token = shelf
+    from shelf.db import session
+    with session(server.cfg.db_path) as conn:
+        conn.executemany("INSERT INTO tag_edits(user_id, at, path, field, old, new) VALUES(0, ?, ?, 'genre', NULL, 'Rock')",
+                         [(time.time() - i, f"/music/song {i}.mp3") for i in range(60)])
+        conn.commit()
+    filler = server.app.state.mb_filler
+    filler.state.update(running=True, done=3, total=10)
+    try:
+        go(b, server, "#/admin")
+        b.wait("the list", lambda: b.eval("!!document.querySelector('.tags-mbfill-recent')"))
+        b.eval("(() => { const d = document.querySelector('.tags-mbfill-recent'); d.open = true; "
+               "d.querySelector('ul').scrollTop = 200; return true; })()")
+        filler.state.update(done=4)
+        b.wait("refreshed", lambda: "4 of 10" in text(b, "#set-tags"), 10)
+        assert b.eval("document.querySelector('.tags-mbfill-recent').open")
+        assert b.eval("document.querySelector('.tags-mbfill-recent ul').scrollTop") >= 150
+    finally:
+        filler.state.update(running=False)
+    assert b.eval("window.__errors") == []
+
+
 def test_nothing_outside_admin(shelf):
     server, b, token = shelf
     aid = album_id(server, token, "Firsts")

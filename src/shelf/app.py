@@ -1351,10 +1351,11 @@ def create_app(cfg: Config, start_scanner: bool = True) -> FastAPI:
             known = mbfill.known_genres(conn)
             rid = release or mbfill.tagged_release(a) or mbfill.remembered(conn, a["key"])
         try:
-            found = mbtags.fetch(rid) if rid else mbtags.find_sure(a["title"], a["artist"], songs)
-            if found is None:
-                return {"choices": mbtags.search(a["title"], a["artist"])}
-            album, per_song = mbfill.details(cfg.db_path, found, songs, known)
+            with releases.urgent():  # ahead of the pass after scans
+                found = mbtags.fetch(rid) if rid else mbtags.find_sure(a["title"], a["artist"], songs)
+                if found is None:
+                    return {"choices": mbtags.search(a["title"], a["artist"])}
+                album, per_song = mbfill.details(cfg.db_path, found, songs, known)
         except releases.Busy:
             raise HTTPException(503, "MusicBrainz is busy: try again in a minute")
         except (OSError, ValueError, KeyError):
@@ -1438,7 +1439,8 @@ def create_app(cfg: Config, start_scanner: bool = True) -> FastAPI:
         admin_only()
         row = _album_row(album_id)
         try:
-            found = coverfix.candidates(row["artist"], row["title"])
+            with releases.urgent():
+                found = coverfix.candidates(row["artist"], row["title"])
         except releases.Busy:
             raise HTTPException(503, "MusicBrainz is busy right now (it takes one request a second from everyone). Try again in a minute.")
         except (OSError, ValueError):

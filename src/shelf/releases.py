@@ -15,6 +15,7 @@ import json
 import logging
 import re
 import threading
+from contextlib import contextmanager
 import time
 import urllib.error
 import urllib.parse
@@ -28,7 +29,8 @@ from .videos import fold
 
 log = logging.getLogger("shelf.releases")
 MB = "https://musicbrainz.org/ws/2"
-AGENT = f"Shelf/{__version__} (self-hosted music server)"
+# MusicBrainz asks for "Application/version ( contact )", and throttles names without one harder.
+AGENT = f"Shelf/{__version__} ( https://github.com/Spinjitsudoom/shelf )"
 DAY = 86400
 SKIP = {"various artists", "various", "soundtrack", "unknown artist"}
 GENRES_EVERY = 30 * DAY
@@ -60,6 +62,45 @@ SPACING = 1.1  # seconds between MusicBrainz requests, from all of Shelf togethe
 BUSY_WAIT = 2.0  # first wait after MusicBrainz says it's busy; longer each time after
 
 
+# Someone waiting for an answer (a button pressed in Admin) goes ahead of background lookups:
+# while one is asking, and for a moment after (its next request), the background ones wait.
+_waiting = threading.local()
+_urgent = {"count": 0, "until": 0.0}
+_urgent_lock = threading.Lock()
+URGENT_HOLD = 3.0  # seconds background lookups keep out of the way after someone's request
+
+
+@contextmanager
+def urgent():
+    """MusicBrainz requests made inside go ahead of background ones."""
+    _waiting.on = True
+    try:
+        yield
+    finally:
+        _waiting.on = False
+
+
+def _take_turn(is_urgent: bool) -> None:
+    global _mb_last
+    if is_urgent:
+        with _urgent_lock:
+            _urgent["count"] += 1
+    else:
+        while _urgent["count"] or time.monotonic() < _urgent["until"]:
+            time.sleep(0.05)
+    try:
+        with _mb_lock:
+            wait = SPACING - (time.monotonic() - _mb_last)
+            if wait > 0:
+                time.sleep(wait)
+            _mb_last = time.monotonic()
+    finally:
+        if is_urgent:
+            with _urgent_lock:
+                _urgent["count"] -= 1
+                _urgent["until"] = time.monotonic() + URGENT_HOLD
+
+
 class Busy(OSError):
     """MusicBrainz kept answering that it's busy (503/429)."""
 
@@ -67,15 +108,12 @@ class Busy(OSError):
 def mb_fetch(url: str, get: Callable[[str], bytes] | None = None, retries: int = 4) -> bytes:
     """One MusicBrainz request. Everything in Shelf that asks MusicBrainz goes through here (the
     new-release checks, the cover dialog, Find covers, the ripper), so together it keeps to
-    MusicBrainz's limit of one request a second, and a busy answer is waited out and tried again."""
-    global _mb_last
+    MusicBrainz's limit of one request a second, and a busy answer is waited out and tried again.
+    Inside `urgent()` it goes ahead of the background ones."""
     get = get or _get
+    is_urgent = getattr(_waiting, "on", False)
     for attempt in range(retries):
-        with _mb_lock:
-            wait = SPACING - (time.monotonic() - _mb_last)
-            if wait > 0:
-                time.sleep(wait)
-            _mb_last = time.monotonic()
+        _take_turn(is_urgent)
         try:
             return get(url)
         except urllib.error.HTTPError as e:

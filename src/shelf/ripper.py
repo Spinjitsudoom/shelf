@@ -272,7 +272,8 @@ class Ripper:
             self._toc = tracks
             first, last, leadout, offsets = toc_offsets(tracks)
             did = disc_id(first, last, leadout, offsets)
-            info = lookup(did, first, last, leadout, offsets)
+            with releases.urgent():  # someone put a disc in and waits
+                info = lookup(did, first, last, leadout, offsets)
             self._cover = fetch_cover(info.get("releaseId"), info.get("groupId")) if info else None
             if not info:
                 info = {"artist": "", "album": "", "year": None, "tracks": [{"title": f"Track {t['number']}", "artist": ""} for t in tracks]}

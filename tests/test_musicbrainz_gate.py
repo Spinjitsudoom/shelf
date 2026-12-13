@@ -58,3 +58,37 @@ def test_a_musicbrainz_that_stays_busy_is_called_busy(client, monkeypatch):
     album = client.get("/api/admin/health").json()["noCover"][0]
     r = client.get(f"/api/admin/covers/{album['id']}/candidates")
     assert r.status_code == 503 and "busy" in r.json()["detail"]
+
+
+def test_shelf_names_itself_with_a_contact():
+    """MusicBrainz asks for "Application/version ( contact )"; a name without one is throttled harder."""
+    assert releases.AGENT.startswith("Shelf/") and "( https://github.com/Spinjitsudoom/shelf )" in releases.AGENT
+
+
+def test_what_someone_waits_for_goes_ahead_of_background_lookups(monkeypatch):
+    """The pass after scans asks MusicBrainz for hours; a button pressed meanwhile goes first."""
+    import threading
+    import time
+
+    monkeypatch.setattr(releases, "SPACING", 0.15)
+    order = []
+
+    def get(url, timeout=20):
+        order.append(url)
+        return b"{}"
+
+    def background():
+        for i in range(8):
+            releases.mb_fetch(f"bg{i}", get)
+
+    t = threading.Thread(target=background)
+    t.start()
+    while len(order) < 2:
+        time.sleep(0.01)
+    with releases.urgent():
+        for i in range(3):
+            releases.mb_fetch(f"me{i}", get)
+    t.join(10)
+    mine = [i for i, u in enumerate(order) if u.startswith("me")]
+    assert mine == list(range(mine[0], mine[0] + 3))  # one after another, nothing slipped in
+    assert mine[0] <= 3
