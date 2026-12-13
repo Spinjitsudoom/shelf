@@ -162,7 +162,7 @@ class ScanManager:
 # ---------- serialization ----------
 
 def _cover_version(cover_src: str | None) -> str | None:
-    return hashlib.sha1(cover_src.encode()).hexdigest()[:10] if cover_src else None
+    return covers.version(cover_src)
 
 
 def album_json(r) -> dict:
@@ -620,6 +620,8 @@ def admin_only() -> User:
 def create_app(cfg: Config, start_scanner: bool = True) -> FastAPI:
     cfg.prepare()
     init_db(cfg.db_path)
+    with session(cfg.db_path) as conn:
+        covers.load_revs(conn)
     with session(cfg.db_path) as conn:
         credits.refresh(conn)
     # Folders changed in Settings win over config.toml (but not over SHELF_MUSIC_DIRS).

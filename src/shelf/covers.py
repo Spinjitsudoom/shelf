@@ -24,6 +24,31 @@ def _is_file(entry: os.DirEntry) -> bool:
         return False
 
 
+# Revisions of covers replaced at the same path (cover_revs): loaded at start, bumped by the tag editor.
+_revs: dict[str, int] = {}
+
+
+def load_revs(conn) -> None:
+    _revs.clear()
+    _revs.update({r[0]: r[1] for r in conn.execute("SELECT src, rev FROM cover_revs")})
+
+
+def version(cover_src: str | None) -> str | None:
+    """The short version in a cover's URL (?v=): it changes when the cover does."""
+    if not cover_src:
+        return None
+    rev = _revs.get(cover_src)
+    return hashlib.sha1((f"{cover_src}#{rev}" if rev else cover_src).encode()).hexdigest()[:10]
+
+
+def bump(conn, cover_src: str) -> None:
+    """The picture at `cover_src` was replaced: give it a new version."""
+    rev = _revs.get(cover_src, 0) + 1
+    conn.execute("INSERT INTO cover_revs(src, rev) VALUES(?, ?) ON CONFLICT(src) DO UPDATE SET rev = excluded.rev",
+                 (cover_src, rev))
+    _revs[cover_src] = rev
+
+
 def find_folder_image(folder: Path) -> Path | None:
     """Pick the most likely front cover image sitting next to the tracks."""
     try:

@@ -425,6 +425,13 @@ CREATE TABLE IF NOT EXISTS cover_sizes (
     height INTEGER
 );
 
+-- A cover replaced at the same path (the tag editor's cover.jpg): its revision goes into the
+-- cover's version, so its URL changes (covers.version).
+CREATE TABLE IF NOT EXISTS cover_revs (
+    src TEXT PRIMARY KEY,
+    rev INTEGER NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS meta (
     key   TEXT PRIMARY KEY,
     value TEXT
