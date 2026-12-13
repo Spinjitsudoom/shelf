@@ -1,16 +1,33 @@
 """Albums and their MusicBrainz release: which release an album is (its songs' Album Id tag,
-one picked on the tag editor's page, or one found sure, see mbtags.py), and the details it gives
-for the album's songs.
+one picked on the tag editor's page, or one found sure, see mbtags.py), the details it gives
+for the album's songs, and the pass after scans that writes them into the files.
+
+The pass (Filler) looks at albums with an empty field (a title that's the file's name, "Unknown
+Artist", no album artist, track number, year or genre) and, for a release it's sure of (or the
+one the songs name, or the admin picked), writes only the empty fields, through the tag job
+(history in tag_edits as user 0, MusicBrainz). Each album is looked at once: its songs'
+signature (paths, sizes, dates) is kept in mb_albums, taken after its own writes, so only an
+album that changes is looked at again. A busy MusicBrainz, or a tag job or scan that doesn't
+free up, leaves the album for the next pass. The admin turns it off in Admin → Edit tags.
 """
 
 from __future__ import annotations
 
+import hashlib
 import json
+import logging
+import threading
+import time
 from pathlib import Path
 from typing import Callable
 
 from . import mbtags, releases
+from .db import get_meta, session, set_meta
+from .tagedit import BUSY, FileEdit
 from .videos import fold
+
+log = logging.getLogger("shelf.mbfill")
+MUSICBRAINZ = 0  # tag_edits.user_id of the pass's changes
 
 
 def album_songs(conn, album_key: str) -> list[dict]:
@@ -54,3 +71,149 @@ def details(db_path: Path, release: dict, songs: list[dict], known: list[str],
         names = releases.artist_genres(db_path).get(fold(release["artist"]), [])
     album = mbtags.album_values(release, names, known)
     return album, mbtags.song_values(release, mbtags.pair(songs, release), album["genre"])
+
+
+def enabled(conn) -> bool:
+    return get_meta(conn, "mb_fill") != "off"
+
+
+def set_enabled(conn, on: bool) -> None:
+    set_meta(conn, "mb_fill", "on" if on else "off")
+
+
+def signature(songs: list[dict]) -> str:
+    return hashlib.sha1(json.dumps(sorted((s["path"], s["size"], s["mtime"]) for s in songs)).encode()).hexdigest()
+
+
+def _empty(s: dict) -> set[str]:
+    out = set()
+    if s["title"] == Path(s["path"]).stem:
+        out.add("title")
+    if s["artist"] == "Unknown Artist":
+        out.add("artist")
+    for f in ("album_artist", "track_no", "year", "genre"):
+        if s[f] is None or s[f] == "":
+            out.add(f)
+    return out
+
+
+def gaps(songs: list[dict]) -> set[str]:
+    """The fields some song of the album has empty."""
+    return set().union(*(_empty(s) for s in songs)) if songs else set()
+
+
+def fill_edits(songs: list[dict], release: dict, album: dict, per_song: dict[int, dict]) -> list[FileEdit]:
+    """The edits that fill only the empty fields; a disc number only on a release of several discs."""
+    out = []
+    for s in songs:
+        v = per_song.get(s["id"])
+        if v is None:
+            continue
+        want = {"title": v["title"], "artist": v["artist"], "album_artist": album["album_artist"],
+                "track_no": v["track_no"], "year": album["year"], "genre": album["genre"]}
+        changes = {f: want[f] for f in _empty(s) if want.get(f) not in (None, "")}
+        if release["discs"] > 1 and s["disc_no"] is None and v.get("disc_no"):
+            changes["disc_no"] = v["disc_no"]
+        if changes:
+            out.append(FileEdit(s["id"], s["path"], changes))
+    return out
+
+
+class Filler:
+    """The pass after scans; `state` says how it's going."""
+
+    def __init__(self, cfg, tag_job, get: Callable | None = None, busy_wait: float = 2.0, give_up: float = 600):
+        self.cfg, self.tag_job, self.get = cfg, tag_job, get
+        self.busy_wait, self.give_up = busy_wait, give_up
+        self.state = {"running": False, "done": 0, "total": 0}
+        self._lock = threading.Lock()
+        self._thread: threading.Thread | None = None
+        self._stop = threading.Event()
+
+    def start(self) -> bool:
+        with self._lock:
+            if self.state["running"]:
+                return False
+            with session(self.cfg.db_path) as conn:
+                if not enabled(conn):
+                    return False
+            self._stop.clear()
+            self.state = {"running": True, "done": 0, "total": 0}
+            self._thread = threading.Thread(target=self._run, name="shelf-mb-fill", daemon=True)
+            self._thread.start()
+        return True
+
+    def stop(self) -> None:
+        self._stop.set()
+
+    def wait(self, timeout: float = 30) -> None:
+        if self._thread:
+            self._thread.join(timeout)
+
+    def _pending(self) -> list[str]:
+        with session(self.cfg.db_path) as conn:
+            seen = {r[0]: r[1] for r in conn.execute("SELECT album_key, sig FROM mb_albums")}
+            by: dict[str, list[dict]] = {}
+            for r in conn.execute("SELECT album_key, path, size, mtime, title, artist, album_artist, track_no, year, genre "
+                                  "FROM tracks"):
+                by.setdefault(r["album_key"], []).append(dict(r))
+        return [k for k, songs in sorted(by.items()) if gaps(songs) and seen.get(k) != signature(songs)]
+
+    def _run(self) -> None:
+        try:
+            todo = self._pending()
+            self.state["total"] = len(todo)
+            for key in todo:
+                if self._stop.is_set():
+                    break
+                with session(self.cfg.db_path) as conn:
+                    if not enabled(conn):
+                        break
+                self._one(key)
+                self.state["done"] += 1
+        except Exception:
+            log.exception("Filling details from MusicBrainz failed")
+        finally:
+            self.state["running"] = False
+
+    def _one(self, key: str) -> None:
+        with session(self.cfg.db_path) as conn:
+            album = conn.execute("SELECT * FROM albums WHERE key = ?", (key,)).fetchone()
+            if album is None:
+                return
+            songs = album_songs(conn, key)
+            rid = tagged_release(album) or remembered(conn, key)
+            known = known_genres(conn)
+        try:
+            found = mbtags.fetch(rid, get=self.get) if rid else mbtags.find_sure(album["title"], album["artist"], songs, get=self.get)
+            edits = []
+            if found is not None:
+                values, per_song = details(self.cfg.db_path, found, songs, known, get=self.get)
+                edits = fill_edits(songs, found, values, per_song)
+        except releases.Busy:
+            log.info("MusicBrainz is busy: %s is left for the next pass", album["title"])
+            return
+        except (OSError, ValueError, KeyError) as e:
+            log.info("Couldn't look up %s on MusicBrainz: %s", album["title"], e)
+            return
+        if edits and not self._write(edits):
+            return
+        with session(self.cfg.db_path) as conn:
+            sig = signature(album_songs(conn, key))  # after its own writes
+            conn.execute("INSERT INTO mb_albums(album_key, release_id, sig, checked_at) VALUES(?, ?, ?, ?) "
+                         "ON CONFLICT(album_key) DO UPDATE SET sig = excluded.sig, checked_at = excluded.checked_at, "
+                         "release_id = COALESCE(excluded.release_id, release_id)",
+                         (key, found["id"] if found else None, sig, time.time()))
+            conn.commit()
+
+    def _write(self, edits: list[FileEdit]) -> bool:
+        """Through the tag job, waiting for one running; False when it didn't get done (the job
+        stayed busy, or a scan held the library)."""
+        end = time.monotonic() + self.give_up
+        while not self.tag_job.start("musicbrainz", edits, MUSICBRAINZ):
+            if time.monotonic() > end or self._stop.is_set():
+                return False
+            time.sleep(self.busy_wait)
+        while self.tag_job.state["running"]:
+            self.tag_job.wait(1)
+        return not any(f["reason"] == BUSY for f in self.tag_job.state["failed"])

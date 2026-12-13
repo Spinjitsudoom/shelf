@@ -64,6 +64,16 @@ WEB_DIR = Path(__file__).parent / "web"
 NATIVE_MIMES = {"audio/mpeg", "audio/flac", "audio/mp4", "audio/aac", "audio/wav", "audio/ogg"}
 
 
+class _Either:
+    """Set when either event is."""
+
+    def __init__(self, a: threading.Event, b: threading.Event):
+        self.a, self.b = a, b
+
+    def is_set(self) -> bool:
+        return self.a.is_set() or self.b.is_set()
+
+
 class ScanManager:
     """Runs library scans on a background thread: at startup, on a timer, or on request."""
 
@@ -72,8 +82,10 @@ class ScanManager:
         self._wake = threading.Event()
         self._stop = threading.Event()
         self._lock = threading.Lock()
+        self._wanted = threading.Event()  # a tag write waits for the library: measuring gives way
         self.state = {"running": False, "measuring": False, "processed": 0, "last": None, "error": None}
         self.on_scanned = None  # (result, started): after a scan that changed something (webhooks)
+        self.after_scan = None  # after every scan (MusicBrainz's pass over missing details)
 
     def start(self) -> None:
         threading.Thread(target=self._loop, name="shelf-scanner", daemon=True).start()
@@ -87,8 +99,14 @@ class ScanManager:
 
     @contextmanager
     def hold(self, timeout: float = 600):
-        """No scan runs meanwhile (a tag edit writing files and their rows): waits for one running."""
-        if not self._lock.acquire(timeout=timeout):
+        """No scan runs meanwhile (a tag edit writing files and their rows): waits for one running.
+        Measuring after a scan gives way at its next song (it carries on after the next scan)."""
+        self._wanted.set()
+        try:
+            got = self._lock.acquire(timeout=timeout)
+        finally:
+            self._wanted.clear()
+        if not got:
             raise TimeoutError("A library scan is still running")
         try:
             yield
@@ -131,9 +149,15 @@ class ScanManager:
                     self.on_scanned(result, started)
                 except Exception:
                     log.exception("After-scan news failed")
+            if self.after_scan:
+                try:
+                    self.after_scan()
+                except Exception:
+                    log.exception("After-scan work failed")
             # Measuring, after the scan: slow, so only in the hours the admin allows (background.py),
             # and it gives way to the next scan, wanted or due, carrying on afterwards.
-            turn = background.Turn(self.cfg.db_path, self._stop, self._wake, self.cfg.scan_interval_minutes)
+            turn = background.Turn(self.cfg.db_path, _Either(self._stop, self._wanted), self._wake,
+                                   self.cfg.scan_interval_minutes)
             if turn.is_set():
                 return
             self.state["measuring"] = True
@@ -687,6 +711,7 @@ def create_app(cfg: Config, start_scanner: bool = True) -> FastAPI:
         pauses.stop()
         new_version.stop()
         scanner.stop()
+        mb_filler.stop()
         scrobbler.stop()
         watcher.stop()
         saved_copies.stop()
@@ -1098,6 +1123,9 @@ def create_app(cfg: Config, start_scanner: bool = True) -> FastAPI:
 
     # ---- The tag editor in Admin (tagedit.py): edits written into the files. ----
     tag_job = app.state.tag_job = tagedit.TagJob(cfg, scanner.hold)
+    # Missing details filled from MusicBrainz after scans (mbfill.py), when online lookups are on.
+    mb_filler = app.state.mb_filler = mbfill.Filler(cfg, tag_job)
+    scanner.after_scan = lambda: cfg.artist_info and mb_filler.start()
     _TAG_KEYS = {"album": "album", "albumArtist": "album_artist", "year": "year", "genre": "genre", "title": "title",
                  "artist": "artist", "trackNo": "track_no", "discNo": "disc_no"}
 
@@ -1205,10 +1233,17 @@ def create_app(cfg: Config, start_scanner: bool = True) -> FastAPI:
             rows = conn.execute("SELECT DISTINCT genre FROM tracks WHERE genre IS NOT NULL AND genre != ''").fetchall()
         return sorted({r[0] for r in rows}, key=str.casefold)
 
+    def _tags_free(seconds: float = 60) -> bool:
+        """No tag edit running; one album of MusicBrainz's pass is waited for (seconds)."""
+        end = time.monotonic() + seconds
+        while tag_job.state["running"] and tag_job.state["kind"] == "musicbrainz" and time.monotonic() < end:
+            time.sleep(0.1)
+        return not tag_job.state["running"]
+
     def _start_tags(kind, edits, rename=None, cover=None):
         if not edits and cover is None:
             raise HTTPException(400, "Nothing to change")
-        if not tag_job.start(kind, edits, uid(), rename=rename, cover=cover):
+        if not _tags_free() or not tag_job.start(kind, edits, uid(), rename=rename, cover=cover):
             raise HTTPException(409, "Another tag edit is still running")
         return tag_job.state
 
@@ -1231,7 +1266,7 @@ def create_app(cfg: Config, start_scanner: bool = True) -> FastAPI:
             jpeg = _staged_cover(body["cover"])
             if jpeg is None:
                 raise HTTPException(400, "Pick the cover again")
-        if tag_job.state["running"]:
+        if not _tags_free():
             raise HTTPException(409, "Another tag edit is still running")
         with db() as conn:
             edits = tagedit.album_edits(conn, album_id, album, songs)
@@ -1331,6 +1366,35 @@ def create_app(cfg: Config, start_scanner: bool = True) -> FastAPI:
         return {"release": {k: found[k] for k in ("id", "title", "artist", "year")}, "album": page(album),
                 "songs": {str(sid): page(v) for sid, v in per_song.items()}}
 
+    @app.get("/api/admin/tags/musicbrainz")
+    def tag_musicbrainz_state():
+        """The pass after scans: on or off, how it's going, and the last changes it made."""
+        admin_only()
+        with db() as conn:
+            on = mbfill.enabled(conn)
+            rows = conn.execute(
+                "SELECT e.path, e.field, e.old, e.new, e.at, t.title FROM tag_edits e LEFT JOIN tracks t ON t.path = e.path "
+                "WHERE e.user_id = ? ORDER BY e.id DESC LIMIT 200", (mbfill.MUSICBRAINZ,)).fetchall()
+        return {"on": on, "online": bool(cfg.artist_info), "running": mb_filler.state["running"],
+                "done": mb_filler.state["done"], "total": mb_filler.state["total"],
+                "recent": [{"title": r["title"] or Path(r["path"]).stem, "path": r["path"], "field": _PAGE_KEYS.get(r["field"], r["field"]),
+                            "old": r["old"], "new": r["new"], "at": r["at"]} for r in rows]}
+
+    @app.put("/api/admin/tags/musicbrainz")
+    def tag_musicbrainz_switch(body: dict):
+        admin_only()
+        on = body.get("on")
+        if not isinstance(on, bool):
+            raise HTTPException(400, "Say on or off")
+        with db() as conn:
+            mbfill.set_enabled(conn, on)
+            conn.commit()
+        if on and cfg.artist_info:
+            mb_filler.start()
+        elif not on:
+            mb_filler.stop()
+        return tag_musicbrainz_state()
+
     @app.get("/api/admin/tags/cover/{token}")
     def tag_cover_staged(token: str):
         admin_only()
@@ -1351,7 +1415,7 @@ def create_app(cfg: Config, start_scanner: bool = True) -> FastAPI:
         name, to = str(body.get("name") or "").strip(), str(body.get("to") or "").strip()
         if not name or not to or to == name or len(to) > 200:
             raise HTTPException(400, "Give the artist a new name")
-        if tag_job.state["running"]:
+        if not _tags_free():
             raise HTTPException(409, "Another tag edit is still running")
         with db() as conn:
             edits = tagedit.rename_edits(conn, name, to)

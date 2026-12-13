@@ -1,0 +1,206 @@
+"""The pass after scans (mbfill.Filler): albums with empty fields are looked up on MusicBrainz
+and, when the release is sure, only the empty fields are written into the files. Each album is
+looked at once (until it changes); a busy MusicBrainz or a busy tag job leaves it for later."""
+
+import io
+import json
+import urllib.error
+
+import pytest
+
+from shelf import mbfill, mbtags, releases, tags
+from shelf.db import session
+from test_mbtags import G1, R1, release, search_hit
+from test_tagedit_api import login
+
+
+@pytest.fixture(autouse=True)
+def quick(monkeypatch):
+    monkeypatch.setattr(releases, "SPACING", 0)
+    monkeypatch.setattr(releases, "BUSY_WAIT", 0)
+
+
+def mb(calls=None, busy=False):
+    """MusicBrainz knowing First (titles a little different, original year 1999, hard rock) and
+    nothing else."""
+    calls = [] if calls is None else calls
+
+    def get(url, timeout=20):
+        calls.append(url)
+        if busy:
+            raise urllib.error.HTTPError(url, 503, "busy", {}, io.BytesIO(b""))
+        if "query=" in url:
+            hits = [search_hit(R1)] if "first" in url.lower() else []
+            return json.dumps({"releases": hits}).encode()
+        if f"release/{R1}" in url:
+            return json.dumps(release(R1, titles=("Opening (Remaster)", "Closer (Remaster)"))).encode()
+        if f"release-group/{G1}" in url:
+            return json.dumps({"genres": [{"name": "hard rock", "count": 4}]}).encode()
+        raise AssertionError(url)
+
+    get.calls = calls
+    return get
+
+
+def filler(client, get, **kw):
+    return mbfill.Filler(client.app.state.cfg, client.app.state.tag_job, get=get, **kw)
+
+
+def run(f):
+    assert f.start()
+    f.wait(60)
+    assert not f.state["running"]
+
+
+def songs_of(client, title):
+    with session(client.app.state.cfg.db_path) as conn:
+        key = conn.execute("SELECT key FROM albums WHERE title = ?", (title,)).fetchone()[0]
+        return mbfill.album_songs(conn, key)
+
+
+def test_gaps_found(client):
+    assert mbfill.gaps(songs_of(client, "First")) == {"album_artist", "genre"}
+
+
+def test_fill_writes_only_empty_fields(client):
+    get = mb()
+    run(filler(client, get))
+    for s in songs_of(client, "First"):
+        t = tags.read_tags(s["path"])
+        assert t.album_artist == "Band" and t.genre == "Hard Rock"
+        assert t.year == 2001  # had one: kept, though MusicBrainz says 1999
+        assert t.title in ("Opening", "Closer")  # had one: kept
+    with session(client.app.state.cfg.db_path) as conn:
+        rows = conn.execute("SELECT user_id, field, old, new FROM tag_edits").fetchall()
+        assert {(r[0], r[1], r[3]) for r in rows} == {(0, "album_artist", "Band"), (0, "genre", "Hard Rock")}
+        assert conn.execute("SELECT COUNT(*) FROM mb_albums WHERE sig IS NOT NULL").fetchone()[0] == 2  # Second: checked, no match
+
+
+def test_checked_album_not_looked_up_again(client):
+    run(filler(client, mb()))
+    again = mb()
+    run(filler(client, again))
+    assert again.calls == []  # its own writes didn't bring First back, and Second stays checked
+
+
+def test_a_changed_album_is_looked_at_again(client, library):
+    run(filler(client, mb()))
+    from conftest import make_track
+    make_track(library / "band" / "Second" / "CD2" / "02 Later.flac", title="Later", artist="band", album="Second",
+               track=2, fmt="flac")
+    client.app.state.scanner.run_once()
+    again = mb()
+    run(filler(client, again))
+    assert any("second" in c.lower() for c in again.calls) and not any("first" in c.lower() for c in again.calls)
+
+
+def test_busy_musicbrainz_leaves_album_unchecked(client):
+    run(filler(client, mb(busy=True)))
+    with session(client.app.state.cfg.db_path) as conn:
+        assert conn.execute("SELECT COUNT(*) FROM mb_albums WHERE sig IS NOT NULL").fetchone()[0] == 0
+    run(filler(client, mb()))
+    assert tags.read_tags(songs_of(client, "First")[0]["path"]).genre == "Hard Rock"
+
+
+def test_waits_for_a_running_tag_job(client, monkeypatch):
+    job = client.app.state.tag_job
+    real = job.start
+    tries = []
+
+    def busy_twice(*a, **kw):
+        tries.append(1)
+        return False if len(tries) <= 2 else real(*a, **kw)
+
+    monkeypatch.setattr(job, "start", busy_twice)
+    run(filler(client, mb(), busy_wait=0.01))
+    assert len(tries) == 3
+    assert tags.read_tags(songs_of(client, "First")[0]["path"]).genre == "Hard Rock"
+
+
+def test_a_tag_job_busy_too_long_leaves_album_unchecked(client, monkeypatch):
+    monkeypatch.setattr(client.app.state.tag_job, "start", lambda *a, **kw: False)
+    run(filler(client, mb(), busy_wait=0.01, give_up=0.05))
+    with session(client.app.state.cfg.db_path) as conn:
+        first = conn.execute("SELECT a.key FROM albums a WHERE a.title = 'First'").fetchone()[0]
+        assert conn.execute("SELECT sig FROM mb_albums WHERE album_key = ?", (first,)).fetchone() in (None, (None,))
+
+
+def test_switch_off_stops(client):
+    with session(client.app.state.cfg.db_path) as conn:
+        mbfill.set_enabled(conn, False)
+        conn.commit()
+    get = mb()
+    assert not filler(client, get).start()
+    assert get.calls == []
+
+
+def test_runs_after_scans_when_online(client, monkeypatch):
+    monkeypatch.setattr(mbtags, "_get", mb())
+    client.app.state.cfg.artist_info = True
+    client.app.state.scanner.run_once()
+    client.app.state.mb_filler.wait(60)
+    assert tags.read_tags(songs_of(client, "First")[0]["path"]).genre == "Hard Rock"
+
+
+def test_not_after_scans_when_offline(client, monkeypatch):
+    get = mb()
+    monkeypatch.setattr(mbtags, "_get", get)
+    client.app.state.scanner.run_once()  # the test server has online lookups off
+    client.app.state.mb_filler.wait(5)
+    assert get.calls == []
+
+
+def test_routes_show_and_switch(client, monkeypatch):
+    monkeypatch.setattr(mbtags, "_get", mb())
+    login(client)
+    r = client.get("/api/admin/tags/musicbrainz").json()
+    assert r["on"] is True and r["online"] is False and r["recent"] == []
+    run(client.app.state.mb_filler)
+    r = client.get("/api/admin/tags/musicbrainz").json()
+    assert {(c["title"], c["field"], c["new"]) for c in r["recent"]} >= {("Opening", "genre", "Hard Rock")}
+    assert client.put("/api/admin/tags/musicbrainz", json={"on": False}).json()["on"] is False
+    assert client.get("/api/admin/tags/musicbrainz").json()["on"] is False
+
+
+def test_a_tag_write_doesnt_wait_behind_measuring(client, monkeypatch):
+    """Measuring after a scan holds the library for up to its turn (minutes): a tag write (the
+    admin's or this pass's) asks it to give way, between songs."""
+    import threading
+    import time
+    from shelf import app as shelf_app, background
+
+    background.set_mode(client.app.state.cfg.db_path, "always")
+    measuring = threading.Event()
+
+    def endless(db_path, stop=None):
+        measuring.set()
+        end = time.monotonic() + 30
+        while not stop.is_set() and time.monotonic() < end:
+            time.sleep(0.02)
+        return 0
+
+    monkeypatch.setattr(shelf_app.loudness, "analyze_pending", endless)
+    sm = client.app.state.scanner
+    t = threading.Thread(target=sm.run_once, daemon=True)
+    t.start()
+    assert measuring.wait(30)
+    started = time.monotonic()
+    with sm.hold(timeout=10):
+        took = time.monotonic() - started
+    assert took < 3
+    t.join(30)
+
+
+def test_an_admin_save_waits_for_the_pass(client):
+    """The pass writes an album at a time: an admin's save waits for it rather than being refused."""
+    import threading
+    import time
+    from test_tagedit_api import album_id
+
+    login(client)
+    job = client.app.state.tag_job
+    job.state.update(running=True, kind="musicbrainz")
+    threading.Timer(0.5, lambda: job.state.update(running=False)).start()
+    started = time.monotonic()
+    r = client.post(f"/api/admin/tags/album/{album_id(client, 'First')}", json={"album": {"year": "1999"}})
+    assert r.status_code == 200 and time.monotonic() - started >= 0.4
