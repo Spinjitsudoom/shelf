@@ -30,6 +30,7 @@ ROW_MIN = 5                    # songs for a by-decade / by-genre card, a narrow
 MIX_SIZE = 50
 SEEDS = 20                     # songs of yours a Mix starts from
 DEEP_DAYS = 180
+POOL_MAX = 5000               # songs a Mix's recommendations are picked from (a big genre: a sample)
 ROW = 30                       # artists and albums on a page
 TOP_SONGS = 10
 NEAR_NARROWER = 6
@@ -183,7 +184,7 @@ def top_songs(songs, score: dict[int, float], n: int = TOP_SONGS) -> list:
     if len(played) < n:
         order = {a: i for i, a in enumerate(top_albums(songs, {}, len(songs)))}
         rest = sorted((t for t in songs if t["id"] not in have),
-                      key=lambda t: (order.get(t["album_id"], 0), t.get("disc_no") or 0, t.get("track_no") or 0, t["id"]))
+                      key=lambda t: (order.get(t["album_id"], 0), t["disc_no"] or 0, t["track_no"] or 0, t["id"]))
         played += rest[: n - len(played)]
     return played
 
@@ -212,6 +213,8 @@ def make_mix(kind: str, songs, score: dict[int, float], last_played: dict[int, f
         mine += rng.sample(rest, min(SEEDS // 2 - len(mine), len(rest)))
     taken = {t["id"] for t in mine}
     pool = [t for t in songs if t["id"] not in taken]
+    if len(pool) > POOL_MAX:
+        pool = rng.sample(pool, POOL_MAX)
     picked = recommend(mine, pool, rng.randrange(1, 10**6), MIX_SIZE - len(mine)) if pool else []
     out = [t["id"] for t in mine]
     for p in picked:

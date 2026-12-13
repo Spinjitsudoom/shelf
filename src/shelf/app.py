@@ -33,7 +33,7 @@ from .pauses import Pauses
 from .shell import Shell
 from . import shell as shell_files
 from . import tagedit
-from . import mbfill, mbtags
+from . import browse, mbfill, mbtags
 from . import picks as genre_picks
 from . import words as word_index
 from . import albumcover, analysis, autoplay, background, catalog, dirsize, fuzzy, searchrank, backups, coverfix, covers, health, smart, subsonic, credits, feedback, genres, lastfm, updates, dj, folders, local_llm, loudness, fingerprint, follows, home as home_rows, lossy, lyrics, imports, missing, webhooks, mixes, moods, party, peaks, playlist_maker, podcasts, releases, requests as wishlist, resume, ripper, secure, shares, scrobble, sound, stats, together, transcode, uploads, videos, watch
@@ -4277,6 +4277,193 @@ def create_app(cfg: Config, start_scanner: bool = True) -> FastAPI:
         return {k: v for k, v in m.items() if k != "tracks"} | {
             "trackCount": len(m["tracks"]), "duration": round(sum(t["duration"] for t in m["tracks"]))}
 
+    # ---------- Browse all, and the genre and decade pages (browse.py) ----------
+    browse_lock = threading.Lock()
+    _browse_cache: dict[tuple, object] = {}
+
+    def _browse_remember(key: tuple, make):
+        with browse_lock:
+            got = _browse_cache.get(key)
+        if got is None:
+            got = make()
+            with browse_lock:
+                if len(_browse_cache) > 120:
+                    _browse_cache.clear()
+                _browse_cache[key] = got
+        return got
+
+    def _browse_facts(me_id: int) -> dict:
+        """What Browse reads: the songs, their genres, your plays and hearts."""
+        snap = catalog.get(cfg.db_path)
+        known = releases.artist_genres(cfg.db_path)
+        now = time.time()
+        with db() as conn:
+            plays = [(r[0], r[1]) for r in conn.execute(
+                "SELECT track_id, played_at FROM plays WHERE user_id = ? AND played_at > ?", (me_id, now - 400 * 86400))]
+            liked = {r[0]: r[1] for r in conn.execute("SELECT track_id, liked_at FROM likes WHERE user_id = ?", (me_id,))}
+        last: dict[int, float] = {}
+        for tid, at in plays:
+            if at > last.get(tid, 0.0):
+                last[tid] = at
+        return {"snap": snap, "genres_of": lambda r: genres.song_genres(r, known), "score": mixes.affinity(plays, set(liked), now),
+                "last": last, "liked": liked, "now": now,
+                # Made again when the library, the day, or your hearts change.
+                "stamp": (me_id, snap.songs_rev, snap.albums_rev, mixes.day_seed(me_id, now), len(liked), len(known))}
+
+    def _genre_names(f: dict) -> dict[str, str]:
+        """Each genre as the library writes it ("Thrash Metal"), the broad ones as picks name them."""
+        snap = f["snap"]
+        def make():
+            known = releases.artist_genres(cfg.db_path)
+            names = {genres.norm(n): n for n in genres.library_genres(snap.songs, known)}
+            return names | {genres.norm(u): u for u in genre_picks.UMBRELLAS}
+        return _browse_remember(("names", snap.songs_rev, len(releases.artist_genres(cfg.db_path))), make)
+
+    def _album_art(ids) -> dict[int, dict]:
+        ids = [i for i in dict.fromkeys(ids) if i is not None]
+        if not ids:
+            return {}
+        with db() as conn:
+            rows = conn.execute(f"SELECT id, cover_src, color FROM albums WHERE id IN ({','.join('?' * len(ids))})", ids).fetchall()
+        return {r["id"]: {"cover": {"albumId": r["id"], "cover": _cover_version(r["cover_src"])} if r["cover_src"] else None,
+                          "color": r["color"] or None} for r in rows}
+
+    def _tiles(items: list[dict], art: dict[int, dict]) -> list[dict]:
+        return [{k: v for k, v in x.items() if k != "albumId"} | (art.get(x.get("albumId")) or {"cover": None, "color": None})
+                for x in items]
+
+    @app.get("/api/browse")
+    def browse_all():
+        """Browse all's tiles: genres, decades, and covers for a few of Your library's."""
+        me_id = uid()
+        f = _browse_facts(me_id)
+        def make():
+            songs, score = f["snap"].songs, f["score"]
+            genre_tiles = browse.genre_tiles(songs, f["genres_of"], score)
+            decade_tiles = browse.decade_tiles(songs, score)
+            taken = {t["albumId"] for t in genre_tiles + decade_tiles}
+            top = browse.top_artists(songs, score, 1)
+            lib = {"albums": browse.lead_album(songs, score, taken)}
+            taken.add(lib["albums"])
+            lib["artists"] = browse.lead_album([t for t in songs if browse.artist_of(t) == top[0]], score, taken) if top else None
+            with db() as conn:
+                row = conn.execute("SELECT id FROM albums WHERE cover_src IS NOT NULL AND cover_src != '' "
+                                   "ORDER BY added_at DESC LIMIT 1").fetchone()
+            lib["recent"] = row[0] if row else None
+            art = _album_art([t["albumId"] for t in genre_tiles + decade_tiles] + list(lib.values()))
+            return {"genres": _tiles(genre_tiles, art), "decades": _tiles(decade_tiles, art),
+                    "library": {k: art.get(v) for k, v in lib.items()}}
+        return _browse_remember(("all", *f["stamp"]), make)
+
+    def _slice_of(genre: str | None, decade: int | None) -> tuple[str | None, int | None]:
+        g = genres.norm(genre) if genre else None
+        if decade is not None and browse.decade_of(decade) != decade:
+            raise HTTPException(400, "A decade is a year ending in 0, like 1990")
+        if not g and not decade:
+            raise HTTPException(400, "Choose a genre or a decade")
+        return g, decade
+
+    def _slice_words(f: dict, genre: str | None, decade: int | None) -> tuple[str, str]:
+        """A slice's title ("90s Rock") and how it reads in a sentence ("90s rock")."""
+        name = _genre_names(f).get(genre) or genre.title() if genre else None
+        t = browse.title(name, decade)
+        if genre:
+            return t, (f"{browse.decade_name(decade, short=True)} " if decade else "") + name.lower()
+        return t, f"music from the {browse.decade_name(decade)}"
+
+    _MIX_WORDS = {
+        "mix": ("{T} Mix", "The {t} you play most, with songs that sit well beside it. New every day"),
+        "deep": ("{T} Deep Cuts", "{U} on your shelf you haven’t played in a long while. New every day"),
+        "new": ("New in {T}", "The latest {t} added to your shelf, newest first"),
+        "faves": ("{T} Favourites", "Every {t} song you’ve hearted"),
+    }
+
+    def _slice_mixes(me_id: int, genre: str | None, decade: int | None) -> dict[str, dict]:
+        """A genre's or decade's four mixes, those with at least five songs."""
+        f = _browse_facts(me_id)
+        def make():
+            songs = browse.slice_songs(f["snap"].songs, f["genres_of"], genre, decade)
+            if not songs:
+                return {}
+            t, words_ = _slice_words(f, genre, decade)
+            color = (_album_art([browse.lead_album(songs, f["score"])]).get(browse.lead_album(songs, f["score"])) or {}).get("color")
+            by_id = f["snap"].by_id
+            out = {}
+            for i, kind in enumerate(browse.KINDS):
+                rng = random.Random(f"{mixes.day_seed(me_id, f['now'])}:{genre}:{decade}:{kind}")
+                ids = browse.make_mix(kind, songs, f["score"], f["last"], f["liked"], f["now"], rng, _recommend)
+                if len(ids) < browse.ROW_MIN:
+                    continue
+                tracks = [track_json(by_id[i]) for i in ids if i in by_id]
+                name, desc = _MIX_WORDS[kind]
+                if not genre and kind == "new":
+                    name = "Newly added {T}"
+                key = browse.mix_key(kind, genre, decade)
+                out[kind] = {"key": key, "kind": "daily" if kind in ("mix", "deep") else "list",
+                             "name": name.format(T=t), "description": desc.format(t=words_, U=words_[:1].upper() + words_[1:]),
+                             "color": color or mixes.COLORS[i % len(mixes.COLORS)], "tracks": tracks,
+                             "covers": _covers_of(tracks)}
+            return out
+        return _browse_remember(("mixes", genre, decade, *f["stamp"]), make)
+
+    @app.get("/api/browse/page")
+    def browse_page(genre: str | None = Query(None, max_length=200), decade: int | None = None):
+        """A genre's or decade's page (or both: "90s Rock")."""
+        me_id = uid()
+        genre, decade = _slice_of(genre, decade)
+        f = _browse_facts(me_id)
+        def make():
+            score, genres_of, snap = f["score"], f["genres_of"], f["snap"]
+            songs = browse.slice_songs(snap.songs, genres_of, genre, decade)
+            if not songs:
+                return None
+            t, _ = _slice_words(f, genre, decade)
+            lead = browse.lead_album(songs, score)
+            by_artist: dict[str, list] = {}
+            for s in songs:
+                by_artist.setdefault(browse.artist_of(s), []).append(s)
+            artists = browse.top_artists(songs, score)
+            artist_albums = {a: browse.lead_album(by_artist[a], score) for a in artists}
+            slices = []
+            if genre and not decade:
+                for x in browse.breakdown_decades(songs):
+                    part = [s for s in songs if browse.decade_of(s["year"]) == x["decade"]]
+                    slices.append({"genre": genre, "decade": x["decade"], "name": browse.title(_slice_words(f, genre, None)[0], x["decade"]),
+                                   "songs": x["songs"], "albumId": browse.lead_album(part, score)})
+            elif decade and not genre:
+                for x in browse.breakdown_genres(songs, genres_of):
+                    part = browse.slice_songs(songs, genres_of, x["genre"], None)
+                    slices.append({"genre": x["genre"], "decade": decade, "name": browse.title(x["name"], decade),
+                                   "songs": x["songs"], "albumId": browse.lead_album(part, score)})
+            near = []
+            if genre and not decade:
+                for x in browse.near(genre, snap.songs, genres_of, _genre_names(f)):
+                    near.append(x | {"albumId": browse.lead_album(browse.slice_songs(snap.songs, genres_of, x["genre"], None), score)})
+            album_ids = browse.top_albums(songs, score)
+            art = _album_art([lead, *artist_albums.values(), *(x["albumId"] for x in slices + near)])
+            with db() as conn:
+                rows = {r["id"]: r for r in conn.execute(
+                    f"SELECT * FROM albums WHERE id IN ({','.join('?' * len(album_ids))})", album_ids)} if album_ids else {}
+            head = art.get(lead) or {}
+            return {"kind": "Genre" if genre else "Decade", "title": t, "genre": genre, "decade": decade, "songs": len(songs),
+                    "color": head.get("color"), "cover": head.get("cover"),
+                    "artists": [{"name": a, "coverAlbumId": artist_albums[a],
+                                 "cover": ((art.get(artist_albums[a]) or {}).get("cover") or {}).get("cover")} for a in artists],
+                    "albums": [album_json(rows[i]) for i in album_ids if i in rows],
+                    "tracks": [track_json(s) for s in browse.top_songs(songs, score)],
+                    "slices": _tiles(slices, art), "near": _tiles(near, art),
+                    "ids": [s["id"] for s in songs]}
+        page = _browse_remember(("page", genre, decade, *f["stamp"]), make)
+        if page is None:
+            raise HTTPException(404, "Nothing on your shelf is in this genre or decade")
+        found = _slice_mixes(me_id, genre, decade)
+        # Shuffle: a hundred of its songs, different each time the page is opened.
+        by_id = f["snap"].by_id
+        shuffle = random.sample(page["ids"], min(100, len(page["ids"])))
+        return {k: v for k, v in page.items() if k != "ids"} | {
+            "mixes": [_summary(found[k]) for k in browse.KINDS if k in found],
+            "shuffle": [track_json(by_id[i]) for i in shuffle if i in by_id]}
+
     @app.get("/api/mixes")
     def list_mixes():
         """Made for you: Shelf Mixes and the rest, without their songs."""
@@ -4284,7 +4471,11 @@ def create_app(cfg: Config, start_scanner: bool = True) -> FastAPI:
 
     @app.get("/api/mixes/{key}")
     def get_mix(key: str):
-        m = _made_for_you(uid()).get(key)
+        if key.startswith("g."):  # a genre's or decade's mix (browse.py)
+            got = browse.parse_key(key)
+            m = _slice_mixes(uid(), got[1], got[2]).get(got[0]) if got else None
+        else:
+            m = _made_for_you(uid()).get(key)
         if not m:
             raise HTTPException(404, "This mix isn’t around today")
         return _summary(m) | {"tracks": m["tracks"]}
