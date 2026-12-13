@@ -289,3 +289,15 @@ def test_the_artist_index(client):
     band = idx["band"]
     assert band["name"] in ("Band", "band") and len(band["albums"]) == 2
     assert sorted(band["songs"]) == sorted(songs.values())
+
+
+def test_an_artist_page_has_covers(client, library):
+    make_track(library / "Band" / "Duets" / "01 Duet.mp3", title="Duet", artist="Band & Guest", album="Duets", track=1)
+    make_track(library / "Guest" / "Solo" / "01 Alone.mp3", title="Alone", artist="Guest", album="Solo", track=1)
+    client.app.state.scanner.run_once()
+    login(client)
+    band = client.get("/api/admin/tags/artist", params={"name": "Band"}).json()
+    first = next(a for a in band["albums"] if a["title"] == "First")
+    assert first["cover"]  # its songs have art
+    guest = client.get("/api/admin/tags/artist", params={"name": "Guest"}).json()
+    assert [s["title"] for s in guest["otherSongs"]] == ["Duet"] and "cover" in guest["otherSongs"][0]

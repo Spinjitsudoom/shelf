@@ -332,6 +332,10 @@ Redmi 9.
   on (`api.request(..., { signal })`). The MusicBrainz pass writes 20 albums (or 2 minutes'
   worth) per tag job instead of one, each job re-reading all albums (3-4 s on the server); turned
   off mid-pass it writes nothing more. Fake 47,000-song library: artist page 189 → 2 ms.
+  Layout (owner approved the mockup): All artists in as many columns as fit (grid, letters
+  across), the count beside the filter, "N songs on others' albums" for featured-only names; an
+  artist's page shows their albums as covers (year, songs) and their songs on other albums with
+  the album's small cover (`/api/admin/tags/artist` gives `cover` for both).
 - **2.1.6 (unreleased): the console keyboard, PS4 style.** Owner (2026-12-13): like the PS4's
   on-screen keyboard; gyro aiming considered and dropped. Spec
   `docs/superpowers/specs/2026-12-13-console-keyboard-design.md`. `osk.js`: number row always on,

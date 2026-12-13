@@ -15,6 +15,10 @@ const POLL_MS = 500;
 
 const artistHref = (name) => `#/admin/tags/artist/${encodeURIComponent(name)}`;
 const albumHref = (id, song) => `#/admin/tags/album/${id}${song ? `?song=${song}` : ""}`;
+/** An album's cover (or its plain square when it has none), for the artist page. */
+const coverImg = (id, version, title, size = 320) => version
+  ? `<img class="tags-art" src="api/albums/${id}/cover?size=${size}&v=${version}" alt="" loading="lazy">`
+  : `<span class="tags-art tags-art-none" aria-hidden="true">${esc((title || "?").trim()[0] || "?")}</span>`;
 const back = (href, label) => `<a class="back-link" href="${href}"><svg><use href="#i-back"/></svg>${esc(label)}</a>`;
 
 // ---------- the Edit tags group in Admin ----------
@@ -122,10 +126,12 @@ async function artistsPage(el) {
       ${back("#/admin?g=tags", "Admin")}
       <header class="page-head"><h1 class="page-title">All artists</h1></header>
       <div class="tags-tools">
-        <input class="tags-filter" type="search" placeholder="Filter artists" aria-label="Filter artists" autocomplete="off">
+        <div class="tags-tools-row">
+          <input class="tags-filter" type="search" placeholder="Filter artists" aria-label="Filter artists" autocomplete="off">
+          <span class="tags-count"></span>
+        </div>
         <nav class="tags-letters" aria-label="Jump to a letter"></nav>
       </div>
-      <p class="people-note tags-count"></p>
       <ul class="tags-artists"></ul>
       <div class="tags-more" aria-hidden="true"></div>
     </div>`;
@@ -141,7 +147,8 @@ async function artistsPage(el) {
       const l = letterOf(a.name);
       const head = l !== last ? `<li class="tags-letter" id="tags-letter-${l}">${l}</li>` : "";
       last = l;
-      return `${head}<li><a class="tags-artist" href="${artistHref(a.name)}">${esc(a.name)}<span>${plural(a.albums, "album")} · ${plural(a.songs, "song")}</span></a></li>`;
+      const what = a.albums ? `${plural(a.albums, "album")} · ${plural(a.songs, "song")}` : `${plural(a.songs, "song")} on others’ albums`;
+      return `${head}<li><a class="tags-artist" href="${artistHref(a.name)}"><b>${esc(a.name)}</b><span>${what}</span></a></li>`;
     }).join(""));
     drawn += add.length;
   };
@@ -185,10 +192,11 @@ async function artistPage(el, name, dialog) {
       <header class="page-head tags-head"><h1 class="page-title">${esc(a.name)}</h1>
         <button class="btn tags-rename" type="button">Rename artist</button></header>
       <div class="tags-job" hidden></div>
-      ${a.albums.length ? `<h3 class="row-title-plain">Albums</h3><ul class="tags-hits">${a.albums.map((x) =>
-        `<li><a class="tags-hit" href="${albumHref(x.id)}">${esc(x.title)}<span>${x.year ?? "No year"} · ${plural(x.songs, "song")}</span></a></li>`).join("")}</ul>` : ""}
-      ${a.otherSongs.length ? `<h3 class="row-title-plain">Songs on other albums</h3><ul class="tags-hits">${a.otherSongs.map((s) =>
-        `<li><a class="tags-hit" href="${albumHref(s.albumId, s.id)}">${esc(s.title)}<span>${esc(s.album)}</span></a></li>`).join("")}</ul>` : ""}
+      <p class="people-note">${[a.albums.length ? plural(a.albums.length, "album") : "", a.otherSongs.length ? `${plural(a.otherSongs.length, "song")} on other albums` : ""].filter(Boolean).join(" · ")}</p>
+      ${a.albums.length ? `<h3 class="row-title-plain">Albums</h3><ul class="tags-tiles">${a.albums.map((x) =>
+        `<li><a class="tags-tile" href="${albumHref(x.id)}">${coverImg(x.id, x.cover, x.title)}<b>${esc(x.title)}</b><span>${x.year ?? "No year"} · ${plural(x.songs, "song")}</span></a></li>`).join("")}</ul>` : ""}
+      ${a.otherSongs.length ? `<h3 class="row-title-plain">Songs on other albums</h3><ul class="tags-songs">${a.otherSongs.map((s) =>
+        `<li><a class="tags-song" href="${albumHref(s.albumId, s.id)}">${coverImg(s.albumId, s.cover, s.album, 96)}<span><b>${esc(s.title)}</b>${esc(s.album)}</span></a></li>`).join("")}</ul>` : ""}
     </div>`;
   el.querySelector(".tags-rename").addEventListener("click", async () => {
     const v = await dialog({

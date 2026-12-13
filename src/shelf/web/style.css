@@ -3023,7 +3023,30 @@ body.console dialog .osk { zoom: 1; }
 .tags-letters { display: flex; flex-wrap: wrap; gap: 2px; }
 .tags-jump { min-width: 28px; height: 28px; border: 0; border-radius: 6px; background: none; color: var(--ink-2); font-weight: 700; cursor: pointer; }
 .tags-jump:hover { background: var(--hover); color: var(--ink); }
-.tags-artists { list-style: none; margin: 0; padding: 0; }
+/* Every artist: as many columns as the page has room for, each letter starting a new row. */
+.tags-artists { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 2px 10px; }
+.tags-artists .tags-letter { grid-column: 1 / -1; }
+.tags-artist { flex-direction: column; align-items: flex-start; gap: 1px; min-width: 0; }
+.tags-artist b { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 650; }
+.tags-artist span { font-size: 12.5px; }
+.tags-tools-row { display: flex; align-items: center; gap: 14px; }
+.tags-tools-row .tags-filter { flex: 1 1 auto; }
+.tags-count { color: var(--ink-2); font-size: 13.5px; white-space: nowrap; }
+/* An artist's page: their albums as covers, their songs on others' albums with the album's cover. */
+.tags-tiles { list-style: none; margin: 6px 0 18px; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 16px; }
+.tags-tile { display: flex; flex-direction: column; gap: 3px; padding: 8px; border-radius: 10px; color: var(--ink); text-decoration: none; min-width: 0; }
+.tags-tile:hover, .tags-tile:focus-visible { background: var(--hover); }
+.tags-tile b { font-weight: 650; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; margin-top: 6px; }
+.tags-tile span { color: var(--ink-2); font-size: 13px; }
+.tags-art { width: 100%; aspect-ratio: 1; object-fit: cover; border-radius: 6px; background: var(--sleeve); display: block; }
+.tags-art-none, .tags-tile .tags-art-none { display: grid; place-items: center; color: var(--ink-2); font-size: 28px; font-weight: 800; box-shadow: inset 0 0 0 1px var(--rule); }
+.tags-songs { list-style: none; margin: 6px 0 18px; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 4px 12px; }
+.tags-song { display: flex; align-items: center; gap: 10px; padding: 6px 8px; border-radius: 8px; color: var(--ink); text-decoration: none; min-width: 0; }
+.tags-song:hover, .tags-song:focus-visible { background: var(--hover); }
+.tags-song .tags-art { width: 44px; flex: none; border-radius: 4px; }
+.tags-song .tags-art-none { font-size: 16px; }
+.tags-song > span { display: flex; flex-direction: column; min-width: 0; color: var(--ink-2); font-size: 13px; }
+.tags-song b { color: var(--ink); font-weight: 600; font-size: 14.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .tags-letter { margin: 14px 0 2px; padding: 0 10px; color: var(--ink-2); font-weight: 800; font-size: 13px; scroll-margin-top: 110px; }
 .tags-more { height: 1px; }
 .tags-album-fields { display: grid; grid-template-columns: 2fr 2fr 90px 1.4fr; gap: 12px; margin: 8px 0 6px; }

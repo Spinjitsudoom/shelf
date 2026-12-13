@@ -147,6 +147,9 @@ def test_every_artist_and_rename(shelf):
     go(b, server, "#/admin/tags/artists")
     b.wait("the artists", lambda: b.eval("document.querySelectorAll('.tags-artists a.tags-artist').length > 0"))
     assert "Band" in text(b, ".tags-artists")
+    # As many columns as there's room for (1280 px wide: more than one), the count beside the filter.
+    assert b.eval("getComputedStyle(document.querySelector('.tags-artists')).gridTemplateColumns.split(' ').length") > 1
+    assert b.eval("!!document.querySelector('.tags-tools-row .tags-count')")
     type_into(b, ".tags-filter", "zzz")
     b.wait("filtered out", lambda: b.eval("document.querySelectorAll('.tags-artists a.tags-artist').length === 0"))
     type_into(b, ".tags-filter", "ban")
@@ -154,6 +157,9 @@ def test_every_artist_and_rename(shelf):
     b.eval("document.querySelector('.tags-artists a.tags-artist').click(), true")
     b.wait("the artist page", lambda: b.eval("!!document.querySelector('.tags-rename')"))
     assert "Firsts" in text(b)
+    # Their albums as covers (the harness's songs have art), each opening the album's editor.
+    b.wait("a cover", lambda: b.eval("!!document.querySelector('.tags-tile img.tags-art')?.complete"))
+    assert b.eval("document.querySelector('.tags-tile').getAttribute('href').startsWith('#/admin/tags/album/')")
     b.eval("document.querySelector('.tags-rename').click(), true")
     b.wait("the new name", lambda: b.eval("!!document.querySelector('dialog[open] input[name=to]')"))
     b.eval("(() => { const i = document.querySelector('dialog[open] input[name=to]'); i.value = 'The Band'; return true; })()")

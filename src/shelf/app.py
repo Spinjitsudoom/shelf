@@ -1193,12 +1193,12 @@ def create_app(cfg: Config, start_scanner: bool = True) -> FastAPI:
             albums, others = [], []
             for i in range(0, len(keys), 500):
                 part = keys[i:i + 500]
-                albums += conn.execute(f"SELECT id, key, title, year, track_count FROM albums "
+                albums += conn.execute(f"SELECT id, key, title, year, track_count, cover_src FROM albums "
                                        f"WHERE key IN ({','.join('?' * len(part))})", part).fetchall()
             for i in range(0, len(ids), 500):
                 part = ids[i:i + 500]
                 others += conn.execute(
-                    "SELECT t.id, t.title, t.track_no, t.album_key, a.id AS album_id, a.title AS album_title "
+                    "SELECT t.id, t.title, t.track_no, t.album_key, a.id AS album_id, a.title AS album_title, a.cover_src "
                     f"FROM tracks t JOIN albums a ON a.key = t.album_key WHERE t.id IN ({','.join('?' * len(part))})",
                     part).fetchall()
         albums.sort(key=lambda a: (a["year"] if a["year"] is not None else 9999, a["title"].casefold()))
@@ -1207,9 +1207,10 @@ def create_app(cfg: Config, start_scanner: bool = True) -> FastAPI:
         if not albums and not others:
             raise HTTPException(404, "No songs credit that artist")
         return {"name": credits.display(name),
-                "albums": [{"id": a["id"], "title": a["title"], "year": a["year"], "songs": a["track_count"]} for a in albums],
-                "otherSongs": [{"id": t["id"], "title": t["title"], "album": t["album_title"], "albumId": t["album_id"]}
-                               for t in others]}
+                "albums": [{"id": a["id"], "title": a["title"], "year": a["year"], "songs": a["track_count"],
+                            "cover": _cover_version(a["cover_src"])} for a in albums],
+                "otherSongs": [{"id": t["id"], "title": t["title"], "album": t["album_title"], "albumId": t["album_id"],
+                                "cover": _cover_version(t["cover_src"])} for t in others]}
 
     @app.get("/api/admin/tags/album/{album_id}")
     def tag_album(album_id: int):
