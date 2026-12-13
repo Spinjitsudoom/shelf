@@ -7,6 +7,7 @@ import { api, invalidate } from "./api.js";
 import { esc, plural, toast } from "./util.js";
 import { pickCover } from "./coverpick.js";
 import { pickRelease } from "./releasepick.js";
+import { row } from "./views.js";
 
 const ONLY_ADMINS = `<div class="page"><div class="empty"><strong>Only admins can open this</strong>Ask the person who runs this server. <a href="#/" style="text-decoration:underline">Go home</a></div></div>`;
 const CHUNK = 200; // artists drawn at a time as the list scrolls
@@ -29,7 +30,9 @@ export function mountTagSearch(box) {
       </label>
       <a class="btn" href="#/admin/tags/artists">Browse all artists</a>
     </div>
-    <div class="tags-results"></div>`;
+    <div class="tags-results"></div>
+    <div class="tags-mbfill"></div>`;
+  mountFill(box.querySelector(".tags-mbfill"));
   const input = box.querySelector("input");
   const out = box.querySelector(".tags-results");
   let timer = 0, asked = 0;
@@ -44,6 +47,35 @@ export function mountTagSearch(box) {
       out.innerHTML = resultsHtml(r);
     }, 250);
   });
+}
+
+const FIELD_NAMES = { title: "Title", artist: "Artist", albumArtist: "Album artist", trackNo: "Track number",
+  discNo: "Disc", year: "Year", genre: "Genre", album: "Album" };
+
+/** The pass after scans that fills missing details from MusicBrainz: its switch, how it's going,
+ *  and the changes it made. */
+function mountFill(box) {
+  let timer = 0;
+  const draw = (s) => {
+    const status = !s.online ? "Online lookups are off on this server (artist_info in its settings), so this doesn’t run."
+      : s.running ? `Looking up ${s.done} of ${plural(s.total, "album")}…` : "";
+    box.innerHTML = `${row("Fill in missing details from MusicBrainz",
+      `After each scan, albums with an empty year, genre, album artist, track number or title are looked up, and when MusicBrainz surely has the same album, the empty ones are written into the files. Nothing already filled in is changed.${status ? `<br><span class="tags-mbfill-status">${esc(status)}</span>` : ""}`,
+      `<button class="switch" type="button" role="switch" data-mbfill aria-checked="${s.on}" aria-label="Fill in missing details from MusicBrainz"></button>`)}
+      ${s.recent.length ? `<details class="tags-mbfill-recent"><summary>Recent changes from MusicBrainz</summary><ul>${s.recent.map((c) =>
+        `<li><strong>${esc(c.title)}</strong> ${esc(FIELD_NAMES[c.field] || c.field)}: ${c.old ? esc(c.old) : "<i>empty</i>"} → ${esc(c.new ?? "")}<span class="health-path">${esc(c.path)}</span></li>`).join("")}</ul></details>` : ""}`;
+    clearTimeout(timer);
+    if (s.running) timer = setTimeout(() => { if (box.isConnected) load(); }, 3000);
+  };
+  const load = () => api.tagFill().then(draw).catch(() => { box.innerHTML = ""; });
+  box.addEventListener("click", async (e) => {
+    const sw = e.target.closest("[data-mbfill]");
+    if (!sw) return;
+    const on = sw.getAttribute("aria-checked") !== "true";
+    sw.setAttribute("aria-checked", String(on));
+    try { draw(await api.tagFillSwitch(on)); } catch (err) { toast(err.message || "Couldn’t change that"); load(); }
+  });
+  load();
 }
 
 function resultsHtml(r) {

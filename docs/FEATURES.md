@@ -299,6 +299,25 @@ Redmi 9.
   Web: cover thumbnail and buttons on the album page ("Save cover"), `coverpick.js` (the
   MusicBrainz chooser, shared with Library health). Android: none. Tests `test_albumcover.py`,
   `test_cover_revs.py`, additions to `test_tagwrite.py`, `test_tagedit_api.py`, `tags_check.py`.
+- **2.1.6 (unreleased): song details from MusicBrainz.** Owner (2026-12-13): a button per field
+  in the tag editor, and missing fields filled after scans, written straight into the files (the
+  owner's pick over "Shelf only" and "a review list"). Spec
+  `docs/superpowers/specs/2026-12-13-musicbrainz-tags-design.md`, plan
+  `docs/superpowers/plans/2026-12-13-musicbrainz-tags.md`. `mbtags.py`: `search` (releases),
+  `fetch` (tracks, discs, the group's first release year), `group_genres`, `pair` (by disc+number,
+  else title; a track wanted twice: neither), `is_sure`/`find_sure` (score ≥ 90, base title and
+  artist (credits.names) the same, track count = songs, every length within 3 s; up to 3
+  fetched), `spell_genre` (the library's spelling). `mbfill.py`: the album's release (Album Id
+  tag, picked, remembered in `mb_albums`), `details`, `gaps`/`fill_edits` (empty fields only; a
+  disc only on several-disc releases; never the album title), `Filler` (after every scan when
+  `artist_info` is on and the Admin switch, meta `mb_fill`, is; signature of the songs kept after
+  its own writes; Busy/network: album left for the next pass; writes through `TagJob` as user 0,
+  waiting for it). `ScanManager.hold` now makes measuring give way at its next song (`_wanted`),
+  so tag writes don't wait out a measuring turn. API `GET /api/admin/tags/album/{id}/musicbrainz
+  [?release=]`, `GET|PUT /api/admin/tags/musicbrainz`. Web: an MB button per album field and song
+  column, `releasepick.js` (the release chooser), the switch, progress and recent changes in the
+  Edit tags group. Android: none (Admin is web). Tests `test_mbtags.py`, `test_mbtags_api.py`,
+  `test_mbfill.py`, `tags_check.py`.
 - **2.1.6 (unreleased): the console keyboard, PS4 style.** Owner (2026-12-13): like the PS4's
   on-screen keyboard; gyro aiming considered and dropped. Spec
   `docs/superpowers/specs/2026-12-13-console-keyboard-design.md`. `osk.js`: number row always on,

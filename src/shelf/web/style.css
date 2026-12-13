@@ -3047,6 +3047,13 @@ body.console dialog .osk { zoom: 1; }
 }
 .tags-mb:hover, .tags-mb:focus-visible { color: var(--cobalt-ink); background: var(--cobalt); box-shadow: none; }
 .tags-mb:disabled { opacity: .5; cursor: progress; }
+.tags-mbfill { margin-top: 14px; }
+.tags-mbfill-status { color: var(--ink); font-weight: 600; }
+.tags-mbfill-recent { margin: 6px 0 0; }
+.tags-mbfill-recent summary { cursor: pointer; color: var(--ink-2); font-weight: 650; }
+.tags-mbfill-recent ul { margin: 6px 0 0; padding-left: 18px; max-height: 320px; overflow-y: auto; }
+.tags-mbfill-recent li { margin: 4px 0; }
+.tags-mbfill-recent .health-path { display: block; }
 .release-dialog { width: min(560px, calc(100vw - 32px)); }
 .release-list { list-style: none; margin: 0; padding: 0; max-height: 56vh; overflow-y: auto; }
 .release-pick {

@@ -610,6 +610,20 @@ in the folder is moved into Shelf's data folder (`covers-replaced`), never delet
 that holds other albums' songs too gets no cover.jpg (it would become their cover as well): the
 cover is kept by Shelf for that album instead. Pictures are saved as JPEGs of at most 1500 px.
 
+Every field on an album's page has an **MB** button that fills it from MusicBrainz; a song
+column's fills every song. The first press finds the album's release: the one its songs name
+(their MusicBrainz Album Id), one picked before, or one that matches surely (same title and
+artist, as many tracks as songs, each within 3 seconds); otherwise it asks which release it is.
+The year is the album's first release year. Nothing is written until Save.
+
+After each scan, Shelf also fills in **missing** details from MusicBrainz by itself: albums with
+an empty year, genre, album artist, track number or title (a song titled by its file name) are
+looked up, and when MusicBrainz surely has the same album, only the empty fields are written into
+the files; nothing already filled in changes, and the album's title is never touched. Each album
+is looked up once (again only when its songs change), one request a second as MusicBrainz asks,
+so the first pass over a big library takes hours. It runs only when online lookups are on
+(`artist_info`); Admin → Edit tags turns it off and lists the changes it made.
+
 The changes are written into the music files, so other players and taggers see them too. Shelf
 writes a copy next to the file, reads it back to check it, and only then puts it in the file's
 place: a file it can't write (in use, read-only, a kind of file it can't tag) is left exactly as

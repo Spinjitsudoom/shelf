@@ -231,6 +231,21 @@ def test_musicbrainz_fills_fields(shelf):
     assert b.eval("window.__errors") == []
 
 
+def test_musicbrainz_switch(shelf):
+    server, b, token = shelf
+    go(b, server, "#/admin")
+    b.wait("the switch", lambda: b.eval("!!document.querySelector('#set-tags [data-mbfill]')"))
+    assert b.eval("document.querySelector('#set-tags [data-mbfill]').getAttribute('aria-checked')") == "true"
+    assert "Online lookups are off" in text(b, "#set-tags")  # the test server is offline
+    b.eval("document.querySelector('#set-tags [data-mbfill]').click(), true")
+    b.wait("off", lambda: server.get("/api/admin/tags/musicbrainz", token)["on"] is False)
+    go(b, server, "#/admin")
+    b.wait("still off", lambda: b.eval("document.querySelector('#set-tags [data-mbfill]')?.getAttribute('aria-checked') === 'false'"))
+    b.eval("document.querySelector('#set-tags [data-mbfill]').click(), true")
+    b.wait("on again", lambda: server.get("/api/admin/tags/musicbrainz", token)["on"] is True)
+    assert b.eval("window.__errors") == []
+
+
 def test_nothing_outside_admin(shelf):
     server, b, token = shelf
     aid = album_id(server, token, "Firsts")
