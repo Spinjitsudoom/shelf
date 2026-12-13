@@ -1722,5 +1722,32 @@ def test_controller_page_says_what_switched_console_mode(shelf):
     b.wait("the controller listed", lambda: "standard" in b.eval("document.getElementById('pad-seen').innerText"), 3)
 
 
+TILES = "#view .browse-tile"
+
+
+def test_browse_tiles_by_controller(shelf):
+    """Browse all's tiles are a grid the stick walks; A opens a decade's page, B comes back to the
+    same tile, and the decade page's cards are reached by Down."""
+    b = open_app(shelf, "#/browse")
+    set_console(b, True)
+    first = f"document.querySelector({json.dumps(TILES)})"
+    b.eval(f"{first}.focus()")
+    push(b, LEFT_X, 1)
+    assert b.eval(f"document.activeElement.matches({json.dumps(TILES)}) && document.activeElement !== {first}"), b.eval(DESCRIBE)
+    decade = "#view .browse-tile[href='#/decade/2010']"
+    focus(b, decade)
+    tap(b, A)
+    b.wait("the 2010s page", lambda: b.eval("window.__rendered === '#/decade/2010'"), 5)
+    assert b.eval("document.querySelector('#view .genre-title').textContent.trim()") == "2010s"
+    for _ in range(6):  # from the top of the page down into its rows
+        push(b, LEFT_Y, 1)
+        if b.eval("!!document.activeElement.closest('#view .genre-body')"):
+            break
+    assert b.eval("!!document.activeElement.closest('#view .genre-body')"), b.eval(DESCRIBE)
+    tap(b, B)
+    b.wait("back on Browse all", lambda: b.eval("window.__rendered === '#/browse'"), 5)
+    b.wait("the decade tile focused again", lambda: b.eval(ACTIVE_IS.format(json.dumps(decade))), 3)
+
+
 if __name__ == "__main__":
     raise SystemExit(pytest.main(["-q", "-p", "no:cacheprovider", "-s", __file__]))

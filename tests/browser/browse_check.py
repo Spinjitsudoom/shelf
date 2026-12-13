@@ -133,7 +133,9 @@ def test_shuffle_and_a_genre_mix(shelf):
     b.wait("a rock song playing", lambda: any(a in (text(b, ".player") or "") for a in ("Iron", "Steel", "Lead")))
     b.eval("document.querySelector('audio') && (document.querySelectorAll('audio').forEach((a) => { a.pause(); a.muted = true; }), true)")
     click(b, '.genre-body .mix-card .card-title a')
-    b.wait("the mix page", lambda: b.eval("location.hash").startswith("#/mix/g.") and "Rock Mix" in text(b))
+    # The genre page also says "Rock Mix" (its card) and has song rows: wait for it to go.
+    b.wait("the mix page", lambda: b.eval("location.hash").startswith("#/mix/g.") and "Rock Mix" in text(b)
+           and b.eval("!document.querySelector('#view .genre-page')"))
     assert b.eval("document.querySelectorAll('#view .track-row').length") == 21
     assert b.eval("window.__errors") == []
 
