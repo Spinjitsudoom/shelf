@@ -35,7 +35,7 @@ from . import shell as shell_files
 from . import tagedit
 from . import picks as genre_picks
 from . import words as word_index
-from . import analysis, autoplay, background, catalog, dirsize, fuzzy, searchrank, backups, coverfix, covers, health, smart, subsonic, credits, feedback, genres, lastfm, updates, dj, folders, local_llm, loudness, fingerprint, follows, home as home_rows, lossy, lyrics, imports, missing, webhooks, mixes, moods, party, peaks, playlist_maker, podcasts, releases, requests as wishlist, resume, ripper, secure, shares, scrobble, sound, stats, together, transcode, uploads, videos, watch
+from . import albumcover, analysis, autoplay, background, catalog, dirsize, fuzzy, searchrank, backups, coverfix, covers, health, smart, subsonic, credits, feedback, genres, lastfm, updates, dj, folders, local_llm, loudness, fingerprint, follows, home as home_rows, lossy, lyrics, imports, missing, webhooks, mixes, moods, party, peaks, playlist_maker, podcasts, releases, requests as wishlist, resume, ripper, secure, shares, scrobble, sound, stats, together, transcode, uploads, videos, watch
 from . import artists as artist_info
 from . import versions
 from . import subsonic_more
@@ -1192,6 +1192,7 @@ def create_app(cfg: Config, start_scanner: bool = True) -> FastAPI:
             songs = conn.execute("SELECT * FROM tracks WHERE album_key = ? ORDER BY COALESCE(disc_no, 1), "
                                  "COALESCE(track_no, 9999), path", (a["key"],)).fetchall()
         return {"id": a["id"], "album": a["title"], "albumArtist": a["artist"], "year": a["year"], "genre": a["genre"],
+                "cover": _cover_version(a["cover_src"]),
                 "songs": [{"id": t["id"], "trackNo": t["track_no"], "discNo": t["disc_no"], "title": t["title"],
                            "artist": t["artist"], "genre": t["genre"], "format": Path(t["path"]).suffix.lstrip(".").upper()}
                           for t in songs]}
@@ -1203,10 +1204,10 @@ def create_app(cfg: Config, start_scanner: bool = True) -> FastAPI:
             rows = conn.execute("SELECT DISTINCT genre FROM tracks WHERE genre IS NOT NULL AND genre != ''").fetchall()
         return sorted({r[0] for r in rows}, key=str.casefold)
 
-    def _start_tags(kind, edits, rename=None):
-        if not edits:
+    def _start_tags(kind, edits, rename=None, cover=None):
+        if not edits and cover is None:
             raise HTTPException(400, "Nothing to change")
-        if not tag_job.start(kind, edits, uid(), rename=rename):
+        if not tag_job.start(kind, edits, uid(), rename=rename, cover=cover):
             raise HTTPException(409, "Another tag edit is still running")
         return tag_job.state
 
@@ -1224,11 +1225,87 @@ def create_app(cfg: Config, start_scanner: bool = True) -> FastAPI:
                 songs[int(k)] = _tag_fields(v, tagedit.SONG_FIELDS)
             except ValueError:
                 raise HTTPException(400, "Bad song id")
+        cover = None
+        if body.get("cover") is not None:
+            jpeg = _staged_cover(body["cover"])
+            if jpeg is None:
+                raise HTTPException(400, "Pick the cover again")
         if tag_job.state["running"]:
             raise HTTPException(409, "Another tag edit is still running")
         with db() as conn:
             edits = tagedit.album_edits(conn, album_id, album, songs)
-        return _start_tags("album", edits)
+            if body.get("cover") is not None:
+                rows = conn.execute("SELECT id, has_art FROM tracks WHERE album_key = ? ORDER BY COALESCE(disc_no, 1), "
+                                    "COALESCE(track_no, 9999), path", (_album_row(album_id)["key"],)).fetchall()
+                cover = tagedit.CoverEdit([r["id"] for r in rows], [r["id"] for r in rows if not r["has_art"]], jpeg)
+        return _start_tags("album", edits, cover=cover)
+
+    # A cover picked on the album page waits here (checked, a JPEG) until the album is saved.
+    tag_covers = cfg.data_dir / "tag-covers"
+
+    def _stage_cover(jpeg: bytes) -> dict:
+        tag_covers.mkdir(parents=True, exist_ok=True)
+        old = time.time() - 86400
+        for f in tag_covers.glob("*.jpg"):
+            try:
+                if f.stat().st_mtime < old:
+                    f.unlink()
+            except OSError:
+                pass
+        token = hashlib.sha1(jpeg).hexdigest()[:20]
+        (tag_covers / f"{token}.jpg").write_bytes(jpeg)
+        return {"cover": token, "image": f"api/admin/tags/cover/{token}"}
+
+    def _staged_path(token) -> Path | None:
+        if not isinstance(token, str) or not re.fullmatch(r"[0-9a-f]{20}", token):
+            return None
+        path = tag_covers / f"{token}.jpg"
+        return path if path.is_file() else None
+
+    def _staged_cover(token) -> bytes | None:
+        path = _staged_path(token)
+        try:
+            return path.read_bytes() if path else None
+        except OSError:
+            return None
+
+    @app.post("/api/admin/tags/cover")
+    async def tag_cover_upload(request: Request):
+        """A picture for an album's cover, sent as the request body: checked and kept for the save."""
+        admin_only()
+        data = bytearray()
+        async for chunk in request.stream():
+            data += chunk
+            if len(data) > albumcover.MAX_BYTES:
+                raise HTTPException(413, "That picture is too big (20 MB at most)")
+        try:
+            jpeg = await asyncio.to_thread(albumcover.prepare, bytes(data))
+        except ValueError as e:
+            raise HTTPException(400, str(e))
+        return _stage_cover(jpeg)
+
+    @app.post("/api/admin/tags/cover/mbid")
+    def tag_cover_from_musicbrainz(body: dict):
+        """One of MusicBrainz's covers (the chooser's pick), downloaded and kept for the save."""
+        admin_only()
+        mbid = str(body.get("mbid") or "")
+        if not re.fullmatch(r"[0-9a-f-]{36}", mbid):
+            raise HTTPException(400, "Pick one of the covers")
+        data = coverfix.download(mbid)
+        if not data:
+            raise HTTPException(502, "That cover couldn’t be downloaded")
+        try:
+            return _stage_cover(albumcover.prepare(data))
+        except ValueError:
+            raise HTTPException(502, "That cover isn’t a picture Shelf can read")
+
+    @app.get("/api/admin/tags/cover/{token}")
+    def tag_cover_staged(token: str):
+        admin_only()
+        path = _staged_path(token)
+        if path is None:
+            raise HTTPException(404, "No such cover")
+        return FileResponse(path, media_type="image/jpeg", headers={"Cache-Control": "private, max-age=86400"})
 
     @app.get("/api/admin/tags/rename")
     def tag_rename_preview(name: str = Query(..., min_length=1, max_length=200), to: str = Query(..., max_length=200)):

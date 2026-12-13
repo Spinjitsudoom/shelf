@@ -14,7 +14,8 @@ ROUTES = [
     ("get", "/api/admin/tags/artist?name=Band"), ("get", "/api/admin/tags/album/1"),
     ("get", "/api/admin/tags/genres"), ("post", "/api/admin/tags/album/1"),
     ("get", "/api/admin/tags/rename?name=Band&to=B"), ("post", "/api/admin/tags/rename"),
-    ("get", "/api/admin/tags/job"),
+    ("get", "/api/admin/tags/job"), ("post", "/api/admin/tags/cover"), ("post", "/api/admin/tags/cover/mbid"),
+    ("get", "/api/admin/tags/cover/0123456789abcdef0123"),
 ]
 
 
@@ -115,3 +116,143 @@ def test_genres(client):
     client.post(f"/api/admin/tags/album/{aid}", json={"album": {"genre": "Rock"}, "songs": {}})
     wait_job(client)
     assert "Rock" in client.get("/api/admin/tags/genres").json()
+
+
+# ---------- the album's cover ----------
+
+def picture(colour, size=(64, 64), fmt="PNG"):
+    import io
+
+    from PIL import Image
+    out = io.BytesIO()
+    Image.new("RGB", size, colour).save(out, fmt)
+    return out.getvalue()
+
+
+def stage(c, colour):
+    r = c.post("/api/admin/tags/cover", content=picture(colour), headers={"Content-Type": "image/png"})
+    assert r.status_code == 200, r.text
+    body = r.json()
+    assert c.get("/" + body["image"]).headers["content-type"] == "image/jpeg"
+    return body["cover"]
+
+
+def shown_colour(c, aid):
+    import io
+
+    from PIL import Image
+    v = c.get(f"/api/albums/{aid}").json()["cover"]
+    img = Image.open(io.BytesIO(c.get(f"/api/albums/{aid}/cover?size=160&v={v}").content)).convert("RGB")
+    return v, img.getpixel((img.width // 2, img.height // 2))
+
+
+def near(a, b):
+    return all(abs(x - y) < 30 for x, y in zip(a, b))
+
+
+def test_a_picture_is_checked_when_picked(client):
+    login(client)
+    r = client.post("/api/admin/tags/cover", content=b"not a picture", headers={"Content-Type": "image/png"})
+    assert r.status_code == 400 and "isn’t a picture" in r.json()["detail"]
+    assert client.get("/api/admin/tags/cover/0123456789abcdef0123").status_code == 404
+
+
+def test_a_cover_for_an_album_without_one(client, library, tmp_path):
+    login(client)
+    aid = album_id(client, "Second")
+    token = stage(client, (0, 0, 255))
+    r = client.post(f"/api/admin/tags/album/{aid}", json={"album": {}, "songs": {}, "cover": token})
+    assert r.status_code == 200, r.text
+    s = wait_job(client)
+    assert s["failed"] == [] and s["total"] == 3  # the folder picture and two songs
+    folder = library / "band" / "Second"
+    assert (folder / "cover.jpg").is_file()
+    from shelf import tags
+    for song in (folder / "CD2" / "01 Late.flac", folder / " Disc 1" / "01 Early.flac"):
+        assert tags.read_tags(song).has_art
+    v1, colour = shown_colour(client, aid)
+    assert near(colour, (0, 0, 255))
+    assert client.get(f"/api/admin/tags/album/{aid}").json()["cover"] == v1
+    # Again, red: the same cover.jpg path, a new version; the blue one is kept aside.
+    token = stage(client, (255, 0, 0))
+    client.post(f"/api/admin/tags/album/{aid}", json={"album": {}, "songs": {}, "cover": token})
+    s = wait_job(client)
+    assert s["failed"] == [] and s["total"] == 1  # the songs have art now: only the folder picture
+    v2, colour = shown_colour(client, aid)
+    assert v2 != v1 and near(colour, (255, 0, 0))
+    kept = list((tmp_path / "data" / "covers-replaced").iterdir())
+    assert [k.name.endswith("-Second-cover.jpg") for k in kept] == [True]
+
+
+def test_songs_with_art_keep_their_own(client, library):
+    from shelf import tags
+    login(client)
+    aid = album_id(client, "First")
+    song = library / "Band" / "2001 - First" / "01 Opening.mp3"
+    own = tags.embedded_art(song)
+    client.post(f"/api/admin/tags/album/{aid}", json={"album": {}, "songs": {}, "cover": stage(client, (0, 255, 0))})
+    s = wait_job(client)
+    assert s["failed"] == [] and s["total"] == 1
+    assert tags.embedded_art(song) == own
+    assert near(shown_colour(client, aid)[1], (0, 255, 0))  # the folder picture beats the songs' own
+
+
+def test_a_stale_cover_is_refused(client):
+    login(client)
+    aid = album_id(client, "Second")
+    r = client.post(f"/api/admin/tags/album/{aid}", json={"album": {}, "songs": {}, "cover": "0123456789abcdef0123"})
+    assert r.status_code == 400 and r.json()["detail"] == "Pick the cover again"
+    r = client.post(f"/api/admin/tags/album/{aid}", json={"album": {}, "songs": {}, "cover": "../../etc"})
+    assert r.status_code == 400
+
+
+def test_a_folder_shared_with_other_albums_gets_no_cover_jpg(client, library):
+    loose = library / "Loose"
+    make_track(loose / "a.mp3", title="A song", artist="Loose", album="Alpha", track=1)
+    make_track(loose / "b.mp3", title="B song", artist="Loose", album="Beta", track=1)
+    client.app.state.scanner.run_once()
+    login(client)
+    alpha, beta = album_id(client, "Alpha"), album_id(client, "Beta")
+    client.post(f"/api/admin/tags/album/{alpha}", json={"album": {}, "songs": {}, "cover": stage(client, (0, 0, 255))})
+    s = wait_job(client)
+    assert s["failed"] == []
+    assert not (loose / "cover.jpg").exists()
+    assert near(shown_colour(client, alpha)[1], (0, 0, 255))
+    from shelf import tags
+    assert tags.read_tags(loose / "a.mp3").has_art and not tags.read_tags(loose / "b.mp3").has_art
+    assert client.get(f"/api/albums/{beta}").json()["cover"] is None
+
+
+def test_renamed_and_a_new_cover_in_one_save(client, library):
+    login(client)
+    aid = album_id(client, "Second")
+    client.post(f"/api/admin/tags/album/{aid}", json={"album": {"album": "Seconds"}, "songs": {},
+                                                       "cover": stage(client, (0, 0, 255))})
+    s = wait_job(client)
+    assert s["failed"] == []
+    assert album_id(client, "Seconds") == aid
+    assert near(shown_colour(client, aid)[1], (0, 0, 255))
+
+
+def test_a_cover_from_musicbrainz(client, monkeypatch):
+    from shelf import coverfix
+    monkeypatch.setattr(coverfix, "download", lambda mbid, get=None: picture((0, 255, 0), fmt="JPEG"))
+    login(client)
+    r = client.post("/api/admin/tags/cover/mbid", json={"mbid": "0" * 8 + "-0000-0000-0000-" + "0" * 12})
+    assert r.status_code == 200 and r.json()["image"].startswith("api/admin/tags/cover/")
+    assert client.post("/api/admin/tags/cover/mbid", json={"mbid": "nope"}).status_code == 400
+
+
+def test_a_kept_cover_from_admin_gives_way(client, monkeypatch):
+    from shelf import coverfix
+    monkeypatch.setattr(coverfix, "download", lambda mbid, get=None: picture((255, 255, 0), fmt="JPEG"))
+    login(client)
+    aid = album_id(client, "Second")
+    assert client.post(f"/api/admin/covers/{aid}", json={"mbid": "0" * 8 + "-0000-0000-0000-" + "0" * 12}).status_code == 200
+    assert near(shown_colour(client, aid)[1], (255, 255, 0))
+    found_dir = client.app.state.cfg.found_cover_dir
+    assert any(found_dir.iterdir())
+    client.post(f"/api/admin/tags/album/{aid}", json={"album": {}, "songs": {}, "cover": stage(client, (0, 0, 255))})
+    assert wait_job(client)["failed"] == []
+    assert near(shown_colour(client, aid)[1], (0, 0, 255))
+    assert not any(found_dir.iterdir())

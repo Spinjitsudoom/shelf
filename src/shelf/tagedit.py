@@ -19,9 +19,9 @@ from collections import defaultdict
 from dataclasses import dataclass
 from pathlib import Path
 
-from . import credits, scanner
+from . import albumcover, coverfix, covers, credits, scanner
 from .db import session
-from .tagwrite import FIELDS, TagWriteError, write_tags
+from .tagwrite import FIELDS, TagWriteError, _reason, embed_cover, write_tags
 from .videos import fold
 
 log = logging.getLogger("shelf.tagedit")
@@ -29,6 +29,15 @@ log = logging.getLogger("shelf.tagedit")
 ALBUM_FIELDS = ("album", "album_artist", "year", "genre")
 SONG_FIELDS = ("title", "artist", "track_no", "disc_no", "genre")
 BUSY = "A library scan is still running: try again in a minute"
+
+
+@dataclass
+class CoverEdit:
+    """An album's new cover (a JPEG from albumcover.prepare): cover.jpg in its folder, and into
+    `artless`, its songs without a picture of their own. `track_ids`: every song of the album."""
+    track_ids: list[int]
+    artless: list[int]
+    jpeg: bytes
 
 
 @dataclass
@@ -120,13 +129,15 @@ class TagJob:
         self._lock = threading.Lock()
         self._thread: threading.Thread | None = None
 
-    def start(self, kind: str, edits: list[FileEdit], user_id: int, rename: tuple[str, str] | None = None) -> bool:
+    def start(self, kind: str, edits: list[FileEdit], user_id: int, rename: tuple[str, str] | None = None,
+              cover: CoverEdit | None = None) -> bool:
         with self._lock:
             if self.state["running"]:
                 return False
-            self.state = {"running": True, "kind": kind, "done": 0, "total": len(edits), "failed": [],
+            total = len(edits) + (1 + len(cover.artless) if cover else 0)
+            self.state = {"running": True, "kind": kind, "done": 0, "total": total, "failed": [],
                           "finishedAt": None}
-            self._thread = threading.Thread(target=self._run, args=(edits, user_id, rename),
+            self._thread = threading.Thread(target=self._run, args=(edits, user_id, rename, cover),
                                             name="shelf-tag-edit", daemon=True)
             self._thread.start()
         return True
@@ -135,10 +146,10 @@ class TagJob:
         if self._thread:
             self._thread.join(timeout)
 
-    def _run(self, edits: list[FileEdit], user_id: int, rename) -> None:
+    def _run(self, edits: list[FileEdit], user_id: int, rename, cover=None) -> None:
         try:
             with self.hold():
-                self._edit(edits, user_id, rename)
+                self._edit(edits, user_id, rename, cover)
         except TimeoutError:
             with session(self.cfg.db_path) as conn:
                 titles = self._titles(conn, edits)
@@ -156,7 +167,7 @@ class TagJob:
         rows = conn.execute(f"SELECT id, title FROM tracks WHERE id IN ({','.join('?' * len(ids))})", ids) if ids else []
         return {r["id"]: r["title"] for r in rows}
 
-    def _edit(self, edits: list[FileEdit], user_id: int, rename) -> None:
+    def _edit(self, edits: list[FileEdit], user_id: int, rename, cover: CoverEdit | None = None) -> None:
         with session(self.cfg.db_path) as conn:
             before = {}
             for e in edits:
@@ -176,7 +187,8 @@ class TagJob:
                 except TagWriteError as x:
                     self.state["failed"].append({"path": e.path, "title": row["title"], "reason": x.reason})
             self.state["done"] += 1
-        if not written and not rename:
+        placed = self._cover(cover) if cover else None
+        if not written and not rename and not cover:
             return
         now = time.time()
         with session(self.cfg.db_path) as conn:
@@ -184,14 +196,68 @@ class TagJob:
                 "INSERT INTO tag_edits(user_id, at, path, field, old, new) VALUES(?, ?, ?, ?, ?, ?)",
                 [(user_id, now, e.path, k, None if before[e.track_id][k] is None else str(before[e.track_id][k]),
                   None if v is None else str(v)) for e in written for k, v in e.changes.items()])
-            scanner.rescan_paths(conn, [Path(e.path) for e in written])
+            scanner.rescan_paths(conn, [Path(e.path) for e in written] + (placed["art"] if placed else []))
             self._follow_albums(conn, before, written)
             if rename:
                 self._follow_artist(conn, *rename)
+            key = None
+            if placed:
+                row = conn.execute("SELECT album_key FROM tracks WHERE id = ?", (cover.track_ids[0],)).fetchone()
+                key = row[0] if row else None
+                if placed["shared"] and key is not None:  # kept in Shelf's data folder for this album (under its key now)
+                    placed["path"] = coverfix.save(self.cfg.found_cover_dir, key, cover.jpeg)
+                if placed["path"]:
+                    conn.execute("INSERT INTO tag_edits(user_id, at, path, field, old, new) VALUES(?, ?, ?, 'cover', ?, ?)",
+                                 (user_id, now, str(placed["path"]), placed["was"], placed["path"].name))
             conn.commit()
             roots = [r.resolve() for r in self.cfg.music_dirs]
             scanner.rebuild_albums(conn, roots, self.cfg.found_cover_dir)
+            if key is not None:
+                src = conn.execute("SELECT cover_src FROM albums WHERE key = ?", (key,)).fetchone()
+                if src and src[0]:
+                    covers.bump(conn, src[0])  # the same path may hold a new picture: a new URL
+                conn.execute("UPDATE albums SET color = NULL WHERE key = ?", (key,))
             credits.refresh(conn)
+
+    def _cover(self, cover: CoverEdit) -> dict:
+        """The folder picture, and the picture into the songs without one. A cover found or kept
+        for the album in Admin gives way. A folder shared with other albums gets no cover.jpg
+        (`shared`: it's kept in Shelf's data folder, once the album's key is known)."""
+        with session(self.cfg.db_path) as conn:
+            rows = {r["id"]: r for r in conn.execute(
+                f"SELECT id, path, title, album_key FROM tracks WHERE id IN ({','.join('?' * len(cover.track_ids))})",
+                cover.track_ids)}
+            first = rows.get(cover.track_ids[0])
+            if first is None:
+                self.state["failed"].append({"path": "", "title": "", "reason": "This album isn't in the library any more"})
+                self.state["done"] = self.state["total"]
+                return {"shared": False, "path": None, "was": None, "art": []}
+            folder = scanner.album_dir(Path(first["path"]))
+            shared = albumcover.shares_folder(conn, first["album_key"], folder)
+            coverfix.override_path(self.cfg.found_cover_dir, first["album_key"]).unlink(missing_ok=True)
+            conn.execute("DELETE FROM covers_kept WHERE album_key = ?", (first["album_key"],))
+        out = {"shared": shared, "path": None, "was": None, "art": []}
+        if not shared:
+            dirs = {Path(r["path"]).parent for r in rows.values()}
+            try:
+                out["path"], moved = albumcover.place(folder, dirs, cover.jpeg, self.cfg.data_dir / "covers-replaced")
+                out["was"] = str(moved[0]) if moved else None
+            except OSError as e:
+                self.state["failed"].append({"path": str(folder / albumcover.NAME), "title": "Album cover",
+                                             "reason": _reason(e, "Shelf can’t write in this folder")})
+        self.state["done"] += 1
+        for tid in cover.artless:
+            r = rows.get(tid)
+            if r is None:
+                self.state["failed"].append({"path": "", "title": "", "reason": "This song isn't in the library any more"})
+            else:
+                try:
+                    embed_cover(Path(r["path"]), cover.jpeg)
+                    out["art"].append(Path(r["path"]))
+                except TagWriteError as x:
+                    self.state["failed"].append({"path": r["path"], "title": r["title"], "reason": x.reason})
+            self.state["done"] += 1
+        return out
 
     def _follow_albums(self, conn, before: dict, written: list[FileEdit]) -> None:
         moved: dict[str, set[str]] = defaultdict(set)
