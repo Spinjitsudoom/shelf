@@ -52,16 +52,30 @@ fi
 # ---------- Shelf itself ----------
 TMP="$(mktemp -d)"
 trap 'rm -rf "$TMP"' EXIT
+source_urls() {  # where a release's code is (the latest code with no release), best first
+  local ref="heads/main"
+  [ -n "${1:-}" ] && ref="tags/$1"  # it was "${TAG:+tags/$TAG}${TAG:-heads/main}": the tag twice (issue #1)
+  echo "https://github.com/$REPO/archive/refs/$ref.tar.gz"
+  echo "https://codeload.github.com/$REPO/tar.gz/refs/$ref"
+}
+
 if [ -n "${SHELF_SOURCE:-}" ]; then
   say "Installing Shelf from $SHELF_SOURCE…"
   if [ -d "$SHELF_SOURCE" ]; then cp -a "$SHELF_SOURCE/." "$TMP/src"
   else mkdir -p "$TMP/src" && tar -xzf "$SHELF_SOURCE" -C "$TMP/src" --strip-components=1; fi
 else
   TAG="$(curl -fsSL "https://api.github.com/repos/$REPO/releases/latest" 2>/dev/null | sed -n 's/.*"tag_name": *"\([^"]*\)".*/\1/p' | head -1)"
-  URL="https://github.com/$REPO/archive/refs/${TAG:+tags/$TAG}${TAG:-heads/main}.tar.gz"
   say "Downloading Shelf ${TAG:-(latest code)}…"
   mkdir -p "$TMP/src"
-  curl -fsSL "$URL" | tar -xz -C "$TMP/src" --strip-components=1
+  # Downloaded whole before unpacking (a failed download used to reach tar as "unexpected end of
+  # file", issue #1), with retries and GitHub's other address for the same file.
+  got=""
+  for url in $(source_urls "$TAG"); do
+    if curl -fsSL --retry 3 --retry-delay 2 -o "$TMP/shelf.tar.gz" "$url"; then got=1; break; fi
+  done
+  [ -n "$got" ] || fail "Couldn't download Shelf ${TAG:-} from GitHub. Check this computer can reach github.com, then run this again."
+  tar -xzf "$TMP/shelf.tar.gz" -C "$TMP/src" --strip-components=1 || fail "The download of Shelf was damaged: run this again."
+  rm -f "$TMP/shelf.tar.gz"
 fi
 [ -f "$TMP/src/pyproject.toml" ] || fail "That download doesn't look like Shelf."
 rm -rf "$APP" && mkdir -p "$(dirname "$APP")" && mv "$TMP/src" "$APP"

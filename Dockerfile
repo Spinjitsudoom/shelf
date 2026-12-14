@@ -34,7 +34,8 @@ RUN if [ "$TARGETARCH" = "amd64" ] || [ -z "$TARGETARCH" ]; then \
  && rm -rf /root/.cache
 
 COPY docker/config.toml /etc/shelf/config.toml
-RUN mkdir -p /data /music && chown 1000:1000 /data
+COPY docker/entrypoint.sh /usr/local/bin/shelf-entrypoint
+RUN chmod 755 /usr/local/bin/shelf-entrypoint && mkdir -p /data /music && chown 1000:1000 /data
 
 ENV PATH=/opt/shelf/bin:$PATH \
     SHELF_CONFIG=/etc/shelf/config.toml \
@@ -42,11 +43,11 @@ ENV PATH=/opt/shelf/bin:$PATH \
     SHELF_HOST=0.0.0.0 \
     SHELF_PORT=4533
 
-# Not root. To match the owner of your files, run it as another user (compose: `user: "1000:1000"`).
-USER 1000:1000
+# Starts as root only to give /data to the user Shelf runs as (1000:1000, or PUID/PGID, or whoever
+# owns the data already), then runs Shelf as them: see docker/entrypoint.sh. `user:` still works.
 VOLUME /data
 EXPOSE 4533
 HEALTHCHECK --interval=60s --timeout=5s --start-period=60s \
   CMD python -c "import urllib.request; urllib.request.urlopen('http://127.0.0.1:4533/api/ping', timeout=4)"
-ENTRYPOINT ["tini", "--"]
+ENTRYPOINT ["tini", "--", "shelf-entrypoint"]
 CMD ["shelf"]

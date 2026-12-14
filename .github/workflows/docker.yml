@@ -38,6 +38,17 @@ jobs:
           labels: |
             org.opencontainers.image.title=Shelf
             org.opencontainers.image.description=A self-hosted music server and player
+      - name: Build the amd64 image to try it
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          platforms: linux/amd64
+          load: true
+          tags: shelf:test
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+      - name: Try it the ways people run it (a fresh ./shelf-data, ZimaOS, a user who can't write)
+        run: sh docker/test-image.sh shelf:test
       - uses: docker/build-push-action@v6
         with:
           context: .

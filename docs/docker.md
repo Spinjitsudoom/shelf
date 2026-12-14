@@ -68,10 +68,19 @@ finds no music. With rootless Podman, add `--userns=keep-id` so the files stay y
 
 ## Who owns the files
 
-Shelf runs as user 1000, not as root. Your music only needs to be readable. The `shelf-data`
-folder must be writable by the user Shelf runs as. If your files belong to someone else, run
-Shelf as them by adding `user: "1001:1001"` (their user and group numbers, from `id`) under
-`shelf:`.
+Shelf runs as user 1000, not as root. Your music only needs to be readable. Shelf gives the
+`shelf-data` folder to the user it runs as by itself when it starts (Docker makes that folder
+as root the first time). To run Shelf as someone else, so its files are theirs, set their user
+and group numbers (from `id`) under `environment:`:
+
+```yaml
+    environment:
+      PUID: "1001"
+      PGID: "1001"
+```
+
+`user: "1001:1001"` works too, but then Shelf can't fix the folder's owner itself: if it says
+it can't write to its data folder, run `sudo chown -R 1001:1001 ./shelf-data` once.
 
 ## More than one music folder
 

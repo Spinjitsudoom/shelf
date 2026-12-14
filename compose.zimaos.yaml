@@ -24,6 +24,8 @@ services:
         read_only: true
     environment:
       TZ: Europe/London
+      PUID: "0"  # stays root (see user: above)
+      PGID: "0"
     x-casaos:
       envs:
         - container: TZ

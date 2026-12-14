@@ -11,7 +11,8 @@ services:
     volumes:
       - ./shelf-data:/data           # accounts, library database, covers: keep this
       - /path/to/your/music:/music:ro  # your music (Shelf never changes it)
-    # user: "1000:1000"              # run as the owner of the music and ./shelf-data
     environment:
-      TZ: Europe/London              # your time zone: "only at night", daily mixes and stats use it
+      TZ: Europe/London              # your time zone, like America/Los_Angeles: "only at night", daily mixes and stats use it
+      # PUID: "1000"                 # run as the owner of the music and ./shelf-data (numbers from `id`)
+      # PGID: "1000"
       # FORWARDED_ALLOW_IPS: "*"     # behind a reverse proxy (Caddy, nginx, Traefik): see docs/docker.md
