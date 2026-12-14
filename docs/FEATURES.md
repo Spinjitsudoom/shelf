@@ -255,13 +255,13 @@ Redmi 9.
   were checked on the Redmi on 2026-11-12.)
 - **Waiting on the owner:** Last.fm API key and secret; whether AcoustID auto-tagging is wanted
   and how far it may go; whether admins should be told when a request comes in.
-- **2.1.6 (unreleased): no mouse pointer in console mode.** Owner asked (2026-12-07). The root
+- **2.1.6 (released 2026-12-14): no mouse pointer in console mode.** Owner asked (2026-12-07). The root
   gets `no-cursor` (style.css: `cursor: none` on everything) when console mode comes on and at
   every controller press; a mouse that really moves (`movementX/Y`, not the browser's moves of
   nothing on a page change) shows it, and 3 s still hides it again (`CURSOR_IDLE_MS`,
   console.js). Off out of console mode. Web and desktop only (no console layout on Android).
   `tests/browser/console_check.py::test_pointer_hidden_in_console`.
-- **2.1.6 (unreleased): edit tags in Admin.** Owner (2026-12-12): tags come from ArtiSync, but
+- **2.1.6 (released 2026-12-14): edit tags in Admin.** Owner (2026-12-12): tags come from ArtiSync, but
   quick fixes from Shelf; edits go into the files; admin tools stay in Admin (no entries in album
   pages or song menus). Spec `docs/superpowers/specs/2026-12-12-tag-editor-design.md`, plan
   `docs/superpowers/plans/2026-12-12-tag-editor.md`. `tagwrite.py` `write_tags(path, changes)`:
@@ -283,7 +283,7 @@ Redmi 9.
   (its Admin is the web page). Tests `tests/test_tagwrite.py`, `test_tagedit.py`,
   `test_tagedit_api.py`, `tests/browser/tags_check.py`. Tried on a copy of a real FLAC and a
   made MP3 with cover, lyrics, comment and TXXX frames: only the asked fields changed.
-- **2.1.6 (unreleased): album covers in the tag editor.** Owner (2026-12-13): cover.jpg in the
+- **2.1.6 (released 2026-12-14): album covers in the tag editor.** Owner (2026-12-13): cover.jpg in the
   album's folder, and the picture into the songs without one. Spec
   `docs/superpowers/specs/2026-12-13-tag-editor-cover-design.md`, plan
   `docs/superpowers/plans/2026-12-13-tag-editor-cover.md`. `albumcover.py`: `prepare` (JPEG q90,
@@ -299,7 +299,7 @@ Redmi 9.
   Web: cover thumbnail and buttons on the album page ("Save cover"), `coverpick.js` (the
   MusicBrainz chooser, shared with Library health). Android: none. Tests `test_albumcover.py`,
   `test_cover_revs.py`, additions to `test_tagwrite.py`, `test_tagedit_api.py`, `tags_check.py`.
-- **2.1.6 (unreleased): song details from MusicBrainz.** Owner (2026-12-13): a button per field
+- **2.1.6 (released 2026-12-14): song details from MusicBrainz.** Owner (2026-12-13): a button per field
   in the tag editor, and missing fields filled after scans, written straight into the files (the
   owner's pick over "Shelf only" and "a review list"). Spec
   `docs/superpowers/specs/2026-12-13-musicbrainz-tags-design.md`, plan
@@ -323,7 +323,7 @@ Redmi 9.
   contact); `releases.urgent()` puts requests someone waits for (the MB buttons, the cover
   chooser, a disc put in the ripper) ahead of background ones, which keep out of the way for 3 s
   after; the Admin list of changes updates in place (stays open and scrolled while the pass runs).
-- **2.1.6 (unreleased): Browse all, genre and decade pages.** Owner (2026-12-13, from a mockup:
+- **2.1.6 (released 2026-12-14): Browse all, genre and decade pages.** Owner (2026-12-13, from a mockup:
   the genre page is the two versions combined). Spec
   `docs/superpowers/specs/2026-12-13-browse-genres-design.md`. The grid button in the top search
   bar opens `#/browse` (it opened Albums): Your library (Albums, Artists, Playlists, Podcasts, Made
@@ -344,7 +344,7 @@ Redmi 9.
   `genre/{genre}?decade=`, `decade/{decade}`; Connect keeps a genre page's decade. Tests
   `test_browse.py`, `test_browse_api.py`, `tests/js/tiles.test.mjs`, `tests/browser/browse_check.py`,
   Android `TilesTest`, `ConnectMessagesTest`.
-- **2.1.6 (unreleased): Edit tags quick on a big library.** Owner (2026-12-13): on the server
+- **2.1.6 (released 2026-12-14): Edit tags quick on a big library.** Owner (2026-12-13): on the server
   (51,000 songs) All artists took 3-6 s, an artist's page 4-13 s, searches 13-29 s (piled up).
   `tagedit.artist_index(conn)`: every credited name (folded) with its album keys and song ids,
   kept until `library_rev` changes or `credits.refresh` relearns names; All artists, search and
@@ -357,7 +357,7 @@ Redmi 9.
   across), the count beside the filter, "N songs on others' albums" for featured-only names; an
   artist's page shows their albums as covers (year, songs) and their songs on other albums with
   the album's small cover (`/api/admin/tags/artist` gives `cover` for both).
-- **2.1.6 (unreleased): the console keyboard, PS4 style.** Owner (2026-12-13): like the PS4's
+- **2.1.6 (released 2026-12-14): the console keyboard, PS4 style.** Owner (2026-12-13): like the PS4's
   on-screen keyboard; gyro aiming considered and dropped. Spec
   `docs/superpowers/specs/2026-12-13-console-keyboard-design.md`. `osk.js`: number row always on,
   letters with ' , . - / (RT: the other symbols, number row kept), side column (⌫ beside the
@@ -369,7 +369,7 @@ Redmi 9.
   RT Start). Keys 38 px, up to 900 px wide; the height limit went from 40 % to 50 % of a 1280×800
   window (console zoom ×1.35 and two more rows). Tests `tests/test_words.py`,
   `tests/js/padmap.test.mjs`, the keyboard checks in `tests/browser/console_check.py`.
-- **2.1.6 (unreleased): genre picks.** Owner (2026-12-12): people pick genres for better
+- **2.1.6 (released 2026-12-14): genre picks.** Owner (2026-12-12): people pick genres for better
   recommendations; picks steer Home, Mixes and Autoplay; Less means "play it less", not "never";
   built as a lean on every song (not "picks count as plays"). Spec
   `docs/superpowers/specs/2026-12-12-genre-picks-design.md`, plan
@@ -394,7 +394,7 @@ Redmi 9.
   apps don't ask the server at every start; a Less artist counts for each name of a shared credit
   (`home.leaning_less`); genre names at most 100 characters; the first-run picker checked with a
   controller (A on a genre, D-pad to the next and to Done).
-- **2.1.6 (unreleased): the controller leaves Shelf alone while another window has the focus.**
+- **2.1.6 (released 2026-12-14): the controller leaves Shelf alone while another window has the focus.**
   Owner (2026-12-12): playing a game with Shelf open, the pad kept working Shelf too (the desktop
   player runs with `backgroundThrottling: false`, and a browser tab still on screen keeps its rAF).
   gamepad.js passes `away: !document.hasFocus()` to the pad reader; padmap.js then fires nothing
@@ -402,7 +402,7 @@ Redmi 9.
   either stick) stays quiet back in Shelf till it's let go. Android needs nothing (key events
   only reach the app in front). `tests/js/padmap.test.mjs` ("away"),
   `tests/browser/console_check.py::test_pad_ignored_while_another_window_has_focus`.
-- **2.1.6 (unreleased): playlists keep their songs through moves and unplugged drives.** Owner
+- **2.1.6 (released 2026-12-14): playlists keep their songs through moves and unplugged drives.** Owner
   (2026-12-07): moving the music or unplugging the drive emptied playlists. Cause: a scan deletes
   tracks it can't see, and `playlist_tracks` (likes, plays too) cascade; a folder listing that
   failed (`_walk_folder` swallowed OSError) or a music folder that stayed but listed nothing
@@ -421,7 +421,7 @@ Redmi 9.
   `album_key` follows, and an album that moved whole takes its `covers_kept` row and found cover
   file along. Log line "Scan: … >N moved". `tests/test_scan_moves.py`. On the server 538 of 889
   plays were already orphaned by earlier moves; backups name 239 of their 458 old ids.
-- **2.1.6 (unreleased): an exit screen in console mode.** Owner (2026-12-07): no way out of
+- **2.1.6 (released 2026-12-14): an exit screen in console mode.** Owner (2026-12-07): no way out of
   console mode with the controller. The rail ends with Exit (a button, `data-console-exit`; the
   rail's styles take `:is(a, button)`, and its short items now apply below 900 px tall so eight
   fit at 800), and B on Home opens the same screen (`openExit`, console.js; gamepad.js `back`).

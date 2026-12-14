@@ -1,5 +1,27 @@
 [
   {
+    "version": "2.1.6",
+    "date": "2026-12-14",
+    "new": [
+      {"title": "Browse all, and a page for every genre and decade", "text": "The grid button beside search now opens Browse all: your library, then a tile for each of your genres and decades, in the colour of its top album. A genre or decade page has its own mixes, top artists, albums and songs, and the genres near it, and the two go together, like Rock from the 80s. Made for you lists every mix of the day. The same tiles show under an empty search box, on Android too."},
+      {"title": "Tell Shelf which genres you like", "text": "Pick More or Less for genres when you first sign in, or any time in Settings, Your genres. Home, Mixes and Autoplay lean towards the ones you want more of, and play the others less often (not never). Home gets “Because you like” rows for your picks."},
+      {"title": "Edit tags", "text": "Admin has a new Edit tags group: search songs, look through every artist, fix an album’s details and its songs, rename an artist everywhere at once, and change an album’s cover (upload one or pick one from MusicBrainz). Changes go into the files themselves, written to a copy first and checked, so the original is never at risk, and plays, likes and playlists stay put.", "admin": true},
+      {"title": "Missing details filled in from MusicBrainz", "text": "Every field in Edit tags has a MusicBrainz button that fills it in. Turn on the switch in Edit tags, and after each scan Shelf also fills in details your files are missing, like years, track numbers and genres, only for albums it is sure it found, and never over something already there.", "admin": true},
+      {"title": "A keyboard made for controllers", "text": "In console mode the on-screen keyboard now has a number row, keys beside it to delete and move, and word suggestions from your library as you type. Each key shows your controller’s own buttons, PlayStation or Xbox."},
+      {"title": "A way out of console mode", "text": "Console mode has Exit at the bottom of the side menu, and B on Home opens it too: close Shelf, or leave console mode. The mouse pointer hides itself in console mode and comes back when you move the mouse."}
+    ],
+    "fixed": [
+      "Playlists no longer lose their songs when the music is moved, a drive is unplugged or a folder can’t be read during a scan: the songs come back as soon as they’re found again.",
+      "Music moved to another folder keeps its plays, likes and covers.",
+      "The controller no longer works Shelf while you’re playing a game or using another window.",
+      "Artists named in Japanese, Korean, Cyrillic and other scripts were all treated as one artist, with one photo and bio between them.",
+      "Android widget: the previous and next buttons work again.",
+      "Windows: installing or updating no longer leaves extra Shelf icons in the tray, and the tray keeps restarting the server if it ever stops.",
+      "Docker: Shelf kept restarting when its data folder was new. It now sets the folder up itself.",
+      "Linux: the install and update script couldn’t download Shelf."
+    ]
+  },
+  {
     "version": "2.1.5",
     "date": "2026-12-07",
     "new": [
