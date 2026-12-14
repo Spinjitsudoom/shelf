@@ -10,7 +10,7 @@ Last updated: 2026-11-12, after v0.7.8 shipped.
 
 - **What:** a self-hosted music server for the owner's CD rips, with the features of a big
   streaming app, for a household of accounts. Public repo: github.com/Spinjitsudoom/shelf,
-  AGPL-3.0-or-later. Latest release: **v1.0.13** (2026-11-30).
+  AGPL-3.0-or-later. Latest release: **v2.1.6** (2026-12-14).
 - **Server:** Python 3 + FastAPI + SQLite, in `src/shelf/`. Runs on Windows (installer,
   PyInstaller + Inno Setup) and Linux (`install.sh`: uv + systemd user service). ffmpeg does all
   audio work; Essentia analyses where available (not on Windows — `dsp.py` is the numpy fallback).
