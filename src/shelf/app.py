@@ -1242,8 +1242,12 @@ def create_app(cfg: Config, start_scanner: bool = True) -> FastAPI:
     def _start_tags(kind, edits, rename=None, cover=None):
         if not edits and cover is None:
             raise HTTPException(400, "Nothing to change")
-        if not _tags_free() or not tag_job.start(kind, edits, uid(), rename=rename, cover=cover):
-            raise HTTPException(409, "Another tag edit is still running")
+        # MusicBrainz's pass can take the job between the wait and the start: waited for again.
+        end = time.monotonic() + 60
+        while not tag_job.start(kind, edits, uid(), rename=rename, cover=cover):
+            other = tag_job.state["running"] and tag_job.state["kind"] != "musicbrainz"  # another admin's edit
+            if other or not _tags_free(max(0.0, end - time.monotonic())):
+                raise HTTPException(409, "Another tag edit is still running")
         return tag_job.state
 
     @app.post("/api/admin/tags/album/{album_id}")
@@ -2462,7 +2466,7 @@ def create_app(cfg: Config, start_scanner: bool = True) -> FastAPI:
         artists = sorted({mixes.artist_of(r) for r in rows} | {r["artist"] for r in rows}, key=len, reverse=True)
         for a in artists:
             fa = videos.fold(a)
-            if len(fa) >= 3 and re.search(rf"(?<![a-z0-9]){re.escape(fa)}(?![a-z0-9])", t):
+            if len(fa) >= 3 and re.search(rf"(?<!\w){re.escape(fa)}(?!\w)", t):
                 want.update(theme="spotlight", artist=a)
                 break
         for energy, words in MOODS.items():

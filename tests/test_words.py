@@ -40,3 +40,12 @@ def test_words_endpoint(client):
     login(client)
     assert "Opening" in client.get("/api/words", params={"q": "op"}).json()["words"]
     assert client.get("/api/words", params={"q": "o"}).json() == {"words": []}
+
+
+def test_names_in_any_script():
+    rows = [song("First Love", "宇多田ヒカル", "First Love", "J-Pop"), song("Группа крови", "Кино", "Группа крови"),
+            song("丸の内サディスティック", "椎名林檎", "無罪モラトリアム")]
+    idx = words.index(rows, {})
+    assert idx.complete("椎名") == ["椎名林檎"]
+    assert idx.complete("кин") == ["Кино"]
+    assert idx.complete("группа") == ["Группа крови"]

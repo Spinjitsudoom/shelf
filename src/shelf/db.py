@@ -523,6 +523,10 @@ def init_db(db_path: Path) -> None:
             _add_column(conn, "tracks", cols, name, decl)
         if "fp" in cols:
             _move_fingerprints(conn)
+        if get_meta(conn, "fold") != "2":  # names fold with every script's letters (2.1.6)
+            from . import follows
+            follows.refold(conn)
+            set_meta(conn, "fold", "2")
         _change_counter(conn)
         # The library's numbers (Admin, Library) read this instead of every song.
         conn.execute("CREATE INDEX IF NOT EXISTS tracks_numbers ON tracks"

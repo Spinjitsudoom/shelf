@@ -161,3 +161,11 @@ def test_a_shared_credit_counts_as_the_artist(monkeypatch):
     r = mbtags.fetch(R1, get=fake({f"release/{R1}": release(R1)}))
     cand = {"id": R1, "title": "First", "artist": "Band & Friend", "score": 100, "tracks": 2}
     assert mbtags.is_sure("First", "Band", cand, SONGS, r)
+
+
+def test_songs_in_other_scripts_pair_by_title():
+    songs = [{"id": 1, "title": "丸の内サディスティック", "track_no": None}, {"id": 2, "title": "歌舞伎町の女王", "track_no": None}]
+    rel = {"tracks": [{"disc": 1, "no": 1, "title": "歌舞伎町の女王"}, {"disc": 1, "no": 2, "title": "丸の内サディスティック"}]}
+    got = mbtags.pair(songs, rel)
+    assert got[1]["no"] == 2 and got[2]["no"] == 1
+    assert mbtags._same_artist("椎名林檎", "椎名林檎") and not mbtags._same_artist("椎名林檎", "宇多田ヒカル")

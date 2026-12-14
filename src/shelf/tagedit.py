@@ -18,6 +18,7 @@ import time
 from collections import defaultdict
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Callable
 
 from . import albumcover, coverfix, covers, credits, scanner
 from .db import session
@@ -155,14 +156,16 @@ class TagJob:
         self._thread: threading.Thread | None = None
 
     def start(self, kind: str, edits: list[FileEdit], user_id: int, rename: tuple[str, str] | None = None,
-              cover: CoverEdit | None = None) -> bool:
+              cover: CoverEdit | None = None, still: Callable[[dict, FileEdit], dict] | None = None) -> bool:
+        """`still`: given a song as the library has it when the job gets to it, and its edit, the
+        changes still wanted (MusicBrainz's pass fills only fields still empty by then)."""
         with self._lock:
             if self.state["running"]:
                 return False
             total = len(edits) + (1 + len(cover.artless) if cover else 0)
             self.state = {"running": True, "kind": kind, "done": 0, "total": total, "failed": [],
                           "finishedAt": None}
-            self._thread = threading.Thread(target=self._run, args=(edits, user_id, rename, cover),
+            self._thread = threading.Thread(target=self._run, args=(edits, user_id, rename, cover, still),
                                             name="shelf-tag-edit", daemon=True)
             self._thread.start()
         return True
@@ -171,10 +174,10 @@ class TagJob:
         if self._thread:
             self._thread.join(timeout)
 
-    def _run(self, edits: list[FileEdit], user_id: int, rename, cover=None) -> None:
+    def _run(self, edits: list[FileEdit], user_id: int, rename, cover=None, still=None) -> None:
         try:
             with self.hold():
-                self._edit(edits, user_id, rename, cover)
+                self._edit(edits, user_id, rename, cover, still)
         except TimeoutError:
             with session(self.cfg.db_path) as conn:
                 titles = self._titles(conn, edits)
@@ -194,7 +197,7 @@ class TagJob:
         rows = conn.execute(f"SELECT id, title FROM tracks WHERE id IN ({','.join('?' * len(ids))})", ids) if ids else []
         return {r["id"]: r["title"] for r in rows}
 
-    def _edit(self, edits: list[FileEdit], user_id: int, rename, cover: CoverEdit | None = None) -> None:
+    def _edit(self, edits: list[FileEdit], user_id: int, rename, cover: CoverEdit | None = None, still=None) -> None:
         with session(self.cfg.db_path) as conn:
             before = {}
             for e in edits:
@@ -205,6 +208,11 @@ class TagJob:
         written: list[FileEdit] = []
         for e in edits:
             row = before.get(e.track_id)
+            if row is not None and still is not None:
+                e = FileEdit(e.track_id, e.path, still(row, e))
+                if not e.changes:
+                    self.state["done"] += 1
+                    continue
             if row is None:
                 self.state["failed"].append({"path": e.path, "title": "", "reason": "This song isn't in the library any more"})
             else:

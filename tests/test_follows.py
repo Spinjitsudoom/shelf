@@ -49,3 +49,31 @@ def test_a_follow_is_a_subsonic_star(client):
     artist_id = starred["artist"][0]["id"]
     client.get("/rest/unstar", params={**auth, "artistId": artist_id})
     assert following(client) == set()
+
+
+def test_follows_saved_before_every_script_was_kept_are_moved(tmp_path):
+    """Before 2.1.6 a follow of "Røyksopp" was saved as "r yksopp" and of any Japanese or Cyrillic
+    name as "": moved once to today's keys (the "" one to every such artist, as it showed before)."""
+    import sqlite3
+    from shelf import follows
+    from shelf.db import init_db, session
+    db = tmp_path / "shelf.db"
+    init_db(db)
+    with session(db) as conn:
+        conn.execute("DELETE FROM meta WHERE key = 'fold'")
+        for i, (artist, album_artist) in enumerate([("Røyksopp", None), ("Кино", None), ("椎名林檎 & Кино", "椎名林檎"),
+                                                   ("Band", None)]):
+            conn.execute("INSERT INTO tracks(path, size, mtime, title, artist, album_artist, album, album_key, added_at) "
+                         "VALUES(?, 1, 1, 't', ?, ?, 'a', ?, 1)", (f"/m/{i}.mp3", artist, album_artist, f"k{i}"))
+        conn.executemany("INSERT INTO stars(user_id, kind, ref, at) VALUES(1, 'artist', ?, 5)",
+                         [("r yksopp",), ("",), ("band",)])
+        conn.commit()
+    init_db(db)
+    with session(db) as conn:
+        assert follows.followed(conn, 1) == {"røyksopp", "кино", "椎名林檎", "band"}
+        conn.execute("DELETE FROM stars")
+        conn.execute("INSERT INTO stars(user_id, kind, ref, at) VALUES(1, 'artist', 'r yksopp', 5)")
+        conn.commit()
+    init_db(db)  # once only
+    with session(db) as conn:
+        assert follows.followed(conn, 1) == {"r yksopp"}

@@ -281,3 +281,83 @@ def test_switched_off_mid_pass_writes_nothing_more(client, monkeypatch):
     monkeypatch.setattr(f, "_look", look_then_off)
     run(f)
     assert tags.read_tags(songs_of(client, "First")[0]["path"]).genre is None
+
+
+def _checked(client, title):
+    with session(client.app.state.cfg.db_path) as conn:
+        r = conn.execute("SELECT m.sig FROM mb_albums m JOIN albums a ON a.key = m.album_key WHERE a.title = ?",
+                         (title,)).fetchone()
+        return bool(r and r[0])
+
+
+def test_a_song_that_couldnt_be_written_leaves_its_album_for_the_next_pass(client, monkeypatch):
+    """A file that couldn't be written (locked, read-only) isn't taken as done: the next pass tries again."""
+    from shelf import tagedit
+    from shelf.tagwrite import TagWriteError
+    real = tagedit.write_tags
+    locked = songs_of(client, "First")[0]["path"]
+
+    def write(path, changes):
+        if str(path) == locked:
+            raise TagWriteError("The file is in use")
+        return real(path, changes)
+
+    monkeypatch.setattr(tagedit, "write_tags", write)
+    run(filler(client, mb()))
+    assert not _checked(client, "First")
+    monkeypatch.setattr(tagedit, "write_tags", real)
+    run(filler(client, mb()))
+    assert all(tags.read_tags(s["path"]).genre == "Hard Rock" for s in songs_of(client, "First"))
+    assert _checked(client, "First")
+
+
+def test_a_job_that_went_wrong_leaves_its_albums_for_the_next_pass(client, monkeypatch):
+    job = client.app.state.tag_job
+    monkeypatch.setattr(job, "_edit", lambda *a, **kw: (_ for _ in ()).throw(RuntimeError("boom")))
+    run(filler(client, mb()))
+    assert not _checked(client, "First")
+
+
+def test_an_admin_save_while_the_pass_waits_to_write_is_kept(client, monkeypatch):
+    """The pass holds an album's edits for a while before writing them: a field the admin filled
+    in the meantime isn't overwritten with MusicBrainz's."""
+    from test_tagedit_api import album_id, wait_job
+    login(client)
+    f = filler(client, mb())
+    real = f._look
+
+    def look_then_save(key):
+        got = real(key)
+        if got and got[1]:
+            r = client.post(f"/api/admin/tags/album/{album_id(client, 'First')}", json={"album": {"genre": "Jazz"}})
+            assert r.status_code == 200
+            wait_job(client)
+        return got
+
+    monkeypatch.setattr(f, "_look", look_then_save)
+    run(f)
+    for s in songs_of(client, "First"):
+        t = tags.read_tags(s["path"])
+        assert t.genre == "Jazz" and t.album_artist == "Band"  # the admin's genre kept; the empty field filled
+
+
+def test_an_admin_save_isnt_refused_when_the_pass_takes_the_job_first(client, monkeypatch):
+    """The pass can start a write between the save's check and its start: the save waits for it."""
+    import threading
+    from test_tagedit_api import album_id
+    login(client)
+    job = client.app.state.tag_job
+    real = job.start
+    tries = []
+
+    def taken_once(*a, **kw):
+        tries.append(1)
+        if len(tries) == 1:
+            job.state.update(running=True, kind="musicbrainz")
+            threading.Timer(0.3, lambda: job.state.update(running=False)).start()
+            return False
+        return real(*a, **kw)
+
+    monkeypatch.setattr(job, "start", taken_once)
+    r = client.post(f"/api/admin/tags/album/{album_id(client, 'First')}", json={"album": {"year": "1999"}})
+    assert r.status_code == 200 and len(tries) == 2

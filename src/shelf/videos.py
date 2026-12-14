@@ -41,6 +41,15 @@ _lock = threading.Lock()
 
 @lru_cache(maxsize=262144)  # the same names are folded over and over (every song, every mix)
 def fold(s: str) -> str:
+    """Lower case, accents off, punctuation to spaces; letters of every script kept ("Кино" ->
+    "кино", "椎名林檎" stays). Names in other scripts used to fold to nothing, all one artist."""
+    s = unicodedata.normalize("NFKD", s or "")
+    s = "".join(c for c in s if not unicodedata.combining(c))
+    return re.sub(r"[\W_]+", " ", s.casefold()).strip()
+
+
+def fold_latin(s: str) -> str:
+    """How fold() worked before 2.1.6 (only a-z and 0-9 kept): for moving what was saved with it."""
     s = unicodedata.normalize("NFKD", s or "")
     s = "".join(c for c in s if not unicodedata.combining(c))
     return re.sub(r"[^a-z0-9]+", " ", s.casefold()).strip()

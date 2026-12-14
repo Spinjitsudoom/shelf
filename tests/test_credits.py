@@ -76,3 +76,12 @@ def test_shared_album_shows_on_each_artists_page(tmp_path):
         assert {a["title"] for a in c.get("/api/albums?artist=solo").json()} == {"Alone", "Together"}
         assert {t["title"] for t in c.get("/api/tracks/random?artist=Solo").json()} == {"One", "Two"}
         assert [a["name"] for a in c.get("/api/search?q=part").json()["artists"]] == ["Partner"]
+
+
+def test_names_in_other_scripts_stay_apart():
+    """Names in Japanese, Cyrillic, Korean are their own artists, not all one (they used to fold to nothing)."""
+    _library("宇多田ヒカル", "宇多田ヒカル", "椎名林檎", "Кино", "방탄소년단", "Røyksopp", "Royksopp")
+    assert credits.names("椎名林檎") == ["椎名林檎"]
+    assert credits.names("Кино") == ["Кино"] and credits.display("방탄소년단") == "방탄소년단"
+    assert not credits.credited("Кино", "椎名林檎")
+    assert credits.names("Кино & 椎名林檎") == ["Кино", "椎名林檎"]

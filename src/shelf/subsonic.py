@@ -114,7 +114,7 @@ def index_letter(name: str) -> str:
     if len(words) > 1 and words[0].lower() in {a.lower() for a in IGNORED_ARTICLES.split()}:
         name = " ".join(words[1:])
     first = videos.fold(name[:1]).upper()
-    return first if first.isalpha() else "#"
+    return first if first.isascii() and first.isalpha() else "#"
 
 
 def genre_names(tag: str | None) -> list[str]:

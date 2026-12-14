@@ -142,7 +142,7 @@ def owns(albums: list[tuple[str, str]], artist: str, title: str) -> bool:
     """Whether the shelf has this release: same title, by this artist or a credit that
     includes them ("One More Time" by "Aerosmith & Yungblud" counts for YUNGBLUD)."""
     a, t = fold(artist), base_title(title)
-    return any(bt == t and (fa == a or re.search(rf"(?<![a-z0-9]){re.escape(a)}(?![a-z0-9])", fa)) for fa, bt in albums)
+    return any(bt == t and (fa == a or re.search(rf"(?<!\w){re.escape(a)}(?!\w)", fa)) for fa, bt in albums)
 
 
 class Releases:

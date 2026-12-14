@@ -143,6 +143,13 @@ def fill_edits(songs: list[dict], release: dict, album: dict, per_song: dict[int
     return out
 
 
+def still_empty(row: dict, edit: FileEdit) -> dict:
+    """The edit's changes to fields the song still has empty (as the library has it now)."""
+    empty = _empty({**row, "path": edit.path})
+    return {f: v for f, v in edit.changes.items()
+            if f in empty or (f == "disc_no" and row.get("disc_no") is None)}
+
+
 class Filler:
     """The pass after scans; `state` says how it's going."""
 
@@ -247,8 +254,10 @@ class Filler:
         return (found["id"] if found else None), edits
 
     def _flush(self, batch: list[tuple[str, str | None, list[FileEdit]]]) -> None:
-        if self._write([e for _, _, edits in batch for e in edits]):
-            self._done([(key, rid) for key, rid, _ in batch])
+        """Written in one tag job; an album with a song that couldn't be written stays for the next pass."""
+        failed = self._write([e for _, _, edits in batch for e in edits])
+        if failed is not None:
+            self._done([(key, rid) for key, rid, edits in batch if not any(e.path in failed for e in edits)])
 
     def _done(self, albums: list[tuple[str, str | None]]) -> None:
         """Remembered as looked at, with their songs' signature after the pass's own writes."""
@@ -260,14 +269,19 @@ class Filler:
                              (key, rid, signature(album_songs(conn, key)), time.time()))
             conn.commit()
 
-    def _write(self, edits: list[FileEdit]) -> bool:
-        """Through the tag job, waiting for one running; False when it didn't get done (the job
-        stayed busy, or a scan held the library)."""
+    def _write(self, edits: list[FileEdit]) -> set[str] | None:
+        """Through the tag job, waiting for one running: the songs that couldn't be written, or None
+        when the job didn't get done (it stayed busy, a scan held the library, or it went wrong).
+        The edits were made a while before (an album waits for its batch): a field the admin
+        filled since is left as they made it."""
         end = time.monotonic() + self.give_up
-        while not self.tag_job.start("musicbrainz", edits, MUSICBRAINZ):
+        while not self.tag_job.start("musicbrainz", edits, MUSICBRAINZ, still=still_empty):
             if time.monotonic() > end or self._stop.is_set():
-                return False
+                return None
             time.sleep(self.busy_wait)
         while self.tag_job.state["running"]:
             self.tag_job.wait(1)
-        return not any(f["reason"] == BUSY for f in self.tag_job.state["failed"])
+        failed = self.tag_job.state["failed"]
+        if any(f["reason"] == BUSY or not f["path"] for f in failed):
+            return None
+        return {f["path"] for f in failed}
