@@ -45,7 +45,7 @@ server = Analysis(
 )
 tray = Analysis(
     [ROOT + "/packaging/windows/tray.py"],
-    pathex=[ROOT + "/src"],
+    pathex=[ROOT + "/src", ROOT + "/packaging/windows"],
     datas=[(ROOT + "/desktop/build/icon.png", ".")],
     hiddenimports=["pystray._win32", "shelf.updates"],
     excludes=["tkinter"],

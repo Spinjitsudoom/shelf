@@ -47,12 +47,16 @@ def main() -> None:
     args = parser.parse_args()
 
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
+    import os
+
+    # Through logging, not print: print to a file (the Windows tray's server.log) waits in a
+    # buffer, so a start (and so a restart after a crash) never showed in the log.
+    logging.getLogger("shelf").info("Shelf %s starting (process %d)", __version__, os.getpid())
     from pathlib import Path
 
     cfg = load_config(Path(args.config) if args.config else None)
     app = create_app(cfg)
-    print(f"\n  Shelf is running at http://localhost:{cfg.port}\n")
-    import os
+    print(f"\n  Shelf is running at http://localhost:{cfg.port}\n", flush=True)
 
     from .proxyauth import wrap
 

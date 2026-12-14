@@ -48,12 +48,18 @@ function PrepareToInstall(var NeedsRestart: Boolean): String;
 var
   Code: Integer;
 begin
+  // Asked first, so the tray takes its icon away (one killed outright leaves a dead icon in the
+  // notification area). Only a tray that answers --quit holds this mutex: an older one is
+  // closed by taskkill alone.
+  if CheckForMutexes('Local\ShelfServerTray') and FileExists(ExpandConstant('{app}\Shelf Server.exe')) then
+    Exec(ExpandConstant('{app}\Shelf Server.exe'), '--quit', '', SW_HIDE, ewWaitUntilTerminated, Code);
   Exec(ExpandConstant('{sys}\taskkill.exe'), '/F /IM "Shelf Server.exe" /IM shelf-server.exe', '', SW_HIDE, ewWaitUntilTerminated, Code);
   Sleep(1000);
   Result := '';
 end;
 
 [UninstallRun]
+Filename: "{app}\Shelf Server.exe"; Parameters: "--quit"; Flags: runhidden; RunOnceId: "QuitShelf"
 Filename: "taskkill.exe"; Parameters: "/F /IM shelf-server.exe /IM ""Shelf Server.exe"""; Flags: runhidden; RunOnceId: "StopShelf"
 
 [UninstallDelete]

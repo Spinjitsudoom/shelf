@@ -8,6 +8,7 @@ makes never flash a console window. Settings and the library live in %LOCALAPPDA
 
 from __future__ import annotations
 
+import ctypes
 import os
 import socket
 import subprocess
@@ -25,6 +26,8 @@ from PIL import Image
 
 from shelf import updates
 
+import supervise
+
 APP_DIR = Path(sys.executable).parent
 BUNDLE = Path(getattr(sys, "_MEIPASS", APP_DIR))
 DATA = Path(os.environ.get("LOCALAPPDATA") or Path.home() / "AppData" / "Local") / "Shelf"
@@ -33,6 +36,11 @@ LOG = DATA / "server.log"
 SERVER = APP_DIR / "shelf-server.exe"
 RUN_KEY = r"Software\Microsoft\Windows\CurrentVersion\Run"
 RUN_NAME = "Shelf Server"
+# How the installer asks a running tray to quit (`Shelf Server.exe --quit`): the tray waits on
+# QUIT_EVENT, and holds RUNNING until it has gone. A tray killed outright can't take its icon
+# out of the notification area, and Windows leaves it there until the pointer passes over it.
+QUIT_EVENT = "Local\\ShelfServerQuit"
+RUNNING = "Local\\ShelfServerTray"
 
 
 def ensure_config() -> bool:
@@ -108,23 +116,30 @@ class Server:
     def __init__(self) -> None:
         self.proc: subprocess.Popen | None = None
         self.quitting = False
-        self.crashes = 0
+        self.restarts = supervise.Restarts()
+        self.started = 0.0
 
     def start(self) -> None:
         env = {**os.environ, "SHELF_CONFIG": str(CONFIG),
                "PATH": f"{APP_DIR / 'ffmpeg'};{os.environ.get('PATH', '')}"}
         log = open(LOG, "ab", buffering=0)
+        self.started = time.monotonic()
         self.proc = subprocess.Popen([str(SERVER)], cwd=DATA, env=env, stdout=log, stderr=subprocess.STDOUT,
                                      stdin=subprocess.DEVNULL, creationflags=subprocess.CREATE_NO_WINDOW)
         threading.Thread(target=self._watch, args=(self.proc,), daemon=True).start()
 
     def _watch(self, proc: subprocess.Popen) -> None:
-        proc.wait()
+        code = proc.wait()
         if self.quitting or proc is not self.proc:
             return
-        # It stopped by itself: start it again, unless it keeps failing.
-        self.crashes += 1
-        if self.crashes <= 5:
+        # It stopped by itself: say so in its log, and start it again unless it keeps failing at once.
+        again, line = self.restarts.stopped(code, time.monotonic() - self.started)
+        try:
+            with open(LOG, "a", encoding="utf-8") as f:
+                f.write(f"{supervise.stamp()} WARNING tray: {line}\n")
+        except OSError:
+            pass
+        if again:
             time.sleep(3)
             self.start()
 
@@ -140,8 +155,46 @@ class Server:
     def restart(self) -> None:
         self.stop()
         self.quitting = False
-        self.crashes = 0
+        self.restarts.reset()
         self.start()
+
+
+def _kernel32():
+    """kernel32 with handles as pointer-sized values (ctypes' default int would cut them short)."""
+    from ctypes import wintypes as w
+    k = ctypes.WinDLL("kernel32", use_last_error=True)
+    for name, args in (("OpenEventW", [w.DWORD, w.BOOL, w.LPCWSTR]), ("OpenMutexW", [w.DWORD, w.BOOL, w.LPCWSTR]),
+                       ("CreateEventW", [w.LPVOID, w.BOOL, w.BOOL, w.LPCWSTR]), ("CreateMutexW", [w.LPVOID, w.BOOL, w.LPCWSTR])):
+        getattr(k, name).argtypes, getattr(k, name).restype = args, w.HANDLE
+    k.SetEvent.argtypes, k.SetEvent.restype = [w.HANDLE], w.BOOL
+    k.CloseHandle.argtypes, k.CloseHandle.restype = [w.HANDLE], w.BOOL
+    k.WaitForSingleObject.argtypes, k.WaitForSingleObject.restype = [w.HANDLE, w.DWORD], w.DWORD
+    return k
+
+
+def ask_to_quit(wait: float = 25) -> None:
+    """`--quit`: ask the running tray to stop the server and take its icon away, and wait for it
+    to go (the installer runs this before it replaces the files)."""
+    k32 = _kernel32()
+    event = k32.OpenEventW(0x0002, False, QUIT_EVENT)  # EVENT_MODIFY_STATE
+    if not event:
+        return  # no tray running
+    running = k32.OpenMutexW(0x00100000, False, RUNNING)  # SYNCHRONIZE
+    k32.SetEvent(event)
+    if running:
+        k32.WaitForSingleObject(running, int(wait * 1000))  # signalled (abandoned) when the tray exits
+        k32.CloseHandle(running)
+    k32.CloseHandle(event)
+
+
+def quit_when_asked(server: Server, icon) -> None:
+    """Waits for `--quit` (see ask_to_quit), then quits as the menu's Quit does."""
+    k32 = _kernel32()
+    event = k32.CreateEventW(None, True, False, QUIT_EVENT)
+    if event:
+        k32.WaitForSingleObject(event, 0xFFFFFFFF)
+        server.stop()
+        icon.stop()
 
 
 def self_test() -> int:
@@ -153,12 +206,18 @@ def self_test() -> int:
 def main() -> None:
     if "--self-test" in sys.argv:
         sys.exit(self_test())
+    if "--quit" in sys.argv:
+        ask_to_quit()
+        return
     background = "--background" in sys.argv
     first = ensure_config()
     if answering():  # already running: just open it
         if not background:
             open_shelf()
         return
+
+    # Held until this process ends, so `--quit` can wait for it to be gone.
+    running = _kernel32().CreateMutexW(None, True, RUNNING)  # noqa: F841 (kept open)
 
     server = Server()
     server.start()
@@ -225,6 +284,7 @@ def main() -> None:
         ),
     )
     threading.Thread(target=watch_updates, daemon=True).start()
+    threading.Thread(target=quit_when_asked, args=(server, icon), daemon=True).start()
     icon.run()
 
 
