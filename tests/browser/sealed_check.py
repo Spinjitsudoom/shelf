@@ -1,5 +1,5 @@
 """Sealed plugin pages in a real browser (headless Chromium): what a page can't do, the bridge it
-can use, the approval bar, the watchdog, and the Flip Side's pages working unchanged.
+can use, the approval bar, the watchdog, panels and overlays, and the Android app's frame host.
 
 Run it by name (it isn't part of the normal suite):
 
@@ -8,17 +8,15 @@ Run it by name (it isn't part of the normal suite):
 It starts its own Shelf on a free port with a temporary data folder and a two-song temporary
 library (never real music folders), drives `chromium-browser --headless=new --no-sandbox
 --disable-gpu --mute-audio` over the DevTools protocol, and stops both at the end. Skipped when
-chromium-browser isn't installed. Set FLIP_SIDE to another copy of the Flip Side to use that one.
+chromium-browser isn't installed.
 """
 
 from __future__ import annotations
 
 import json
-import os
 import shutil
 import tempfile
 import threading
-import time
 import urllib.parse
 from pathlib import Path
 
@@ -29,7 +27,6 @@ from harness import CHROMIUM, Browser, Server
 HERE = Path(__file__).resolve().parent
 SEALER = HERE.parent / "fixtures" / "sealer"
 FRAME_HOST_TEST = HERE.parent / "fixtures" / "frame-host-test.html"  # served by this check's server only
-FLIP_SIDE = Path(os.environ.get("FLIP_SIDE", "/var/mnt/nas/Projects/Shelf plugins/flip-side"))
 
 pytestmark = pytest.mark.skipif(CHROMIUM is None, reason="chromium-browser isn't installed")
 
@@ -71,7 +68,7 @@ class HeaderLog:
 
 
 class SealedServer(Server):
-    """The harness's Shelf with the sealer test plugin (and the Flip Side, when it's there) on,
+    """The harness's Shelf with the sealer test plugin on,
     and every request noted in `log`."""
 
     def prepare(self):
@@ -79,24 +76,14 @@ class SealedServer(Server):
 
         dev = self.dev = self.data / "plugins-dev"
         shutil.copytree(SEALER, dev / "sealer")
-        if FLIP_SIDE.is_dir():  # read only: copied, never changed where it lives
-            shutil.copytree(FLIP_SIDE, dev / "flip-side",
-                            ignore=shutil.ignore_patterns("__pycache__", "tests", "docs", "mockups", ".git"))
         with session(self.cfg.db_path) as conn:
             set_meta(conn, "plugins_dev", "1")
         host = self.host = self.app.state.plugins
         host.scan()
-        for pid in ("sealer", "flip-side"):
-            if host.get(pid) is None:
-                continue
-            assert host.get(pid).error is None, host.get(pid).error
-            host.state.set_server(pid, on=True)
-            host.state.set_person(pid, 1, on=True)
+        assert host.get("sealer").error is None, host.get("sealer").error
+        host.state.set_server("sealer", on=True)
+        host.state.set_person("sealer", 1, on=True)
         host.state.grant("sealer", 1, ["history"])  # my_music stays asked-for: the approval bar's job
-        if host.get("flip-side"):
-            host.state.store_set("flip-side", 1, "now", {"kind": "album", "id": 1, "title": "First", "subtitle": "Band",
-                                                          "covers": [], "songs": [{"title": "Opening", "duration": 2}],
-                                                          "count": 2})
 
     def wrap(self, app):
         self.log = HeaderLog(app)
@@ -417,29 +404,6 @@ def test_sealed_pages_in_chromium():
         b.eval("document.getElementById('btn-npv').click(), true")  # closing Now Playing takes the panel away
         b.wait("the Now Playing panel to go", lambda: b.eval("!document.querySelector('#npv-panels iframe')"))
         b.send("Emulation.clearDeviceMetricsOverride", session=b.page)
-
-        # ---- the Flip Side, unchanged ----
-        if server.host.get("flip-side"):
-            b.send("Page.navigate", {"url": server.base + "/#/plugin/flip-side/index.html"}, session=b.page)
-            shown = b.wait("the Flip Side's effects list", lambda: b.in_frame(
-                "/index.html", "(() => { const p = document.querySelectorAll('.controls .pill'); "
-                "return p.length && {pills: [...p].map((x) => x.textContent), error: !!document.querySelector('.msg'), "
-                "kicker: document.querySelector('.kicker')?.textContent}; })()"))
-            print("flip side index.html:", shown)
-            assert not shown["error"] and "Storm" in shown["pills"] and "Flip" in shown["pills"], shown
-            assert shown["kicker"] == "from the other side · album"
-            b.eval("import(new URL('overlay.js', document.querySelector('script[type=module]').src).href).then((m) => m.showOverlay({plugin: 'flip-side', page: 'overlay.html'}))")
-            card = b.wait("the overlay's title card", lambda: b.in_frame(
-                "/overlay.html", "document.querySelector('#card .kicker')?.textContent"))
-            print("flip side overlay.html card:", card)
-            assert card == "from the other side · album"
-            assert b.eval("getComputedStyle(document.querySelector('.plugin-overlay')).pointerEvents") == "none"
-            started = time.monotonic()
-            b.wait("the overlay to close itself (shelf:overlay-done)", lambda: b.eval("!document.querySelector('.plugin-overlay')"), 20)
-            print(f"overlay closed itself after {time.monotonic() - started:.1f} s (time limit 30 s)")
-            assert not [p for m, p, h in server.log.seen if p == "/api/plugin-frames/flip-side/left"]
-        else:
-            print("Flip Side not found at", FLIP_SIDE, "- skipped that part")
 
         frame_host(b, server)
     finally:
