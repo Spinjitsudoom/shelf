@@ -81,9 +81,11 @@ def _attributes(entry: os.DirEntry) -> int:
 
 def _hidden(entry: os.DirEntry) -> bool:
     """Left out of the library. A leading dot hides a name on Linux and macOS, but not on Windows,
-    where ".And Justice for All (1988)" is an album: there, what Windows marks hidden is. Names
-    like "...Baby One More Time" are titles everywhere. A Mac's shadow copies (._Song.mp3) and the
-    copy a tag edit writes before it replaces the song (tagwrite.py) never are music."""
+    where ".And Justice for All (1988)" is an album: there, what Windows marks hidden is. Elsewhere
+    a dotted name with a space in it is a title too (hidden folders, .Trash-1000, .recycle,
+    .stversions, .git, never have one), and so is "...Baby One More Time". A Mac's shadow copies
+    (._Song.mp3) and the copy a tag edit writes before it replaces the song (tagwrite.py) never
+    are music."""
     name = entry.name
     if not name.startswith("."):
         return False
@@ -91,7 +93,7 @@ def _hidden(entry: os.DirEntry) -> bool:
         return True
     if WINDOWS:
         return bool(_attributes(entry) & (FILE_ATTRIBUTE_HIDDEN | FILE_ATTRIBUTE_SYSTEM))
-    return not name.startswith("...")
+    return not (name.startswith("...") or " " in name)
 
 
 def _walk(roots: list[Path], failed: list[str] | None = None, pictures: dict[str, list[str]] | None = None):

@@ -273,7 +273,8 @@ Redmi 9.
   PC. Dotted names: "...Baby One More Time", "...Like Clockwork" and the folders ".And Justice for All
   (…)" were skipped as hidden (`_walk` skipped every leading dot). `scanner._hidden`: on Windows a dot
   hides nothing, Windows' Hidden/System flag does (Syncthing's `.stversions`); elsewhere a dot hides
-  but "..." starts a title; `._` Mac shadow copies and tag edits' `.…shelf-edit.…` copies never count.
+  unless the name starts "..." or has a space (titles; `.Trash-1000`, `.recycle`, `.git` have none;
+  the owner moved the server to Linux the same day); `._` Mac shadow copies and tag edits' `.…shelf-edit.…` copies never count.
   Songs Windows marks hidden without a dot are still listed, as before (nothing leaves the library).
 - **2.1.6 (released 2026-12-14): no mouse pointer in console mode.** Owner asked (2026-12-07). The root
   gets `no-cursor` (style.css: `cursor: none` on everything) when console mode comes on and at

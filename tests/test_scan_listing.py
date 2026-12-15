@@ -39,6 +39,19 @@ def test_titles_that_start_with_dots_are_songs_not_hidden_files(tmp_path):
     assert got == ["...Baby One More Time.mp3", "01 ...Like Clockwork.mp3"]
 
 
+def test_on_linux_a_dotted_title_with_spaces_is_an_album(tmp_path, monkeypatch):
+    """The owner's library moved to Linux, where a leading dot means hidden, and its Metallica box
+    sets sit in ".And Justice for All (…) (1988)". Hidden folders (.Trash-1000, Samba's .recycle,
+    Syncthing's .stversions, .git) have no spaces in their names; titles do."""
+    monkeypatch.setattr(scanner, "WINDOWS", False)
+    for name in (".And Justice for All (Remastered) (1988)", ".Trash-1000", ".recycle", ".stversions"):
+        (tmp_path / name).mkdir()
+        (tmp_path / name / "One.mp3").write_bytes(b"x")
+    (tmp_path / ".And Justice for All (Remastered) (1988)" / ".One Last Song.shelf-edit.mp3").write_bytes(b"x")
+    got = [str(p.relative_to(tmp_path)) for p, _, _ in scanner._walk([tmp_path])]
+    assert got == [".And Justice for All (Remastered) (1988)/One.mp3"]
+
+
 def test_on_windows_hidden_is_what_windows_says(tmp_path, monkeypatch):
     """A dot isn't hidden on Windows: ".And Justice for All (1988)" is an album there. Folders
     Windows marks hidden (Syncthing's .stversions) stay out."""
