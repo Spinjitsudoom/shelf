@@ -26,6 +26,33 @@ def test_walk_lists_the_songs_with_their_dates_and_sizes(tmp_path):
     assert got["A/Album/01 Song.mp3"] == (st.st_mtime, 10)
 
 
+def test_titles_that_start_with_dots_are_songs_not_hidden_files(tmp_path):
+    """"...Baby One More Time", "...Like Clockwork" were left out: a leading dot read as hidden."""
+    (tmp_path / "...Like Clockwork (2013)").mkdir()
+    (tmp_path / "...Like Clockwork (2013)" / "01 ...Like Clockwork.mp3").write_bytes(b"x")
+    (tmp_path / "Album").mkdir()
+    (tmp_path / "Album" / "...Baby One More Time.mp3").write_bytes(b"x")
+    (tmp_path / "Album" / "._...Baby One More Time.mp3").write_bytes(b"x")  # a Mac's shadow copy: never music
+    (tmp_path / ".hidden").mkdir()
+    (tmp_path / ".hidden" / "a.mp3").write_bytes(b"x")
+    got = sorted(p.name for p, _, _ in scanner._walk([tmp_path]))
+    assert got == ["...Baby One More Time.mp3", "01 ...Like Clockwork.mp3"]
+
+
+def test_on_windows_hidden_is_what_windows_says(tmp_path, monkeypatch):
+    """A dot isn't hidden on Windows: ".And Justice for All (1988)" is an album there. Folders
+    Windows marks hidden (Syncthing's .stversions) stay out."""
+    for name in (".And Justice for All (1988)", ".stversions"):
+        (tmp_path / name).mkdir()
+        (tmp_path / name / "One.mp3").write_bytes(b"x")
+    (tmp_path / "._One.mp3").write_bytes(b"x")
+    (tmp_path / ".One.shelf-edit.mp3").write_bytes(b"x")  # a tag edit's copy, mid-write
+    monkeypatch.setattr(scanner, "WINDOWS", True)
+    monkeypatch.setattr(scanner, "_attributes", lambda e: scanner.FILE_ATTRIBUTE_HIDDEN if e.name == ".stversions" else 0)
+    got = [str(p.relative_to(tmp_path)) for p, _, _ in scanner._walk([tmp_path])]
+    assert got == [".And Justice for All (1988)/One.mp3"]
+
+
 def test_walk_goes_on_past_a_folder_it_cant_read(tmp_path, monkeypatch):
     (tmp_path / "A").mkdir()
     (tmp_path / "A" / "a.mp3").write_bytes(b"x")
@@ -79,6 +106,65 @@ def test_a_song_whose_date_reads_a_hair_different_is_not_read_again(client):
 
 
 def test_a_scan_says_where_its_time_went(client):
-    res = scanner.scan(client.app.state.cfg)
+    cfg = client.app.state.cfg
+    with session(cfg.db_path) as conn:
+        conn.execute("UPDATE tracks SET mtime = mtime + 2 WHERE title = 'Late'")  # a change: albums worked out
+    res = scanner.scan(cfg)
     for part in ("listing", "removing", "albums", "albums: of which covers", "albums: saving", "albums: credits"):
         assert part in res.parts and res.parts[part] >= 0
+
+
+# Every ten minutes the owner's server scanned 53,770 songs that hadn't changed, then worked out
+# all 4,447 albums again and asked the drive for each album folder's pictures: 25-50 s a scan,
+# the time the server's pauses fell in. A scan that finds nothing new leaves the albums alone.
+
+def _cover(cfg, album):
+    with session(cfg.db_path) as conn:
+        return conn.execute("SELECT cover_src FROM albums WHERE title = ?", (album,)).fetchone()[0]
+
+
+def test_a_scan_that_finds_nothing_new_leaves_the_albums_alone(client, monkeypatch):
+    cfg = client.app.state.cfg
+    worked = []
+    monkeypatch.setattr(scanner, "rebuild_albums", lambda *a, **k: worked.append(1))
+    res = scanner.scan(cfg)
+    assert res.added == res.updated == res.removed == 0
+    assert worked == []
+    assert res.albums == 2  # still counted
+
+
+def test_a_picture_added_beside_the_songs_is_still_found(client, library, cover_jpg):
+    cfg = client.app.state.cfg
+    assert _cover(cfg, "Second") is None
+    (library / "band" / "Second" / "folder.jpg").write_bytes(cover_jpg.read_bytes())
+    scanner.scan(cfg)
+    assert _cover(cfg, "Second") == f"file:{library / 'band' / 'Second' / 'folder.jpg'}"
+    (library / "band" / "Second" / "folder.jpg").unlink()  # and taken away again
+    scanner.scan(cfg)
+    assert _cover(cfg, "Second") is None
+
+
+def test_covers_come_from_the_scans_own_listing(client, library, cover_jpg, monkeypatch):
+    """The walk has just listed every folder: the album step doesn't list them all again."""
+    cfg = client.app.state.cfg
+    (library / "Band" / "2001 - First" / "cover.jpg").write_bytes(cover_jpg.read_bytes())
+    (library / "band" / "Second" / "front.png").write_bytes(cover_jpg.read_bytes())
+    asked = []
+    monkeypatch.setattr(covers, "find_folder_image", lambda d: asked.append(d))
+    scanner.scan(cfg)
+    assert asked == []
+    assert _cover(cfg, "First") == f"file:{library / 'Band' / '2001 - First' / 'cover.jpg'}"
+    assert _cover(cfg, "Second") == f"file:{library / 'band' / 'Second' / 'front.png'}"  # above its disc folders
+
+
+def test_albums_are_worked_out_again_at_least_hourly(client, monkeypatch):
+    cfg = client.app.state.cfg
+    worked = []
+    real = scanner.rebuild_albums
+    monkeypatch.setattr(scanner, "rebuild_albums", lambda *a, **k: worked.append(1) or real(*a, **k))
+    scanner.scan(cfg)
+    assert worked == []
+    later = scanner.time.time() + 3601
+    monkeypatch.setattr(scanner.time, "time", lambda: later)
+    scanner.scan(cfg)
+    assert worked == [1]

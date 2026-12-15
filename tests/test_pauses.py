@@ -6,6 +6,7 @@ behind and records where it was, so the cause can be read off the Admin page, no
 """
 
 import asyncio
+import random
 import threading
 import time
 
@@ -55,6 +56,32 @@ def test_a_pause_is_recorded_with_where_it_was():
     assert "stuck_in_a_slow_lookup" in p["where"], p
     assert any("stuck_in_a_slow_lookup" in line for line in p["stack"])
     assert abs(p["at"] - (time.time() - 0.8)) < 1.0
+
+
+def frozen_in_c(numbers):
+    numbers.sort()  # one C call: holds Python's lock throughout, so no other thread runs either
+
+
+def test_a_pause_that_stops_every_thread_is_still_placed():
+    """On the owner's server most pauses read "somewhere Shelf couldn't see": the whole process
+    stopped, the watcher thread too. A watchdog outside Python (faulthandler) still sees it."""
+    watch = Pauses(after=0.15, beat=0.02)
+    numbers = [random.random() for _ in range(6_000_000)]
+
+    def work(loop):
+        time.sleep(0.2)
+        loop.call_soon_threadsafe(frozen_in_c, numbers)
+        time.sleep(0.3)
+        while not watch.report()["pauses"] and time.time() < deadline:
+            time.sleep(0.05)
+
+    deadline = time.time() + 10
+    run_loop(watch, work)
+    pauses = watch.report()["pauses"]
+    assert pauses, "the freeze wasn't recorded"
+    p = pauses[0]
+    assert "frozen_in_c" in p["where"], p
+    assert any("frozen_in_c" in line for line in p["stack"]), p
 
 
 def test_a_steady_loop_records_nothing():

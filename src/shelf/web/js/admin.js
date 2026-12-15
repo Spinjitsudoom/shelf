@@ -207,7 +207,7 @@ function pausesText(p) {
   const when = (ts) => new Date(ts * 1000).toLocaleString();
   return [
     `Shelf server pauses since ${when(p.since)}`,
-    ...p.pauses.map((x) => [`\n${when(x.at)}: stopped for ${x.seconds} s`, ...x.stack.map((l) => `  ${l}`),
+    ...p.pauses.map((x) => [`\n${when(x.at)}: stopped for ${x.seconds} s${x.frozen ? " (every thread)" : ""}`, ...x.stack.map((l) => `  ${l}`),
       ...x.others.map((o) => `  meanwhile ${o.thread}: ${o.where}${o.innermost !== o.where ? ` (${o.innermost})` : ""}`)].join("\n")),
     ...(p.slow.length ? ["\nSlow requests", ...p.slow.map((r) => `${when(r.at)}: ${r.method} ${r.path} took ${r.seconds} s`)] : []),
   ].join("\n");
@@ -223,7 +223,7 @@ function speedHtml(p) {
   const pause = (x, i) => `
     <details class="health" data-kind="pause-${i}">
       <summary><span class="health-count">${x.seconds} s</span><span class="health-title">${esc(ago(x.at))}</span><span class="health-by">${esc(x.where || "somewhere Shelf couldn’t see")}</span></summary>
-      <pre class="pause-stack">${esc(x.stack.join("\n"))}${x.others.length ? `\n\nMeanwhile:\n${esc(x.others.map((o) => `${o.thread}: ${o.where}`).join("\n"))}` : ""}</pre>
+      <pre class="pause-stack">${x.frozen ? "Every part of Shelf stopped, not only the part that answers: one long step held all of it.\n\n" : ""}${esc(x.stack.join("\n"))}${x.others.length ? `\n\nMeanwhile:\n${esc(x.others.map((o) => `${o.thread}: ${o.where}`).join("\n"))}` : ""}</pre>
     </details>`;
   return `
     <div class="people-head people-intro">

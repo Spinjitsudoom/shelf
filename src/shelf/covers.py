@@ -53,11 +53,15 @@ def find_folder_image(folder: Path) -> Path | None:
     """Pick the most likely front cover image sitting next to the tracks."""
     try:
         with os.scandir(folder) as it:
-            images = sorted((Path(e.path) for e in it
-                             if os.path.splitext(e.name)[1].lower() in _IMAGE_EXTS and _is_file(e)),
-                            key=lambda p: p.name)
+            names = [e.name for e in it if os.path.splitext(e.name)[1].lower() in _IMAGE_EXTS and _is_file(e)]
     except OSError:
         return None
+    return pick_folder_image(folder, names)
+
+
+def pick_folder_image(folder: Path, names: list[str]) -> Path | None:
+    """find_folder_image, from the names of the pictures in the folder (a scan has listed them)."""
+    images = sorted((folder / n for n in names), key=lambda p: p.name)
     if not images:
         return None
     by_stem = {p.stem.lower(): p for p in images}

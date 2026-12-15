@@ -67,17 +67,45 @@ def _root_for(path: Path, roots: list[Path]) -> Path | None:
     return None
 
 
-def _walk(roots: list[Path], failed: list[str] | None = None):
+WINDOWS = os.name == "nt"
+FILE_ATTRIBUTE_HIDDEN, FILE_ATTRIBUTE_SYSTEM = 0x2, 0x4
+
+
+def _attributes(entry: os.DirEntry) -> int:
+    """Windows' flags for a listed file or folder (read with the listing, so no trip to the drive)."""
+    try:
+        return entry.stat(follow_symlinks=False).st_file_attributes
+    except (OSError, AttributeError):
+        return 0
+
+
+def _hidden(entry: os.DirEntry) -> bool:
+    """Left out of the library. A leading dot hides a name on Linux and macOS, but not on Windows,
+    where ".And Justice for All (1988)" is an album: there, what Windows marks hidden is. Names
+    like "...Baby One More Time" are titles everywhere. A Mac's shadow copies (._Song.mp3) and the
+    copy a tag edit writes before it replaces the song (tagwrite.py) never are music."""
+    name = entry.name
+    if not name.startswith("."):
+        return False
+    if name.startswith("._") or ".shelf-edit." in name:
+        return True
+    if WINDOWS:
+        return bool(_attributes(entry) & (FILE_ATTRIBUTE_HIDDEN | FILE_ATTRIBUTE_SYSTEM))
+    return not name.startswith("...")
+
+
+def _walk(roots: list[Path], failed: list[str] | None = None, pictures: dict[str, list[str]] | None = None):
     """Every song under the roots, with its date and size, read from the folder listings.
     Folders (and entries) that couldn't be read go in `failed`: their songs aren't gone.
+    `pictures` gets each folder listed, with the names of the pictures in it (for covers).
 
     On Windows a listing already carries each file's date and size, so this asks the drive
     once per folder instead of once per song (36,000 songs took minutes a scan)."""
     for root in roots:
-        yield from _walk_folder(str(root), failed)
+        yield from _walk_folder(str(root), failed, pictures)
 
 
-def _walk_folder(folder: str, failed: list[str] | None = None):
+def _walk_folder(folder: str, failed: list[str] | None = None, pictures: dict[str, list[str]] | None = None):
     try:
         with os.scandir(folder) as it:
             entries = sorted(it, key=lambda e: e.name)
@@ -87,14 +115,18 @@ def _walk_folder(folder: str, failed: list[str] | None = None):
             failed.append(folder)
         return
     subdirs = []
+    images: list[str] = []
     for e in entries:
-        if e.name.startswith("."):
+        if _hidden(e):
             continue
         try:
             if e.is_dir():  # follows links, like os.walk(followlinks=True)
                 subdirs.append(e.path)
                 continue
-            if os.path.splitext(e.name)[1].lower() not in AUDIO_EXTS:
+            ext = os.path.splitext(e.name)[1].lower()
+            if ext not in AUDIO_EXTS:
+                if pictures is not None and ext in covers._IMAGE_EXTS and covers._is_file(e):
+                    images.append(e.name)
                 continue
             st = e.stat()
         except OSError:
@@ -102,8 +134,10 @@ def _walk_folder(folder: str, failed: list[str] | None = None):
                 failed.append(e.path)
             continue
         yield Path(e.path), st.st_mtime, st.st_size
+    if pictures is not None:
+        pictures[str(Path(folder))] = images
     for d in subdirs:
-        yield from _walk_folder(d, failed)
+        yield from _walk_folder(d, failed, pictures)
 
 
 # A listing's date can differ from the file's own by a fraction of a millisecond on Windows.
@@ -115,6 +149,12 @@ SAME_TIME = 0.01
 # several seconds: while a write was open nothing else could write (a like, a setting,
 # installing a plugin), and those failed with "database is locked" after waiting 30 s.
 HOLD_WRITES = 0.5
+
+# A scan that finds no song added, changed, moved or gone, and the same pictures in the same
+# folders, leaves the albums as they are: working them out again took the owner's server 25-50 s
+# every ten minutes. They're worked out anyway after a restart and at least this often (seconds).
+ALBUMS_AT_LEAST_EVERY = 3600
+_albums_done: dict[str, tuple[int, float]] = {}  # database -> (what the folders held, when)
 
 
 def _write_track(conn: sqlite3.Connection, values: dict) -> None:
@@ -279,10 +319,12 @@ def scan(cfg: Config, progress=None) -> ScanResult:
         failed: list[str] = []  # folders that couldn't be read: their songs aren't gone
         silent: list[Path] = []  # music folders that listed no songs at all
 
+        pictures: dict[str, list[str]] = {}  # each folder listed: the pictures in it
+
         def walk():
             for root in live_roots:
                 listed = 0
-                for item in _walk([root], failed):
+                for item in _walk([root], failed, pictures):
                     listed += 1
                     yield item
                 if not listed:
@@ -353,7 +395,12 @@ def scan(cfg: Config, progress=None) -> ScanResult:
 
         conn.commit()  # the songs are saved before the albums are worked out (no lock held meanwhile)
         t = result.took("removing", t)
-        rebuild_albums(conn, roots, cfg.found_cover_dir, result)
+        folders = hash((tuple(map(str, roots)), tuple(sorted((k, tuple(v)) for k, v in pictures.items()))))
+        done = _albums_done.get(str(cfg.db_path))
+        if (result.added or result.updated or result.removed or result.moved or full_rescan or done is None
+                or done[0] != folders or time.time() - done[1] >= ALBUMS_AT_LEAST_EVERY):
+            rebuild_albums(conn, roots, cfg.found_cover_dir, result, pictures)
+            _albums_done[str(cfg.db_path)] = (folders, time.time())
         t = result.took("albums", t)
         result.tracks = conn.execute("SELECT COUNT(*) FROM tracks").fetchone()[0]
         result.albums = conn.execute("SELECT COUNT(*) FROM albums").fetchone()[0]
@@ -383,17 +430,23 @@ def _pick_album_artist(rows: list[sqlite3.Row], roots: list[Path]) -> str:
     return "Various Artists"
 
 
-def _pick_cover(rows: list[sqlite3.Row], found_dir: Path | None = None, key: str | None = None) -> str | None:
+def _pick_cover(rows: list[sqlite3.Row], found_dir: Path | None = None, key: str | None = None,
+                pictures: dict[str, list[str]] | None = None) -> str | None:
     """A cover found for the album in the admin dashboard (coverfix.py) wins; then an image in
-    the album's folder; then art inside the files."""
+    the album's folder; then art inside the files. `pictures`: the folders a scan just listed,
+    so they aren't asked for again."""
+    def folder_image(d: Path) -> Path | None:
+        names = pictures.get(str(d)) if pictures is not None else None
+        return covers.find_folder_image(d) if names is None else covers.pick_folder_image(d, names)
+
     if found_dir is not None and key is not None:
         found = coverfix.override_path(found_dir, key)
         if found.is_file():
             return f"file:{found}"
     first = Path(rows[0]["path"])
-    folder_img = covers.find_folder_image(first.parent)
+    folder_img = folder_image(first.parent)
     if not folder_img and album_dir(first) != first.parent:  # a disc folder: look one up too
-        folder_img = covers.find_folder_image(album_dir(first))
+        folder_img = folder_image(album_dir(first))
     if folder_img:
         return f"file:{folder_img}"
     with_art = next((r for r in rows if r["has_art"]), None)
@@ -421,7 +474,7 @@ def album_extra(tracks: list[sqlite3.Row]) -> str | None:
 
 
 def rebuild_albums(conn: sqlite3.Connection, roots: list[Path], found_dir: Path | None = None,
-                   timing: ScanResult | None = None) -> None:
+                   timing: ScanResult | None = None, pictures: dict[str, list[str]] | None = None) -> None:
     timing = timing or ScanResult()
     t = time.perf_counter()
     rows = conn.execute(
@@ -451,7 +504,7 @@ def rebuild_albums(conn: sqlite3.Connection, roots: list[Path], found_dir: Path 
         years = Counter(t["year"] for t in tracks if t["year"])
         genres = Counter(t["genre"] for t in tracks if t["genre"])
         c = time.perf_counter()
-        cover_src = _pick_cover(tracks, found_dir, key)
+        cover_src = _pick_cover(tracks, found_dir, key, pictures)
         timing.took("albums: of which covers", c)
         extra = album_extra(tracks)
         old_cover, old_color = existing.get(key, (None, None))

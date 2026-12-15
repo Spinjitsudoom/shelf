@@ -255,6 +255,26 @@ Redmi 9.
   were checked on the Redmi on 2026-11-12.)
 - **Waiting on the owner:** Last.fm API key and secret; whether AcoustID auto-tagging is wanted
   and how far it may go; whether admins should be told when a request comes in.
+- **Unreleased (main): server pauses, quieter scans, dotted names.** Owner (2026-12-15) saw Admin →
+  Server speed list a 0.3–1.7 s pause every ~10 minutes on the Windows server, nearly all "somewhere
+  Shelf couldn't see". The log put every one in or just after the 10-minute scan; they weren't new
+  (20–39 an hour before 2.1.6, 3–9 after). "Not seen" means the watcher thread was stopped too: one
+  C call holding Python's lock (reproduced with a big `list.sort` in `tests/test_pauses.py`). Not
+  reproduced off the server (its database copy, the real app, Windows-like switch interval: no pause),
+  and py-spy on the live server was refused, so: `pauses.py` now sets `faulthandler.dump_traceback_later`
+  every half pause (fires 1.5 pauses + 2 beats after), reads the dump when the pause ends and records
+  its stacks with `frozen: true` (Admin says "Every part of Shelf stopped…"); the next report names
+  the cause. Scans did 25–50 s of needless work every time: `_walk` now notes each folder's picture
+  names, so album covers come from the scan's own listing (`covers.pick_folder_image`; was a second
+  scandir of all 4,447 album folders, ~14 s), and a scan with no song added/changed/moved/gone and the
+  same folders and pictures skips `rebuild_albums` (`scanner._albums_done`, in memory: always after a
+  restart, and at least hourly, `ALBUMS_AT_LEAST_EVERY`). Also found: FastAPI runs `jsonable_encoder`
+  on the event loop for dict answers (one pause was in it), and `/api/mixes` takes 5 s even on a fast
+  PC. Dotted names: "...Baby One More Time", "...Like Clockwork" and the folders ".And Justice for All
+  (…)" were skipped as hidden (`_walk` skipped every leading dot). `scanner._hidden`: on Windows a dot
+  hides nothing, Windows' Hidden/System flag does (Syncthing's `.stversions`); elsewhere a dot hides
+  but "..." starts a title; `._` Mac shadow copies and tag edits' `.…shelf-edit.…` copies never count.
+  Songs Windows marks hidden without a dot are still listed, as before (nothing leaves the library).
 - **2.1.6 (released 2026-12-14): no mouse pointer in console mode.** Owner asked (2026-12-07). The root
   gets `no-cursor` (style.css: `cursor: none` on everything) when console mode comes on and at
   every controller press; a mouse that really moves (`movementX/Y`, not the browser's moves of
@@ -265,7 +285,7 @@ Redmi 9.
   quick fixes from Shelf; edits go into the files; admin tools stay in Admin (no entries in album
   pages or song menus). Spec `docs/superpowers/specs/2026-12-12-tag-editor-design.md`, plan
   `docs/superpowers/plans/2026-12-12-tag-editor.md`. `tagwrite.py` `write_tags(path, changes)`:
-  copy to `.<stem>.shelf-edit<ext>` (dot name: the scanner skips it), write only the changed
+  copy to `.<stem>.shelf-edit<ext>` (the scanner skips `.shelf-edit.` names on every system), write only the changed
   fields with mutagen (ID3 keeps v2.3/v2.4, track/disc totals kept, Vorbis album-artist aliases
   dropped), read back (`tags._read_mutagen`) and check, `os.replace`; `TagWriteError.reason` for
   the admin ("In use: try again in a moment" on Windows' refusal, can't write in this folder,
