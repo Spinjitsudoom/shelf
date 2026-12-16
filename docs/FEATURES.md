@@ -270,8 +270,10 @@ Redmi 9.
   same folders and pictures skips `rebuild_albums` (`scanner._albums_done`, in memory: always after a
   restart, and at least hourly, `ALBUMS_AT_LEAST_EVERY`). Also found: FastAPI runs `jsonable_encoder`
   on the event loop for dict answers (one pause was in it), and `/api/mixes` takes 5 s even on a fast
-  PC. Dotted names: "...Baby One More Time", "...Like Clockwork" and the folders ".And Justice for All
-  (…)" were skipped as hidden (`_walk` skipped every leading dot). `scanner._hidden`: on Windows a dot
+  PC. Dotted names: "...Baby One More Time", "...Like Clockwork", "...And Justice for All.mp3" (31
+  names in the owner's library, all music) were skipped as hidden (`_walk` skipped every leading
+  dot). The Metallica folders are "…And Justice for All (…)" with U+2026, not a dot (Windows'
+  console showed it as "."), so only the songs in them were left out. `scanner._hidden`: on Windows a dot
   hides nothing, Windows' Hidden/System flag does (Syncthing's `.stversions`); elsewhere a dot hides
   unless the name starts "..." or has a space (titles; `.Trash-1000`, `.recycle`, `.git` have none;
   the owner moved the server to Linux the same day); `._` Mac shadow copies and tag edits' `.…shelf-edit.…` copies never count.
