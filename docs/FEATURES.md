@@ -278,6 +278,13 @@ Redmi 9.
   unless the name starts "..." or has a space (titles; `.Trash-1000`, `.recycle`, `.git` have none;
   the owner moved the server to Linux the same day); `._` Mac shadow copies and tag edits' `.…shelf-edit.…` copies never count.
   Songs Windows marks hidden without a dot are still listed, as before (nothing leaves the library).
+- **Unreleased (main): signing in with a controller.** Owner (2026-12-19): no keyboard came up on the
+  sign-in screen. `#login` sits beside `#app`, and `gamepad.js` `topLayer()` only looked in the app,
+  so A on its fields did nothing; it's now a layer of its own (after the keyboard). On it the on-screen
+  keyboard asks no names of the library (`/api/words` is refused before signing in, which reset the
+  screen), Y does nothing, and Done (Start) goes on to the form's next empty required or password
+  field (`osk.js` `nextToFill`: username, then password, then setup's "again") before it sends the
+  form. `tests/browser/console_check.py::test_sign_in_with_the_controller`.
 - **2.1.6 (released 2026-12-14): no mouse pointer in console mode.** Owner asked (2026-12-07). The root
   gets `no-cursor` (style.css: `cursor: none` on everything) when console mode comes on and at
   every controller press; a mouse that really moves (`movementX/Y`, not the browser's moves of

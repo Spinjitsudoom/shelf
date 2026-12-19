@@ -47,10 +47,12 @@ const padRecent = () => performance.now() - lastUsed < RECENT_MS;
 const isText = (el) => !el.readOnly
   && (el.localName === "textarea" || (el.localName === "input" && TEXT_TYPES.has(el.type)));
 
-/** What takes the focus now: the keyboard, a menu, a dialog, Now Playing, else the page. */
+/** What takes the focus now: the keyboard, the sign-in screen (it sits outside the app), a menu,
+ *  a dialog, Now Playing, else the page. */
 function topLayer() {
   const keys = keyboard.keyboardRoot();
   if (keys) return keys;
+  if (!$("login").hidden) return $("login");
   if (!$("menu-layer").hidden) return $("menu-layer");
   const dialogs = document.querySelectorAll("dialog[open]");
   if (dialogs.length) return dialogs[dialogs.length - 1];
@@ -438,6 +440,7 @@ function insideMenu(stop, el) {
 
 /** Y: the Search page, typing in its box. */
 function search() {
+  if (!$("login").hidden) return; // nothing to search before signing in
   const type = () => { if ($("search-input")) typeIn($("search-input")); };
   if (pageKey() === "#/search") { type(); return; }
   afterRender = { key: "#/search", run: type };
@@ -449,6 +452,7 @@ function button(name) {
   if (typing && name === "select") return; // Now Playing would open under the keys
   if (typing && ["x", "y", "start", "lb", "rb", "lt", "rt"].includes(name) && keyboard.keyboardButton(name)) {
     if (!keyboard.keyboardOpen()) keyboardClosed();
+    else typingIn = keyboard.keyboardField(); // Done went on to the form's next field
     return;
   }
   pressed(name);

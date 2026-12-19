@@ -44,6 +44,7 @@ const pageKey = () => location.hash.split("?")[0] || "#/";
 
 export const keyboardOpen = () => !!root;
 export const keyboardRoot = () => root;
+export const keyboardField = () => field;
 
 // ---------- typing ----------
 
@@ -82,12 +83,16 @@ let suggestTimer = 0;
 /** The word the cursor is at the end of. */
 const wordAt = () => text().slice(0, at()).match(/[^\s]*$/)[0];
 
-/** Names from the library that finish the word (not for a password or a number), a moment after
- *  the last key; an answer for a word that has changed since is dropped. */
+/** Names from the library that finish the word (not for a password or a number, nor on the sign-in
+ *  screen, where the server refuses until you're in), a moment after the last key; an answer for
+ *  a word that has changed since is dropped. */
 function suggestSoon() {
   clearTimeout(suggestTimer);
   const word = wordAt();
-  if (!root || field.type === "password" || field.type === "number" || word.length < 2) { drawSuggestions([]); return; }
+  if (!root || field.type === "password" || field.type === "number" || field.closest(".login") || word.length < 2) {
+    drawSuggestions([]);
+    return;
+  }
   suggestTimer = setTimeout(() => {
     api.words(word).then((r) => {
       if (!root || wordAt() !== word) return; // typed on since
@@ -128,9 +133,20 @@ function takeSuggestion(name) {
  *  (not from a textarea, where Enter makes a new line and never sends the form). */
 function done() {
   const form = field.localName === "textarea" ? null : field.form;
+  const next = nextToFill(form);
+  if (next) { closeKeyboard(); openKeyboard(next); return; }
   const unhandled = field.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", code: "Enter", bubbles: true, cancelable: true }));
   closeKeyboard();
   if (unhandled && form?.isConnected) form.requestSubmit();
+}
+
+/** In a form, the next field still to fill in after this one (the password after the username):
+ *  Done goes on to it, as a console's Next does, instead of sending the form half filled. */
+function nextToFill(form) {
+  if (!form) return null;
+  const all = [...form.elements];
+  return all.slice(all.indexOf(field) + 1).find((el) => el.localName === "input" && !el.readOnly && !el.disabled
+    && !el.value && (el.required || el.type === "password") && el.checkVisibility()) ?? null;
 }
 
 /** The typed text over the keys, with where the cursor is (the field above shows no cursor). */

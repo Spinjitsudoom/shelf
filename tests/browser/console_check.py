@@ -1751,3 +1751,34 @@ def test_browse_tiles_by_controller(shelf):
 
 if __name__ == "__main__":
     raise SystemExit(pytest.main(["-q", "-p", "no:cacheprovider", "-s", __file__]))
+
+
+# ---------- signing in with the controller ----------
+
+def test_sign_in_with_the_controller(shelf):
+    """The owner (2026-12-19): no keyboard came up when signing in with a controller. The sign-in
+    screen sits outside the app, where the controller didn't look, so A on its fields did nothing.
+    Done (Start) moves on to the password, as a console's Next does, then signs in; and no names
+    are asked of the library meanwhile (refused before signing in, which reset the screen)."""
+    server, b = shelf
+    window(b)
+    leave(b)
+    b.send("Network.deleteCookies", {"name": "shelf_session", "url": server.base + "/"}, session=b.page)
+    b.send("Page.navigate", {"url": server.base + "/"}, session=b.page)
+    b.wait("the sign-in screen", lambda: b.eval("!document.getElementById('login').hidden"), 10)
+    b.eval("window.__urls = []; const f = window.fetch; window.fetch = (u, ...a) => { __urls.push(String(u.url ?? u)); return f(u, ...a); }; true")
+    b.wait("the username box focused", lambda: b.eval("document.activeElement?.id === 'login-username'"), 3)
+    tap(b, A)
+    b.wait("the keyboard on the username", lambda: visible(b, "#osk"), 3)
+    assert b.eval(IS_ON)
+    keys(b, "admin")
+    b.pump(0.4)  # past the suggestions' wait
+    assert b.eval("document.getElementById('login-username').value") == "admin"
+    assert not b.eval("!document.getElementById('login').hidden && __urls.some((u) => u.includes('/api/words'))"), "names asked before signing in"
+    tap(b, START)  # Done: on to the password
+    b.wait("the keyboard on the password", lambda: visible(b, "#osk"), 3)
+    keys(b, "hunter2")
+    assert b.eval("document.getElementById('login-password').value") == "hunter2"
+    tap(b, START)  # Done: signs in
+    b.wait("signed in", lambda: b.eval("!document.getElementById('app').hidden && document.getElementById('login').hidden"), 10)
+    assert not any("/api/words" in u for u in b.eval("__urls")), b.eval("__urls")
