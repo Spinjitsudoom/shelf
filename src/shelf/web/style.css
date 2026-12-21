@@ -1151,21 +1151,12 @@ input[type="range"]:hover::-moz-range-thumb, input[type="range"]:focus-visible::
 
 .row-sub { margin: -8px 0 14px; color: var(--ink-2); font-size: 14px; }
 .shelf-stand {
-  display: flex; align-items: flex-end; gap: 4px; padding: 8px 14px 0; overflow-x: auto; scrollbar-width: thin;
+  display: flex; align-items: flex-end; gap: 16px; padding: 10px 14px 0; overflow-x: auto; scrollbar-width: thin;
 }
-.shelf-face { flex: 0 0 180px; width: 180px; margin: 0 10px; }
+.shelf-face { flex: 0 0 160px; width: 160px; transition: transform .15s ease; }
 .shelf-face .case { box-shadow: 0 8px 16px -8px rgba(0, 0, 0, .7); }
-.shelf-spine {
-  flex: 0 0 42px; height: var(--spine-h, 186px); border-radius: 2px;
-  background: var(--spine); color: var(--spine-ink, #fff);
-  box-shadow: inset -3px 0 0 rgba(0, 0, 0, .18), inset 2px 0 0 rgba(255, 255, 255, .08);
-  writing-mode: vertical-rl; display: flex; align-items: center; justify-content: flex-start;
-  padding: 12px 0; box-sizing: border-box; overflow: hidden;
-  transition: transform .15s ease;
-}
-.shelf-spine span { font-weight: 800; font-size: 13px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-height: 100%; }
-.shelf-spine:hover, .shelf-spine:focus-visible { transform: translateY(-8px); }
-.shelf-spine:focus-visible, .shelf-face:focus-visible { outline: 2px solid var(--cobalt); outline-offset: 2px; }
+.shelf-face:hover, .shelf-face:focus-visible { transform: translateY(-6px); }
+.shelf-face:focus-visible { outline: 2px solid var(--cobalt); outline-offset: 2px; }
 .shelf-plank { height: 12px; border-radius: 2px; background: var(--rule); box-shadow: 0 8px 14px -8px rgba(0, 0, 0, .6); }
 
 .played-grid { display: flex; flex-wrap: wrap; gap: 24px; }
@@ -1192,11 +1183,11 @@ input[type="range"]:hover::-moz-range-thumb, input[type="range"]:focus-visible::
   .home-radio { padding: 20px 18px 14px; }
   .radio-knob { width: 72px; height: 72px; }
   .radio-dial .dial-song:nth-child(n + 4) { display: none; }
-  .shelf-face { flex-basis: 140px; width: 140px; margin: 0 6px; }
+  .shelf-face { flex-basis: 128px; width: 128px; }
   .played-feature { flex-direction: column; align-items: flex-start; }
   .played-why { display: none; }
 }
-@media (prefers-reduced-motion: reduce) { .shelf-spine { transition: none; } }
+@media (prefers-reduced-motion: reduce) { .shelf-face { transition: none; } }
 
 .row-section { margin-top: 34px; }
 .row-head { display: flex; align-items: baseline; justify-content: space-between; gap: 16px; }

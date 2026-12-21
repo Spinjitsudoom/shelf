@@ -32,11 +32,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.luminance
-import androidx.compose.ui.layout.layout
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -111,34 +108,16 @@ fun ShelfRadio(seeds: List<Track>, crowd: Boolean, onRadio: (Track) -> Unit) {
     }
 }
 
-/** Turns its content a quarter turn, taking the turned size: a spine's title running down it. */
-private fun Modifier.sideways() = this
-    .layout { m, c ->
-        val p = m.measure(c.copy(minWidth = 0, minHeight = 0, maxWidth = c.maxHeight, maxHeight = c.maxWidth))
-        layout(p.height, p.width) { p.place(-(p.width - p.height) / 2, (p.width - p.height) / 2) }
-    }
-    .rotate(90f)
-
-/** On your shelf: the first two face out, the rest as spines standing on a plank. */
+/** On your shelf: covers standing on a plank, what you play most first. */
 @Composable
 fun ShelfStand(source: LibrarySource, albums: List<Album>, onAlbum: (Int) -> Unit) {
     SectionTitle("On your shelf")
     Column(Modifier.fillMaxWidth()) {
         Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 20.dp), verticalAlignment = Alignment.Bottom,
-            horizontalArrangement = Arrangement.spacedBy(3.dp)) {
+            horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             albums.forEach { a ->
-                val color = albumColor(a.color, a.title)
-                if (a.face) {
-                    Box(Modifier.padding(horizontal = 6.dp).clickable { onAlbum(a.id) }.semantics { contentDescription = "${a.title} by ${a.artist}" }) {
-                        CaseCover(source.coverUrl(a.id, a.cover, 320), a.title, color, Modifier.size(132.dp))
-                    }
-                } else {
-                    Box(Modifier.width(34.dp).height((128 + (a.id * 37) % 22).dp).clip(RoundedCornerShape(2.dp)).background(color)
-                        .clickable { onAlbum(a.id) }.semantics { contentDescription = "${a.title} by ${a.artist}" }
-                        .padding(vertical = 10.dp), contentAlignment = Alignment.TopCenter) {
-                        Text(a.title, fontSize = 12.sp, fontWeight = FontWeight.ExtraBold, maxLines = 1, overflow = TextOverflow.Ellipsis,
-                            color = if (color.luminance() > 0.36f) Color(0xFF14161B) else Color.White, modifier = Modifier.sideways())
-                    }
+                Box(Modifier.clickable { onAlbum(a.id) }.semantics { contentDescription = "${a.title} by ${a.artist}" }) {
+                    CaseCover(source.coverUrl(a.id, a.cover, 320), a.title, albumColor(a.color, a.title), Modifier.size(124.dp))
                 }
             }
         }

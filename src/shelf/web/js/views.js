@@ -211,16 +211,7 @@ function wireRadio(el, player, seeds, cur) {
   }));
 }
 
-/** Readable text on an album's colour: white, or near-black on a light one. */
-function inkOn(color) {
-  if (!/^#[0-9a-f]{6}$/i.test(color ?? "")) return "#fff";
-  const n = parseInt(color.slice(1), 16);
-  const lin = (c) => { c /= 255; return c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4; };
-  const L = 0.2126 * lin((n >> 16) & 255) + 0.7152 * lin((n >> 8) & 255) + 0.0722 * lin(n & 255);
-  return L > 0.36 ? "#14161b" : "#fff";
-}
-
-/** On your shelf: the first two face out, the rest as spines standing on a plank. */
+/** On your shelf: covers standing on a plank, what you play most first. */
 function shelfHtml(albums) {
   const item = (a) => `data-album="${a.id}" data-artist="${esc(a.artist)}" data-artists="${esc(JSON.stringify(a.artists ?? [a.artist]))}" data-title="${esc(a.title)}"`;
   return `
@@ -228,9 +219,7 @@ function shelfHtml(albums) {
       <div class="row-head"><h2 class="section-title">On your shelf</h2></div>
       <p class="row-sub">What you keep coming back to</p>
       <div class="shelf-stand">
-        ${albums.map((a) => a.face
-          ? `<a class="shelf-item shelf-face" href="#/album/${a.id}" ${item(a)} aria-label="${esc(a.title)} by ${esc(a.artist)}">${caseHtml(a, { size: 320 })}</a>`
-          : `<a class="shelf-item shelf-spine" href="#/album/${a.id}" ${item(a)} style="--spine:${/^#[0-9a-f]{6}$/i.test(a.color ?? "") ? a.color : fallbackColor(a.title)};--spine-ink:${inkOn(a.color)};--spine-h:${172 + (a.id * 37) % 30}px" aria-label="${esc(a.title)} by ${esc(a.artist)}"><span>${esc(a.title)}</span></a>`).join("")}
+        ${albums.map((a) => `<a class="shelf-item shelf-face" href="#/album/${a.id}" ${item(a)} aria-label="${esc(a.title)} by ${esc(a.artist)}">${caseHtml(a, { size: 320 })}</a>`).join("")}
       </div>
       <div class="shelf-plank" aria-hidden="true"></div>
     </section>`;

@@ -1,5 +1,5 @@
 """Home's B2 layout in a real browser: Shelf Radio's dial plays a song's radio, On your shelf
-stands albums face out and as spines, and "Because you played" shows a feature and reasons.
+stands albums face out on a plank, and "Because you played" shows a feature and reasons.
 
 Run: uv run pytest tests/browser/home_check.py. Set SHELF_SHOTS=<folder> to keep screenshots."""
 
@@ -86,8 +86,7 @@ def test_home_has_radio_shelf_and_picks(shelf):
     b.wait("Home", lambda: b.eval("!!document.querySelector('.home-radio')"))
     assert b.eval("document.querySelectorAll('.dial-song').length") == 4  # one per artist played
     assert b.eval("document.querySelector('.dial-song.on').textContent") == "Copper 2"
-    assert b.eval("document.querySelectorAll('.shelf-face').length") == 2
-    assert b.eval("document.querySelectorAll('.shelf-spine').length") == 2
+    assert b.eval("document.querySelectorAll('.shelf-face').length") == 4  # covers only, no spines
     b.wait("Because you played", lambda: b.eval("!!document.querySelector('.home-played')"))
     assert "Iron Album" in b.eval("document.querySelector('.home-played .section-title').textContent")
     # Recently played and Most played are on the shelf now; Recently added is New on the shelf.
