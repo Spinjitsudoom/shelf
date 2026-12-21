@@ -79,3 +79,13 @@ def test_decade_radio(dial):
 def test_radio_for_a_genre_with_no_songs_is_404(dial):
     assert dial.get("/api/radio", params={"genre": "Polka"}).status_code == 404
     assert dial.get("/api/radio", params={"decade": 1985}).status_code == 400
+
+
+def test_a_station_plays_your_favourites_too(tmp_path, monkeypatch):
+    # The recommender never suggests the songs it starts from: played everything in a genre,
+    # its station came back empty, and your favourites never played on their own station.
+    c, ids = _dial(tmp_path, monkeypatch, played=True)
+    for title in ("Iron 1", "Iron 3"):
+        assert c.post(f"/api/tracks/{ids[title]}/played", params={"at": time.time() - 30}).status_code == 200
+    m = c.get("/api/radio", params={"genre": "Metal"}).json()
+    assert {t["title"] for t in m["tracks"]} == {"Iron 1", "Iron 2", "Iron 3"}

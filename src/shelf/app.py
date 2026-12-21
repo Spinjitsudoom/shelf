@@ -4748,8 +4748,13 @@ def create_app(cfg: Config, start_scanner: bool = True) -> FastAPI:
         pool = browse.slice_songs(f["snap"].songs, f["genres_of"], genre, decade)
         if not pool:
             raise HTTPException(404, "No music in that station")
-        seeds = [t for t in pool if f["score"].get(t["id"], 0) > 0] or rng.sample(pool, min(30, len(pool)))
-        tracks = _recommend(seeds, pool, rng.randrange(1, 10**6), limit)
+        played = sorted((t for t in pool if f["score"].get(t["id"], 0) > 0), key=lambda t: -f["score"][t["id"]])
+        picks = _recommend(played or rng.sample(pool, min(30, len(pool))), pool, rng.randrange(1, 10**6), limit)
+        # _recommend never suggests the songs it starts from: up to a third is the ones you play
+        # most (more when it has little else), as artist radio does.
+        own = [track_json(t) for t in played[:max(limit // 3, limit - len(picks))]]
+        have = {t["id"] for t in own}
+        tracks = (own + [t for t in picks if t["id"] not in have])[:limit]
         rng.shuffle(tracks)
         t, words_ = _slice_words(f, genre, decade)
         if decade and not genre:
