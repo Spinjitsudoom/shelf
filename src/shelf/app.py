@@ -309,6 +309,9 @@ UNKNOWN_GENRE_DOWN = 2.0
 CROWD_WEIGHT = 2.5
 # Seconds after starting before the first look for a new crowd list (let the server settle).
 CROWD_FIRST_WAIT = 60
+WHY_MIN = 0.5           # a part of a song's score smaller than this is no reason to show it
+PLAYED_ROW_MIN = 3      # albums a "Because you played" row needs
+SHELF_ALBUMS = 16
 TRACK_ORDER = "ORDER BY COALESCE(t.disc_no, 1), COALESCE(t.track_no, 9999), t.path"
 
 ALBUM_SORTS = {
@@ -877,6 +880,7 @@ def create_app(cfg: Config, start_scanner: bool = True) -> FastAPI:
                 "user": _me_json(user) if user else None, "version": __version__,
                 "secureUrl": app.state.secure_url,
                 "features": {"dj": _dj_on() if user else False,
+                             "crowd": bool(user) and _crowd_on() and crowd.current(cfg.data_dir) is not None,
                              "privatePlays": True}}  # takes ?private=1 (apps check before sending one)
 
     @app.post("/api/session/handoff")
@@ -2913,6 +2917,22 @@ def create_app(cfg: Config, start_scanner: bool = True) -> FastAPI:
                 (now - 7 * 86400, me_id),
             ).fetchone()
             rows = _taste_rows(conn, me_id, now)
+            # Shelf Radio's dial: the songs you played last, one per artist.
+            songs = {t["id"]: t for t in catalog.get(cfg.db_path).songs}
+            dial, artists = [], set()
+            for (tid,) in conn.execute("SELECT track_id FROM plays WHERE user_id = ? GROUP BY track_id "
+                                       "ORDER BY MAX(played_at) DESC LIMIT 200", (me_id,)):
+                t = songs.get(tid)
+                if t and videos.fold(t["artist"] or "") not in artists:
+                    artists.add(videos.fold(t["artist"] or ""))
+                    dial.append(track_json(t))
+                    if len(dial) >= 5:
+                        break
+            # On your shelf: what you play most these three months, then what you played last.
+            shelf = conn.execute(
+                """SELECT a.*, COUNT(p.id) AS plays FROM albums a JOIN plays p ON p.album_key = a.key
+                   WHERE p.user_id = ? AND p.played_at > ? GROUP BY a.id HAVING plays >= 2
+                   ORDER BY plays DESC, MAX(p.played_at) DESC LIMIT ?""", (me_id, now - 90 * 86400, SHELF_ALBUMS)).fetchall()
         rediscover = [r for r in rediscover if r["id"] not in rows["lessAlbums"]][:14]  # genres you want less of
         out = {
             "recent": [album_json(r) | {"lastPlayed": r["last_played"]} for r in recent],
@@ -2920,18 +2940,25 @@ def create_app(cfg: Config, start_scanner: bool = True) -> FastAPI:
             "added": [album_json(r) for r in added],
             "rediscover": [album_json(r) for r in rediscover],
             "week": {"plays": listened["n"], "seconds": round(listened["secs"])},
+            "radio": dial,
         }
+        on_shelf = [album_json(r) for r in shelf]
+        on_shelf += [a for a in out["recent"] if a["id"] not in {x["id"] for x in on_shelf}]
+        out["shelf"] = [a | {"face": i < 2} for i, a in enumerate(on_shelf[:SHELF_ALBUMS])]
         # The rows to show, in the order this person's taste and use put them. "mixes" (Made
         # for you) and "releases" (New from your artists) are filled in by the apps.
         album_rows = {
             "following": ("From artists you follow", rows["following"]),
             "recent": ("Recently played", out["recent"]),
-            "added": ("Recently added", out["added"]),
+            "added": ("New on the shelf", out["added"]),
             "top": ("Most played", out["top"]),
             "rediscover": ("Haven’t heard these in a while", out["rediscover"] if len(out["rediscover"]) >= 4 else []),
             **{f"like:{name}": (f"More like {name}", albums) for name, albums in rows["like"]},
             **{f"genre:{g}": (f"Because you like {name}", albums) for g, name, albums in rows["genre"]},
         }
+        played = rows["played"]
+        if played:
+            album_rows[played["key"]] = (played["title"], played["albums"])
         keys = ["mixes", "releases"] + [k for k, (_, albums) in album_rows.items() if albums]
         # Podcasts you follow: the episodes you're partway through, then new ones.
         with db() as conn:
@@ -2953,6 +2980,7 @@ def create_app(cfg: Config, start_scanner: bool = True) -> FastAPI:
                 {"title": album_rows[k][0], "albums": album_rows[k][1]} if k in album_rows else {})
             | ({"title": "Your podcasts", "episodes": episodes} if k == "podcasts" else {})
             | ({"artist": k.split(":", 1)[1]} if k.startswith("like:") else {})
+            | ({"seed": played["seed"]} if played and k == played["key"] else {})
             for k in home_rows.order(keys, rows["used"], rows["newListener"])
         ]
         out["rows"] += plugin_seams.home_rows(plugin_host, plugin_lib, me_id)
@@ -3014,6 +3042,7 @@ def create_app(cfg: Config, start_scanner: bool = True) -> FastAPI:
                         by_album = {r["id"]: r for r in conn.execute("SELECT * FROM albums")}
                     name = next((u for u in genre_picks.UMBRELLAS if genres.norm(u) == g), None) or _genre_name(tracks, g)
                     genre_rows.append((g, name, [album_json(by_album[i]) for i in ids if i in by_album]))
+            played_row = _played_row(conn, me_id, now, tracks, seed, stamp, pstamp)
 
         following = []
         if mine:
@@ -3025,8 +3054,50 @@ def create_app(cfg: Config, start_scanner: bool = True) -> FastAPI:
         taps = [(r[0], r[1]) for r in conn.execute(
             "SELECT row, at FROM home_taps WHERE user_id = ? AND at > ?", (me_id, now - 120 * 86400))]
         recent_plays = sum(1 for _, at in plays if at > now - 30 * 86400)
-        return {"like": likes_rows, "genre": genre_rows, "lessAlbums": less_albums, "following": following,
+        return {"like": likes_rows, "genre": genre_rows, "played": played_row, "lessAlbums": less_albums, "following": following,
                 "used": home_rows.tap_scores(taps, now), "newListener": recent_plays < 20}
+
+    def _played_row(conn, me_id: int, now: float, tracks, seed: str, stamp, pstamp) -> dict | None:
+        """"Because you played <album>" (Home B2): the album you played most this week (else this
+        month), and albums by other artists that fit it, each with the biggest reason it was picked
+        (`_recommend(why=True)`). The best one you've never played comes first: the row's feature."""
+        top = None
+        for days in (7, 30):
+            top = conn.execute(
+                """SELECT a.* FROM albums a JOIN plays p ON p.album_key = a.key
+                   WHERE p.user_id = ? AND p.played_at > ? GROUP BY a.id
+                   ORDER BY COUNT(*) DESC, MAX(p.played_at) DESC LIMIT 1""", (me_id, now - days * 86400)).fetchone()
+            if top:
+                break
+        if not top:
+            return None
+        key = (me_id, seed, f"played:{top['id']}", stamp, pstamp)
+        picked = _like_cache.get(key)
+        if picked is None:
+            artist = top["artist"] or ""
+            theirs = [t for t in tracks if t["album_id"] == top["id"]]
+            others = [t for t in tracks if t["album_id"] != top["id"]
+                      and not credits.credited(t["album_artist_name"] or t["artist"], artist)]
+            picks = _recommend(theirs, others, random.Random(f"{seed}:{top['id']}").randrange(1, 10**6), 150, why=True)
+            picked = []
+            for t in picks:
+                if t["albumId"] not in [a for a, _ in picked]:
+                    picked.append((t["albumId"], t.get("_why")))
+                if len(picked) >= 6:
+                    break
+            if len(_like_cache) > 200:
+                _like_cache.clear()
+            _like_cache[key] = picked
+        if len(picked) < PLAYED_ROW_MIN:
+            return None
+        heard = {r[0] for r in conn.execute("SELECT DISTINCT album_key FROM plays WHERE user_id = ?", (me_id,))}
+        rows = {r["id"]: r for r in conn.execute(
+            f"SELECT * FROM albums WHERE id IN ({','.join('?' * len(picked))})", [a for a, _ in picked])}
+        albums = [album_json(rows[a]) | {"why": w, "played": rows[a]["key"] in heard} for a, w in picked if a in rows]
+        fresh = next((i for i, a in enumerate(albums) if not a["played"]), 0)
+        albums.insert(0, albums.pop(fresh))  # the feature: the best pick you've never played
+        return {"key": f"played:{top['id']}", "title": f"Because you played “{top['title']}”",
+                "seed": album_json(top), "albums": albums}
 
     def _genre_albums(tracks, g: str, score: dict[int, float], seed: str) -> list[int]:
         """Album ids for "Because you like <g>": the genre's songs you like most (or, new to it,
@@ -3873,7 +3944,7 @@ def create_app(cfg: Config, start_scanner: bool = True) -> FastAPI:
     def _recommend(mine, pool, seed: int, limit: int, playlist_id: int | None = None, *,
                    fence: bool = False, recent_artists=(), energies: dict | None = None, energy_target: float | None = None,
                    boost: set | frozenset = frozenset(), taken=(), anchor=(), fair=None, followed=None,
-                   picks: bool = True) -> list[dict]:
+                   picks: bool = True, why: bool = False) -> list[dict]:
         """Score `pool` by how well each song fits `mine`: shared artists and genres (a genre most
         of the library has counts for little), artists who started near the same time, and
         tempos and keys that sit well together. `seed` shuffles near-ties (Refresh).
@@ -3891,9 +3962,12 @@ def create_app(cfg: Config, start_scanner: bool = True) -> FastAPI:
         and `_version` so it keeps them in their places.
         `picks`: the signed-in person's genre picks lean each song up or down (picks.py), except
         that Autoplay doesn't hold Less against the genres of the songs they chose; Blend, made
-        for two, leaves them out."""
+        for two, leaves them out.
+        `why`: each pick carries `_why`, the largest single part of its score among crowd,
+        sound, era, genre and played-together (None when none counts for much), for Home."""
         if not mine:
             return []
+        whys: dict[int, str | None] = {}  # `why`: the biggest part of each song's score
         fold = videos.fold
         known = releases.artist_genres(cfg.db_path)  # MusicBrainz's, per artist, besides the tags
         # Genres most artists share ("rock") say little (autoplay.Specific), and each artist has
@@ -3972,6 +4046,7 @@ def create_app(cfg: Config, start_scanner: bool = True) -> FastAPI:
                              for w in genres.words(theirs)), default=0) if word_n else 0
                 fit = genre_fit[theirs] = max(2 * shared, close) / len(mine)
             s += fit
+            g_part, e_part = fit, 0.0
             era = eras.get(autoplay.era_key(t))
             if their_eras and era is not None:
                 fit = era_fit.get(era)
@@ -3979,6 +4054,7 @@ def create_app(cfg: Config, start_scanner: bool = True) -> FastAPI:
                     d = min(abs(era - y) for y in their_eras)
                     fit = era_fit[era] = 1.2 * max(0.0, 1 - max(0, d - 5) / 15)
                 s += fit
+                e_part = fit
             if t["bpm"] and bpms:
                 fit = tempo_fit.get(t["bpm"])
                 if fit is None:  # songs share tempos, so each is worked out once
@@ -3990,9 +4066,14 @@ def create_app(cfg: Config, start_scanner: bool = True) -> FastAPI:
                 s += 1
             if t["album_id"] in album_ids:
                 s += 0.4
-            s += 3 * max(0.0, near.get(t["id"], 0.0))
-            s += CROWD_WEIGHT * max(0.0, crowd_near.get(t["id"], 0.0))
-            s += 2.5 * with_them.get(t["id"], 0.0)
+            parts = {"sound": 3 * max(0.0, near.get(t["id"], 0.0)),
+                     "crowd": CROWD_WEIGHT * max(0.0, crowd_near.get(t["id"], 0.0)),
+                     "together": 2.5 * with_them.get(t["id"], 0.0)}
+            s += parts["sound"] + parts["crowd"] + parts["together"]
+            if why:
+                parts["genre"], parts["era"] = g_part, e_part
+                top = max(parts, key=parts.get)
+                whys[t["id"]] = top if parts[top] >= WHY_MIN else None
             s -= song_down.get(t["id"], 0.0) + artist_down.get(fold(t["album_artist_name"] or t["artist"] or ""), 0.0)
             if my_picks:
                 s += genre_picks.song_lean(theirs, my_picks, start_genres)
@@ -4062,7 +4143,7 @@ def create_app(cfg: Config, start_scanner: bool = True) -> FastAPI:
                 break
             if not fence or not mark.get("_far"):
                 songs = capped(songs)
-            out += [track_json(t) | mark for t in songs[:limit - len(out)]]
+            out += [track_json(t) | mark | ({"_why": whys.get(t["id"])} if why else {}) for t in songs[:limit - len(out)]]
         return out
 
     # ---------- sharing ----------

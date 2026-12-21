@@ -77,7 +77,7 @@ def test_home_lists_its_rows_in_order(client):
     keys = [r["key"] for r in rows]
     assert keys[0] == "mixes" and "added" in keys and "following" not in keys
     added = next(r for r in rows if r["key"] == "added")
-    assert added["title"] == "Recently added" and {a["title"] for a in added["albums"]} == {"First", "Second"}
+    assert added["title"] == "New on the shelf" and {a["title"] for a in added["albums"]} == {"First", "Second"}
 
     client.put("/api/artist/follow", params={"name": "Band"})
     rows = client.get("/api/home").json()["rows"]

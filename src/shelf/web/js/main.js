@@ -1408,7 +1408,7 @@ function queueMenu(qi, at) {
 }
 
 function menuFor(target, at) {
-  const card = target.closest(".album-card[data-album]");
+  const card = target.closest(".album-card[data-album], .shelf-item[data-album]");
   if (card) { albumMenu(card, at); return true; }
   const q = target.closest(".track-row[data-queue-index]");
   if (q) { queueMenu(Number(q.dataset.queueIndex), at); return true; }
@@ -1880,7 +1880,7 @@ document.addEventListener("pointerdown", (e) => {
 
 document.addEventListener("dragstart", (e) => {
   const row = e.target.closest?.(".track-row[data-track]");
-  const album = e.target.closest?.(".album-card[data-album], .lib-item[data-album]");
+  const album = e.target.closest?.(".album-card[data-album], .shelf-item[data-album], .lib-item[data-album]");
   if (row) {
     const i = Number(row.dataset.index);
     const inPlaylist = row.dataset.entry && parseRoute().name === "playlist" && ctx.context?.canEdit;
@@ -2275,6 +2275,7 @@ async function showApp() {
   if (!sleepMounted) {
     if (!session.features) session.features = (await api.session().catch(() => ({}))).features ?? {};
     features.dj = !!session.features.dj; // the DJ is on the shelf unless an admin turns it on
+    features.crowd = !!session.features.crowd; // crowd picks on, with a list: Shelf Radio says so
     mountSleep(player, local);
     if (features.dj) djShow = mountDJ(player, local);
     sleepMounted = true;

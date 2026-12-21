@@ -20,7 +20,7 @@ import { LIBRARY_TILES, genreHref, sliceLabel, tileColor } from "./tiles.js";
 
 export const ctx = { tracks: [], context: null };
 /** What's switched on for this server (set at sign-in): the DJ is experimental. */
-export const features = { dj: false };
+export const features = { dj: false, crowd: false };
 
 export const artistHref = (name) => `#/artist/${encodeURIComponent(name)}`;
 
@@ -100,14 +100,6 @@ function rowShelf(title, albums, { href, showArtist = true, row } = {}) {
     </section>`;
 }
 
-function ago(ts) {
-  const days = Math.floor((Date.now() / 1000 - ts) / 86400);
-  if (days <= 0) return "today";
-  if (days === 1) return "yesterday";
-  if (days < 7) return `${days} days ago`;
-  return new Date(ts * 1000).toLocaleDateString(undefined, { month: "long", day: "numeric" });
-}
-
 // ---------- home ----------
 
 export async function homeView(el, player) {
@@ -121,29 +113,8 @@ export async function homeView(el, player) {
     el.innerHTML = `<div class="page"><header class="page-head"><h1 class="page-title">Home</h1></header>${emptyLibrary()}</div>`;
     return;
   }
-  const cur = player.current;
-  const last = home.recent[0];
-  let hero;
-  if (cur) {
-    const t = player.position;
-    const line = player.playing ? `Playing “${esc(cur.title)}”`
-      : t > 1 ? `Paused at ${fmtTime(t)} in “${esc(cur.title)}”` : `Up now: “${esc(cur.title)}”`;
-    hero = heroHtml({ id: cur.albumId, cover: cur.cover, title: cur.album }, cur.kind === "episode" ? `<a href="#/podcast/${cur.podcastId}">${esc(cur.album)}</a>` : artistLinks(cur.albumArtist || cur.artist, cur.albumArtists || cur.artists), line,
-      `<button class="btn btn-album" type="button" data-action="toggle"><svg><use href="#${player.playing ? "i-pause" : "i-play"}"/></svg>${player.playing ? "Pause" : "Resume"}</button>`);
-  } else if (last) {
-    hero = heroHtml(last, artistLinks(last.artist, last.artists), `Last played ${ago(last.lastPlayed)}`,
-      `<button class="btn btn-album" type="button" data-action="play-album" data-id="${last.id}"><svg><use href="#i-play"/></svg>Play</button>`);
-  } else {
-    hero = `
-      <section class="hero hero-welcome">
-        <div class="hero-stack" aria-hidden="true">${home.added.slice(0, 3).map((a) => caseHtml(a, { lazy: false, size: 320 })).join("")}</div>
-        <div class="hero-text">
-          <h2 class="hero-title">Put something on</h2>
-          <p class="hero-line">Shuffle the whole shelf, or pick an album below. This page fills in with what you play.</p>
-          <div class="album-actions"><button class="btn btn-primary" type="button" data-action="shuffle-all"><svg><use href="#i-shuffle"/></svg>Shuffle everything</button></div>
-        </div>
-      </section>`;
-  }
+  const cur = player.current?.kind === "episode" ? null : player.current;
+  const onShelf = home.shelf?.length >= 3;
   const week = home.week.plays
     ? `${plural(home.week.plays, "song")}, ${fmtListening(home.week.seconds)} of listening this week`
     : "Nothing played this week yet";
@@ -167,7 +138,9 @@ export async function homeView(el, player) {
           </div>`).join("")}</div>
       </section>`;
     if (r.kind === "plugin") return pluginSection(r, r.key);
-    const albums = r.key === "recent" && !cur ? r.albums.slice(1) : r.albums;
+    if (r.kind === "played") return playedHtml(r);
+    if (onShelf && (r.key === "recent" || r.key === "top")) return ""; // they're on the shelf
+    const albums = r.albums;
     const href = r.key === "added" ? "#/albums?sort=added" : undefined;
     return rowShelf(r.title, albums, { href, row: r.key });
   }).join("");
@@ -177,7 +150,8 @@ export async function homeView(el, player) {
       <header class="page-head">
         <div><h1 class="page-title">Home</h1><p class="page-sub not-console"><a class="home-stats" href="#/stats" title="Your listening">${week}</a></p></div>
       </header>
-      ${hero}
+      ${radioHtml(home.radio ?? [], cur, player.playing, home.added)}
+      ${onShelf ? shelfHtml(home.shelf) : ""}
       ${rows}
     </div>`;
   // Opening something from a row teaches Home to put that row higher (in a private session too: it's only your own Home).
@@ -191,20 +165,103 @@ export async function homeView(el, player) {
       player.playList([t], 0, { context: { label: t.album, href: `#/podcast/${t.podcastId}` } });
     }
   });
-  const heroEl = el.querySelector(".hero:not(.hero-welcome)");
-  if (heroEl && cur) api.album(cur.albumId).then((a) => applyAlbumColor(heroEl, a.color)).catch(() => {});
-  else if (heroEl && last) applyAlbumColor(heroEl, last.color);
+  wireRadio(el, player, home.radio ?? [], cur);
 }
 
-function heroHtml(album, artist, line, button) {
+// ---------- Home B2 (docs/superpowers/specs/2026-12-21-home-b2-design.md) ----------
+
+const WHY = { crowd: "Listeners pair them", sound: "Sounds alike", era: "Same era", genre: "Same genre", together: "Played together here" };
+
+/** Shelf Radio: a dial of the songs you played last; one press plays that song's radio. Something
+ * loaded already? The dial is tuned to it and the knob plays or pauses it (the old hero's job). */
+function radioHtml(seeds, cur, playing, added) {
+  const dial = cur && !seeds.some((t) => t.id === cur.id) ? [cur, ...seeds].slice(0, 5) : seeds;
+  const on = cur ? cur.id : dial[0]?.id;
+  const tuned = dial.find((t) => t.id === on);
+  const line = features.crowd
+    ? "Plays on from your own shelf, steered by what you play and what other listeners pair together."
+    : "Plays on from your own shelf, steered by what you play.";
+  const knob = cur
+    ? `<button class="radio-knob" type="button" data-action="toggle" aria-label="${playing ? "Pause" : "Play"}"><svg><use href="#${playing ? "i-pause" : "i-play"}"/></svg></button>`
+    : tuned ? `<button class="radio-knob" type="button" data-radio-play="${tuned.id}" aria-label="Play ${esc(tuned.title)} radio"><svg><use href="#i-play"/></svg></button>`
+    : `<button class="radio-knob" type="button" data-action="shuffle-all" aria-label="Shuffle everything"><svg><use href="#i-play"/></svg></button>`;
   return `
-    <section class="hero">
-      <a class="hero-art" href="#/album/${album.id}" aria-label="Open ${esc(album.title)}">${caseHtml(album, { size: 640, lazy: false, sizes: "(max-width: 760px) 40vw, 240px" })}</a>
-      <div class="hero-text">
-        <h2 class="hero-title"><a href="#/album/${album.id}">${esc(album.title)}</a></h2>
-        <span class="hero-artist">${artist}</span>
-        <p class="hero-line">${line}</p>
-        <div class="album-actions">${button}<a class="btn" href="#/album/${album.id}">Open album</a></div>
+    <section class="home-radio" data-row="radio" aria-label="Shelf Radio">
+      <div class="radio-top">
+        <div class="radio-text">
+          <p class="radio-kind">Shelf Radio</p>
+          <h2 class="radio-title">${tuned ? `${cur && !playing ? "Paused on" : "Tuned to"} ${esc(tuned.title)}` : "Your whole shelf"}</h2>
+          <p class="radio-line">${tuned ? line : "Plays your whole shelf, one song leading to the next."}${tuned ? " Turn the dial to start somewhere else." : ""}</p>
+        </div>
+        ${knob}
+      </div>
+      ${dial.length ? `<div class="radio-dial" role="group" aria-label="Start from">
+        ${dial.map((t) => `<button type="button" class="dial-song${t.id === on ? " on" : ""}" data-radio-play="${t.id}"${t.id === on ? ' aria-current="true"' : ""} title="${esc(t.title)} by ${esc(t.artist)}">${esc(t.title)}</button>`).join("")}
+      </div>` : ""}
+    </section>`;
+}
+
+function wireRadio(el, player, seeds, cur) {
+  el.querySelectorAll("[data-radio-play]").forEach((b) => b.addEventListener("click", async () => {
+    const id = Number(b.dataset.radioPlay);
+    if (cur && id === cur.id) { player.toggle(); return; }
+    el.querySelectorAll(".dial-song").forEach((d) => { d.classList.toggle("on", d === b); d.toggleAttribute("aria-current", d === b); });
+    const m = await api.radio("track", id).catch((e) => { toast(e.message); return null; });
+    if (m) player.playList(m.tracks, 0, { context: { label: m.name, href: `#/radio/track/${id}` } });
+  }));
+}
+
+/** Readable text on an album's colour: white, or near-black on a light one. */
+function inkOn(color) {
+  if (!/^#[0-9a-f]{6}$/i.test(color ?? "")) return "#fff";
+  const n = parseInt(color.slice(1), 16);
+  const lin = (c) => { c /= 255; return c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4; };
+  const L = 0.2126 * lin((n >> 16) & 255) + 0.7152 * lin((n >> 8) & 255) + 0.0722 * lin(n & 255);
+  return L > 0.36 ? "#14161b" : "#fff";
+}
+
+/** On your shelf: the first two face out, the rest as spines standing on a plank. */
+function shelfHtml(albums) {
+  const item = (a) => `data-album="${a.id}" data-artist="${esc(a.artist)}" data-artists="${esc(JSON.stringify(a.artists ?? [a.artist]))}" data-title="${esc(a.title)}"`;
+  return `
+    <section class="row-section home-shelf" data-row="shelf">
+      <div class="row-head"><h2 class="section-title">On your shelf</h2></div>
+      <p class="row-sub">What you keep coming back to</p>
+      <div class="shelf-stand">
+        ${albums.map((a) => a.face
+          ? `<a class="shelf-item shelf-face" href="#/album/${a.id}" ${item(a)} aria-label="${esc(a.title)} by ${esc(a.artist)}">${caseHtml(a, { size: 320 })}</a>`
+          : `<a class="shelf-item shelf-spine" href="#/album/${a.id}" ${item(a)} style="--spine:${/^#[0-9a-f]{6}$/i.test(a.color ?? "") ? a.color : fallbackColor(a.title)};--spine-ink:${inkOn(a.color)};--spine-h:${172 + (a.id * 37) % 30}px" aria-label="${esc(a.title)} by ${esc(a.artist)}"><span>${esc(a.title)}</span></a>`).join("")}
+      </div>
+      <div class="shelf-plank" aria-hidden="true"></div>
+    </section>`;
+}
+
+/** Because you played …: the best pick you've never played, big, then the rest with their reasons. */
+function playedHtml(r) {
+  const [f, ...rest] = r.albums;
+  if (!f) return "";
+  const item = (a) => `data-album="${a.id}" data-artist="${esc(a.artist)}" data-artists="${esc(JSON.stringify(a.artists ?? [a.artist]))}" data-title="${esc(a.title)}"`;
+  return `
+    <section class="row-section home-played" data-row="${esc(r.key)}">
+      <div class="row-head"><h2 class="section-title">${esc(r.title)}</h2></div>
+      <div class="played-grid">
+        <div class="played-feature shelf-item" ${item(f)}>
+          <a class="played-art" href="#/album/${f.id}" aria-label="${esc(f.title)} by ${esc(f.artist)}">${caseHtml(f, { size: 320 })}</a>
+          <div class="played-text">
+            <p class="played-kind">${f.why === "crowd" ? "Listeners’ first pick" : "Top pick"}</p>
+            <h3 class="played-title"><a href="#/album/${f.id}">${esc(f.title)}</a></h3>
+            <p class="played-sub">${artistLinks(f.artist, f.artists)} · ${f.played ? "you’ve played it before" : "on your shelf, never played"}</p>
+            <button class="btn btn-primary" type="button" data-action="play-album" data-id="${f.id}"><svg><use href="#i-play"/></svg>Play</button>
+          </div>
+        </div>
+        <ol class="played-list">
+          ${rest.slice(0, 5).map((a) => `
+            <li class="played-row shelf-item" ${item(a)}>
+              <a class="played-thumb" href="#/album/${a.id}" aria-label="${esc(a.title)} by ${esc(a.artist)}">${caseHtml(a, { size: 120 })}</a>
+              <div class="played-names"><a href="#/album/${a.id}">${esc(a.title)}</a><span>${esc(a.artist)}</span></div>
+              ${WHY[a.why] ? `<span class="played-why">${WHY[a.why]}</span>` : ""}
+            </li>`).join("")}
+        </ol>
       </div>
     </section>`;
 }

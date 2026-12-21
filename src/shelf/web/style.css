@@ -1105,6 +1105,99 @@ input[type="range"]:hover::-moz-range-thumb, input[type="range"]:focus-visible::
 .hero-stack .case:nth-child(1) { transform: translate(-6%, 4%) rotate(-7deg); }
 .hero-stack .case:nth-child(2) { transform: translate(5%, -2%) rotate(4deg); }
 
+/* ---------- Home B2: Shelf Radio, On your shelf, Because you played ---------- */
+.home-radio {
+  margin-top: 22px; padding: 26px 30px 18px; border-radius: 14px;
+  background: var(--sleeve); box-shadow: inset 0 0 0 1px var(--rule);
+}
+.radio-top { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 20px 28px; }
+.radio-text { flex: 1 1 340px; min-width: 0; }
+.radio-kind { margin: 0 0 6px; font-size: 13px; font-weight: 800; letter-spacing: .1em; text-transform: uppercase; color: var(--ink-2); }
+.radio-title {
+  margin: 0 0 8px; font-size: clamp(24px, 3vw, 36px); font-weight: 900; font-stretch: 115%;
+  letter-spacing: -.02em; line-height: 1.05; overflow-wrap: anywhere;
+}
+.radio-line { margin: 0; color: var(--ink-2); max-width: 58ch; line-height: 1.4; }
+.radio-knob {
+  flex: 0 0 auto; width: 88px; height: 88px; border-radius: 50%;
+  border: 6px solid var(--rule); background: var(--cobalt); color: var(--cobalt-ink);
+  display: grid; place-items: center; box-shadow: var(--shadow); cursor: pointer;
+}
+.radio-knob svg { width: 34px; height: 34px; fill: currentColor; }
+.radio-knob:hover { filter: brightness(1.08); }
+.radio-dial {
+  position: relative; margin-top: 22px; padding: 46px 12px 6px; border-radius: 8px;
+  background-color: var(--tray);
+  /* the tuning scale: a tall tick every fifth */
+  background-image:
+    repeating-linear-gradient(90deg, var(--rule) 0 2px, transparent 2px 100px),
+    repeating-linear-gradient(90deg, color-mix(in srgb, var(--rule) 70%, transparent) 0 2px, transparent 2px 20px);
+  background-size: 100% 30px, 100% 16px; background-position: 12px 10px, 12px 10px; background-repeat: no-repeat;
+  display: flex; justify-content: space-between; gap: 8px; overflow-x: auto; scrollbar-width: none;
+}
+.dial-song {
+  position: relative; flex: 0 1 auto; min-width: 0; max-width: 24ch;
+  font: inherit; font-size: 14px; font-weight: 700; color: var(--ink-2);
+  background: none; border: 0; padding: 10px 8px; border-radius: 6px; cursor: pointer;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.dial-song:hover { color: var(--ink); background: var(--hover); }
+.dial-song.on { color: var(--ink); }
+.dial-song.on::before {  /* the needle */
+  content: ""; position: absolute; left: 50%; bottom: 100%; width: 3px; height: 40px; margin-left: -1.5px;
+  border-radius: 2px; background: var(--cobalt);
+}
+.dial-song:focus-visible { outline: 2px solid var(--cobalt); outline-offset: -2px; }
+
+.row-sub { margin: -8px 0 14px; color: var(--ink-2); font-size: 14px; }
+.shelf-stand {
+  display: flex; align-items: flex-end; gap: 4px; padding: 8px 14px 0; overflow-x: auto; scrollbar-width: thin;
+}
+.shelf-face { flex: 0 0 180px; width: 180px; margin: 0 10px; }
+.shelf-face .case { box-shadow: 0 8px 16px -8px rgba(0, 0, 0, .7); }
+.shelf-spine {
+  flex: 0 0 42px; height: var(--spine-h, 186px); border-radius: 2px;
+  background: var(--spine); color: var(--spine-ink, #fff);
+  box-shadow: inset -3px 0 0 rgba(0, 0, 0, .18), inset 2px 0 0 rgba(255, 255, 255, .08);
+  writing-mode: vertical-rl; display: flex; align-items: center; justify-content: flex-start;
+  padding: 12px 0; box-sizing: border-box; overflow: hidden;
+  transition: transform .15s ease;
+}
+.shelf-spine span { font-weight: 800; font-size: 13px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-height: 100%; }
+.shelf-spine:hover, .shelf-spine:focus-visible { transform: translateY(-8px); }
+.shelf-spine:focus-visible, .shelf-face:focus-visible { outline: 2px solid var(--cobalt); outline-offset: 2px; }
+.shelf-plank { height: 12px; border-radius: 2px; background: var(--rule); box-shadow: 0 8px 14px -8px rgba(0, 0, 0, .6); }
+
+.played-grid { display: flex; flex-wrap: wrap; gap: 24px; }
+.played-feature {
+  flex: 1 1 340px; min-width: 0; display: flex; gap: 20px; align-items: center;
+  padding: 18px; border-radius: 10px; background: var(--sleeve); box-shadow: inset 0 0 0 1px var(--rule);
+}
+.played-art { flex: 0 0 168px; width: 168px; }
+.played-text { min-width: 0; }
+.played-kind { margin: 0 0 4px; font-size: 13px; font-weight: 750; color: var(--cobalt); }
+.played-title { margin: 0 0 6px; font-size: 24px; font-weight: 850; line-height: 1.1; overflow-wrap: anywhere; }
+.played-title a:hover { text-decoration: underline; }
+.played-sub { margin: 0 0 14px; color: var(--ink-2); font-size: 14px; }
+.played-list { flex: 1 1 300px; min-width: 0; list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 2px; }
+.played-row { display: flex; align-items: center; gap: 14px; padding: 6px; border-radius: 6px; }
+.played-row:hover { background: var(--hover); }
+.played-thumb { flex: 0 0 48px; width: 48px; }
+.played-names { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.played-names a { font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.played-names a:hover { text-decoration: underline; }
+.played-names span { color: var(--ink-2); font-size: 13px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.played-why { flex: 0 0 auto; color: var(--ink-2); font-size: 12px; white-space: nowrap; }
+@media (max-width: 760px) {
+  .home-radio { padding: 20px 18px 14px; }
+  .radio-knob { width: 72px; height: 72px; }
+  .radio-dial .dial-song:nth-child(n + 4) { display: none; }
+  .shelf-face { flex-basis: 140px; width: 140px; margin: 0 6px; }
+  .played-feature { flex-direction: column; align-items: flex-start; }
+  .played-why { display: none; }
+}
+@media (prefers-reduced-motion: reduce) { .shelf-spine { transition: none; } }
+
 .row-section { margin-top: 34px; }
 .row-head { display: flex; align-items: baseline; justify-content: space-between; gap: 16px; }
 .row-head .section-title { margin: 0 0 14px; }
