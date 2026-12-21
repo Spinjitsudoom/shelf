@@ -48,3 +48,62 @@ def test_missing_or_broken_file_is_none(tmp_path):
     crowd.write(short, np.array([1, 2], dtype=np.int64), np.array([[1], [2]], dtype=np.int8), source="test")
     short.write_bytes(short.read_bytes()[:-3])
     assert crowd.open_file(short) is None
+
+
+def _library_file(data_dir, songs, extra=3, dims=4):
+    """A crowd file with `songs` ({(artist, title): vector}) plus a few songs nobody has."""
+    (data_dir / "crowd").mkdir(parents=True, exist_ok=True)
+    hashes, vecs = [], []
+    for (artist, title), v in songs.items():
+        hashes.append(crowd.key_hash({"title": title, "artist": artist}))
+        vecs.append(v)
+    for n in range(extra):
+        hashes.append(1000 + n)
+        vecs.append([1] * dims)
+    p = data_dir / "crowd" / "crowd-20261220.bin"
+    crowd.write(p, np.array(hashes, dtype=np.int64), np.array(vecs, dtype=np.int8), source="test")
+    return p
+
+
+def _ids(data_dir):
+    import sqlite3
+    with sqlite3.connect(data_dir / "library.db") as c:
+        return dict(c.execute("SELECT title, id FROM tracks"))
+
+
+def test_library_vectors_keep_only_library_songs(client, tmp_path):
+    data = tmp_path / "data"
+    _library_file(data, {("Band", "Opening"): [100, 0, 0, 0], ("Band", "Closer"): [0, 50, 50, 0]})
+    vecs = crowd.library_vectors(data / "library.db", data)
+    ids = _ids(data)
+    assert set(vecs) == {ids["Opening"], ids["Closer"]}
+    for v in vecs.values():
+        assert abs(float(np.linalg.norm(v)) - 1) < 1e-5
+
+
+def test_no_file_no_vectors(client, tmp_path):
+    assert crowd.library_vectors(tmp_path / "data" / "library.db", tmp_path / "data") == {}
+    assert crowd.current(tmp_path / "data") is None
+
+
+def test_songs_without_a_key_get_nothing():
+    assert crowd.key_hash({"title": "Intro", "artist": "Band"}) is None
+    assert crowd.key_hash({"title": "Closer", "artist": ""}) is None
+    assert crowd.key_hash({"title": "Closer", "artist": None}) is None
+
+
+def test_nearest_prefers_the_close_song():
+    def unit(*v):
+        a = np.array(v, dtype=np.float32)
+        return a / np.linalg.norm(a)
+    vecs = {1: unit(1, 0, 0), 2: unit(0.9, 0.1, 0), 3: unit(0, 0, 1), 4: unit(0, 1, 0)}
+    near = crowd.nearest(vecs, [1], [2, 3, 5])
+    assert near[2] > near[3]
+    assert 5 not in near
+    assert crowd.nearest(vecs, [9], [2]) == {}
+
+
+def test_known_counts(client, tmp_path):
+    data = tmp_path / "data"
+    _library_file(data, {("Band", "Opening"): [1, 0, 0, 0]})
+    assert crowd.known(data / "library.db", data) == (1, 4)
