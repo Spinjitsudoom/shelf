@@ -42,6 +42,9 @@ data class Album(
     val color: String? = null, val cover: String? = null,
     val plays: Int = 0, // in stats: how often it was played
     val kind: String? = null, // on an artist page: "album", "ep", "single" or "compilation"
+    val face: Boolean = false, // Home's "On your shelf": stands face out (else as a spine)
+    val why: String? = null,   // Home's "Because you played": crowd, sound, era, genre or together
+    val played: Boolean = true, // Home's "Because you played": you've played it before
 )
 
 @Serializable
@@ -140,7 +143,10 @@ data class MixDetail(
 )
 
 @Serializable data class Home(val recent: List<Album> = emptyList(), val added: List<Album> = emptyList(), val rediscover: List<Album> = emptyList(),
-                              val rows: List<HomeRow> = emptyList())
+                              val rows: List<HomeRow> = emptyList(),
+                              val radio: List<Track> = emptyList(),  // Shelf Radio's dial: the songs you played last
+                              val shelf: List<Album> = emptyList(),  // On your shelf
+                              val crowd: Boolean = false)  // crowd picks are on (Shelf Radio says so)
 
 /** One row of Home, in the order the server put them (taste and use). "mixes" and "releases" carry no albums.
  * A plugin's row (kind "plugin") holds one of songs, albums, artists, playlists or cards. */
@@ -148,7 +154,8 @@ data class MixDetail(
                                  val artist: String? = null, val episodes: List<Episode> = emptyList(),
                                  val plugin: String? = null, val subtitle: String? = null, val songs: List<Track> = emptyList(),
                                  val artists: List<ArtistSummary> = emptyList(), val playlists: List<PlaylistSummary> = emptyList(),
-                                 val cards: List<PluginCard> = emptyList())
+                                 val cards: List<PluginCard> = emptyList(),
+                                 val seed: Album? = null)  // "Because you played": the album it's from
 
 /** A plugin's free-form card: where tapping it goes is its link ({"album": 3}, {"artist": "…"}, {"playlist": 5},
  * {"song": 7} with the song itself, {"page": "…"} or {"route": "/…"}). */

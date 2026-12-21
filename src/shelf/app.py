@@ -2941,6 +2941,7 @@ def create_app(cfg: Config, start_scanner: bool = True) -> FastAPI:
             "rediscover": [album_json(r) for r in rediscover],
             "week": {"plays": listened["n"], "seconds": round(listened["secs"])},
             "radio": dial,
+            "crowd": _crowd_on() and crowd.current(cfg.data_dir) is not None,  # Shelf Radio's line says so
         }
         on_shelf = [album_json(r) for r in shelf]
         on_shelf += [a for a in out["recent"] if a["id"] not in {x["id"] for x in on_shelf}]

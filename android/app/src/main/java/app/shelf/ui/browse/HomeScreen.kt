@@ -52,7 +52,8 @@ fun HomeScreen(source: LibrarySource, username: String?, onAlbum: (Int) -> Unit,
                onSettings: () -> Unit = {}, onPeople: (() -> Unit)? = null, onStats: (() -> Unit)? = null,
                onRowUsed: ((String) -> Unit)? = null, onPlayEpisode: ((app.shelf.data.Episode) -> Unit)? = null,
                onPodcast: ((Int) -> Unit)? = null, onRequest: (() -> Unit)? = null,
-               pluginRow: (@Composable (HomeRow, () -> Unit) -> Unit)? = null) {
+               pluginRow: (@Composable (HomeRow, () -> Unit) -> Unit)? = null,
+               onRadio: ((app.shelf.data.Track) -> Unit)? = null) {
     val (state, retry) = rememberLoad("home") {
         coroutineScope { val h = async { source.home() }; val m = async { source.mixes() }; HomeData(h.await(), m.await()) }
     }
@@ -81,7 +82,12 @@ fun HomeScreen(source: LibrarySource, username: String?, onAlbum: (Int) -> Unit,
                     Text("Request music", color = Theme.colors.ink)
                 }
             }
-            d.home.recent.firstOrNull()?.let { a ->
+            // Home B2: Shelf Radio in place of "Jump back in" (offline, or an older server, keeps that).
+            val radio = d.home.radio.isNotEmpty() && onRadio != null
+            if (radio) item(key = "radio") { ShelfRadio(d.home.radio, d.home.crowd) { t -> onRowUsed?.invoke("radio"); onRadio!!(t) } }
+            val onShelf = d.home.shelf.size >= 3
+            if (onShelf) item(key = "shelf") { ShelfStand(source, d.home.shelf) { onRowUsed?.invoke("shelf"); onAlbum(it) } }
+            if (!radio) d.home.recent.firstOrNull()?.let { a ->
                 item {
                     SectionTitle("Jump back in")
                     Surface(onClick = { onAlbum(a.id) }, color = Theme.colors.sleeve, shape = RoundedCornerShape(12.dp),
@@ -100,7 +106,7 @@ fun HomeScreen(source: LibrarySource, username: String?, onAlbum: (Int) -> Unit,
             // The rows in the order the server picked from your taste and use; offline (or an
             // older server) there's no order, so the usual few.
             val rows = d.home.rows.ifEmpty {
-                listOf(HomeRow("mixes"), HomeRow("added", title = "Recently added", albums = d.home.added),
+                listOf(HomeRow("mixes"), HomeRow("added", title = "New on the shelf", albums = d.home.added),
                     HomeRow("rediscover", title = "Rediscover", albums = d.home.rediscover))
             }
             rows.forEach { row ->
@@ -131,8 +137,13 @@ fun HomeScreen(source: LibrarySource, username: String?, onAlbum: (Int) -> Unit,
                     }
                     return@forEach
                 }
+                if (row.kind == "played") {  // Because you played …
+                    item(key = row.key) { PlayedRow(source, row, onAlbum, onPlayAlbum, used) }
+                    return@forEach
+                }
+                if (onShelf && (row.key == "recent" || row.key == "top")) return@forEach  // they're on the shelf
                 // "Jump back in" already shows the latest of Recently played.
-                val albums = if (row.key == "recent") row.albums.drop(1) else row.albums
+                val albums = if (row.key == "recent" && !radio) row.albums.drop(1) else row.albums
                 if (albums.isNotEmpty() && row.title != null) item(key = row.key) {
                     SectionTitle(row.title)
                     Shelf(albums) { a ->

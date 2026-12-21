@@ -444,7 +444,13 @@ fun AppNav(container: AppContainer, signedOut: SignedOutHandler, player: PlayerC
                     // Your own Home's order only, so sent in a private session too.
                     onRowUsed = api?.let { a -> { row: String -> scope.launch { runCatching { a.homeUsed(row) } } } },
                     pluginRow = { row, used -> app.shelf.ui.common.PluginRow(row, source::coverUrl, pluginLinks, onUsed = used,
-                        address = { path -> api?.address(path) ?: path }) })
+                        address = { path -> api?.address(path) ?: path }) },
+                    // Shelf Radio: a song's radio, played straight away.
+                    onRadio = api?.let { a -> { t: app.shelf.data.Track -> scope.launch {
+                        runCatching { a.radio(track = t.id) }.onSuccess { m ->
+                            onPlay(m.tracks, 0, app.shelf.playback.PlayContext(m.name, "radio/track/${t.id}"))
+                        }
+                    }; Unit } })
             }
             composable(Routes.SEARCH) {
                 app.shelf.ui.search.SearchScreen(container.api!!, onPlay, openAlbum, openArtist, onShow = { nav.navigate(Routes.podcast(it)) }, say = say,
