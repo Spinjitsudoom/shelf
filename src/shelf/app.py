@@ -2954,6 +2954,7 @@ def create_app(cfg: Config, start_scanner: bool = True) -> FastAPI:
             "week": {"plays": listened["n"], "seconds": round(listened["secs"])},
             "radio": dial,
             "crowd": _crowd_on() and crowd.current(cfg.data_dir) is not None,  # Shelf Radio's line says so
+            "stations": _stations(me_id, dial),
         }
         on_shelf = [album_json(r) for r in shelf]
         on_shelf += [a for a in out["recent"] if a["id"] not in {x["id"] for x in on_shelf}]
@@ -2998,6 +2999,18 @@ def create_app(cfg: Config, start_scanner: bool = True) -> FastAPI:
         ]
         out["rows"] += plugin_seams.home_rows(plugin_host, plugin_lib, me_id)
         return out
+
+    def _stations(me_id: int, dial: list) -> dict:
+        """Shelf Radio's dial: Your station (radio from the song you played last) first, when you've
+        played something, then the genre and decade stations (browse.dial_stations)."""
+        f = _browse_facts(me_id)
+        st = _browse_remember(("stations", *f["stamp"]),
+                              lambda: browse.dial_stations(f["snap"].songs, f["genres_of"], f["score"]))
+        if not dial:
+            return {k: list(v) for k, v in st.items()}
+        artists = list(dict.fromkeys(t["artist"] for t in dial if t["artist"]))[:3]
+        you = {"key": "you", "name": "Your station", "track": dial[0]["id"], "artists": artists}
+        return {k: [you, *v] for k, v in st.items()}
 
     _like_cache: dict[tuple, list[int]] = {}
     home_lock = threading.Lock()
@@ -4678,12 +4691,16 @@ def create_app(cfg: Config, start_scanner: bool = True) -> FastAPI:
 
     @app.get("/api/radio")
     def radio(track: int | None = None, artist: str | None = Query(None, max_length=200),
+              genre: str | None = Query(None, max_length=200), decade: int | None = None,
               limit: int = Query(50, ge=5, le=200)):
-        """Song or artist radio: the seed, then songs from across the library that fit it.
-        Different each time it's started."""
+        """Song, artist, genre or decade radio: the seed, then songs from across the library that
+        fit it (a genre's or decade's from its own songs: Shelf Radio's dial). Different each time
+        it's started."""
         rng = random.Random()
         with db() as conn:
             rows = catalog.get(cfg.db_path).songs
+        if genre or decade is not None:
+            return _station_radio(genre, decade, limit, rng)
         if track is not None:
             seed = next((r for r in rows if r["id"] == track), None)
             if not seed:
@@ -4723,6 +4740,22 @@ def create_app(cfg: Config, start_scanner: bool = True) -> FastAPI:
         tracks = first + picks
         return {"key": "radio", "kind": "radio", "name": name, "description": desc, "color": "#364fc7",
                 "tracks": tracks, "covers": _covers_of(tracks, prefer), "trackCount": len(tracks)}
+
+    def _station_radio(genre: str | None, decade: int | None, limit: int, rng: random.Random) -> dict:
+        """A genre's or decade's radio: its songs you play most, and its songs that sit well beside them."""
+        genre, decade = _slice_of(genre, decade)
+        f = _browse_facts(uid())
+        pool = browse.slice_songs(f["snap"].songs, f["genres_of"], genre, decade)
+        if not pool:
+            raise HTTPException(404, "No music in that station")
+        seeds = [t for t in pool if f["score"].get(t["id"], 0) > 0] or rng.sample(pool, min(30, len(pool)))
+        tracks = _recommend(seeds, pool, rng.randrange(1, 10**6), limit)
+        rng.shuffle(tracks)
+        t, words_ = _slice_words(f, genre, decade)
+        if decade and not genre:
+            t = browse.decade_name(decade, short=True)  # as the dial names it: "80s Radio"
+        return {"key": "radio", "kind": "radio", "name": f"{t} Radio", "description": f"Songs from your shelf’s {words_}",
+                "color": "#364fc7", "tracks": tracks, "covers": _covers_of(tracks), "trackCount": len(tracks)}
 
     @app.patch("/api/playlists/{pid}")
     def edit_playlist(pid: int, body: PlaylistBody):

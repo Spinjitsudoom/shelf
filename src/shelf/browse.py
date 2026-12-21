@@ -159,6 +159,29 @@ def decade_tiles(tracks, score: dict[int, float]) -> list[dict]:
     return out
 
 
+# Shelf Radio's dial (Home): the broad genres in an order around the sound, so stations next to
+# each other sound alike.
+DIAL_GENRES = ["Ambient", "Classical", "Soundtrack", "Jazz", "Blues", "Soul", "Gospel", "R&B", "Funk", "Hip Hop",
+               "Dance", "Electronic", "Pop", "Latin", "Reggae", "World", "Folk", "Country", "Indie", "Rock", "Punk", "Metal"]
+
+
+def dial_stations(tracks, genres_of: GenresOf, score: dict[int, float]) -> dict:
+    """Shelf Radio's stations: the genres and decades Browse has tiles for, genres in DIAL_GENRES's
+    order and decades oldest first, each with its three artists you play most."""
+    order = {norm(g): i for i, g in enumerate(DIAL_GENRES)}
+    gs = sorted(genre_tiles(tracks, genres_of, score), key=lambda t: order.get(t["genre"], len(order)))
+    out = {"genres": [], "decades": []}
+    for t in gs:
+        songs = slice_songs(tracks, genres_of, t["genre"], None)
+        out["genres"].append({"key": f"genre:{t['genre']}", "name": t["name"], "genre": t["genre"],
+                              "artists": top_artists(songs, score, 3)})
+    for t in decade_tiles(tracks, score):
+        songs = slice_songs(tracks, genres_of, None, t["decade"])
+        out["decades"].append({"key": f"decade:{t['decade']}", "name": decade_name(t["decade"], short=True),
+                               "decade": t["decade"], "artists": top_artists(songs, score, 3)})
+    return out
+
+
 def top_artists(songs, score: dict[int, float], n: int = ROW) -> list[str]:
     ids, sizes = defaultdict(list), Counter()
     for t in songs:
