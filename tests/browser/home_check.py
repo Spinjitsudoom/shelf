@@ -5,10 +5,12 @@ Run: uv run pytest tests/browser/home_check.py. Set SHELF_SHOTS=<folder> to keep
 
 from __future__ import annotations
 
+import asyncio
 import base64
 import os
 import shutil
 import tempfile
+import threading
 import time
 from pathlib import Path
 
@@ -24,6 +26,16 @@ ARTISTS = ["Iron", "Steel", "Lead", "Copper", "Tin", "Zinc", "Nickel"]
 
 
 class HomeServer(Server):
+    def wrap(self, app):
+        # Mixes that take a while to make, as on a big library: /api/mixes answers 3 s late.
+        self.slow_mixes = threading.Event()
+
+        async def slow(scope, receive, send):
+            if scope["type"] == "http" and scope["path"] == "/api/mixes" and self.slow_mixes.is_set():
+                await asyncio.sleep(3)
+            await app(scope, receive, send)
+        return slow
+
     def prepare(self):
         music = self.cfg.music_dirs[0]
         base = music / "Band" / "2001 - First" / "01 Opening.mp3"
@@ -116,4 +128,20 @@ def test_phone_width_shows_three_dial_songs(shelf):
     shown = b.eval("[...document.querySelectorAll('.dial-song')].filter((d) => getComputedStyle(d).display !== 'none').length")
     assert shown == 3
     shot(b, "home-phone.png")
+    assert b.eval("window.__errors") == []
+
+
+def test_home_shows_before_the_mixes_are_made(shelf):
+    # On the owner's server the mixes took 37 s to make, and Home waited for them.
+    server, b = shelf
+    size(b, 1280, 900)
+    server.slow_mixes.set()
+    try:
+        go(b, server, "#/")
+        b.wait("Home", lambda: b.eval("!!document.querySelector('.home-radio')"), seconds=2.5)
+        assert b.eval("!!document.querySelector('[data-made] .mix-waiting')")
+        b.wait("the mixes", lambda: b.eval("!document.querySelector('.mix-waiting')"
+                                           " && document.querySelectorAll('[data-made] .mix-card').length > 0"), seconds=10)
+    finally:
+        server.slow_mixes.clear()
     assert b.eval("window.__errors") == []

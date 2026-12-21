@@ -1,6 +1,14 @@
 package app.shelf.ui.browse
 
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -17,8 +25,13 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import app.shelf.data.Home
@@ -27,6 +40,7 @@ import app.shelf.data.LibrarySource
 import app.shelf.data.MixSummary
 import app.shelf.ui.SignedOutHandler
 import app.shelf.ui.common.CoverCard
+import app.shelf.ui.common.Load
 import app.shelf.ui.common.LoadContent
 import app.shelf.ui.common.SectionTitle
 import app.shelf.ui.common.Shelf
@@ -34,12 +48,11 @@ import app.shelf.ui.common.rememberLoad
 import app.shelf.ui.covers.CaseCover
 import app.shelf.ui.covers.TapeCover
 import app.shelf.ui.covers.albumColor
-import kotlinx.coroutines.async
-import kotlinx.coroutines.coroutineScope
 import java.time.LocalTime
 import app.shelf.ui.theme.Shelf as Theme
 
-private data class HomeData(val home: Home, val mixes: List<MixSummary>)
+/** `mixes`: null while they are still being made (Home doesn't wait for them). */
+private data class HomeData(val home: Home, val mixes: List<MixSummary>?)
 
 private fun greeting(name: String?): String {
     val h = LocalTime.now().hour
@@ -54,10 +67,12 @@ fun HomeScreen(source: LibrarySource, username: String?, onAlbum: (Int) -> Unit,
                onPodcast: ((Int) -> Unit)? = null, onRequest: (() -> Unit)? = null,
                pluginRow: (@Composable (HomeRow, () -> Unit) -> Unit)? = null,
                onRadio: ((app.shelf.data.Track) -> Unit)? = null) {
-    val (state, retry) = rememberLoad("home") {
-        coroutineScope { val h = async { source.home() }; val m = async { source.mixes() }; HomeData(h.await(), m.await()) }
-    }
-    LoadContent(state, retry, signedOut) { d ->
+    // Home and the mixes load side by side: Home draws as soon as it's here, and "Made for you"
+    // fills in when the mixes are (making them took 37 s on the owner's server).
+    val (state, retry) = rememberLoad("home") { source.home() }
+    val (made, retryMade) = rememberLoad("home-mixes") { source.mixes() }
+    LoadContent(state, { retry(); retryMade() }, signedOut) { h ->
+        val d = HomeData(h, when (made) { is Load.Ready -> made.value; is Load.Failed -> emptyList(); Load.Loading -> null })
         LazyColumn(Modifier.fillMaxSize()) {
             item {
                 Row(Modifier.statusBarsPadding().padding(start = 16.dp, end = 4.dp, top = 18.dp, bottom = 6.dp), verticalAlignment = Alignment.Top) {
@@ -112,9 +127,11 @@ fun HomeScreen(source: LibrarySource, username: String?, onAlbum: (Int) -> Unit,
             rows.forEach { row ->
                 val used = { onRowUsed?.invoke(row.key); Unit }
                 if (row.key == "mixes") {
-                    if (d.mixes.isNotEmpty()) item(key = row.key) {
+                    val mixes = d.mixes
+                    if (mixes == null || mixes.isNotEmpty()) item(key = row.key) {
                         SectionTitle("Made for you")
-                        Shelf(d.mixes) { m ->
+                        if (mixes == null) MixesWaiting()
+                        else Shelf(mixes) { m ->
                             CoverCard(m.name, m.description, onClick = { used(); onMix(m.key) }) {
                                 TapeCover(m.name, albumColor(m.color, m.name), m.covers.mapNotNull { source.coverUrl(it.albumId, it.cover, 160) })
                             }
@@ -154,6 +171,19 @@ fun HomeScreen(source: LibrarySource, username: String?, onAlbum: (Int) -> Unit,
                 }
             }
             item { Spacer(Modifier.height(24.dp)) }
+        }
+    }
+}
+
+/** "Made for you" while the mixes are still being made: three blank tapes, gently pulsing. */
+@Composable
+private fun MixesWaiting() {
+    val pulse by rememberInfiniteTransition(label = "mixes")
+        .animateFloat(1f, 0.45f, infiniteRepeatable(tween(800), RepeatMode.Reverse), label = "pulse")
+    Row(Modifier.padding(horizontal = 16.dp).semantics { contentDescription = "Making your mixes" },
+        horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+        repeat(3) {
+            Box(Modifier.size(148.dp).alpha(pulse).clip(RoundedCornerShape(8.dp)).background(Theme.colors.sleeve))
         }
     }
 }

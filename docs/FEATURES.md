@@ -746,4 +746,12 @@ one lock per thumbnail, unique temp names): the server's log had 1,090 "WinError
   background by `_warm_mixes`) and first Home of the day (1.4 s). Peak memory ~500 MB (was ~890): whole-library
   queries use `db.TRACK_COLUMNS` (every column but `fp`, the 2 KB duplicate fingerprint; tests/test_scale.py
   keeps it in step with the table). The "sounds like" matrix is kept once (`sound.library_vectors`).
+- **Home doesn't wait (2026-12-21, 2.1.7):** on the owner's 65,811-song server, Home and mixes took 37 s
+  together when remade from nothing. Now mixes out of date only because of the day or the library are
+  served as they were while new ones are made behind them (`_made_for_you`; the person's own likes,
+  turned-down songs and genre picks still remake them before answering); `_warm_mixes` also wakes after
+  every scan and measuring run (`Scanner.after_scan`, `after_measuring`) and warms Home too; mixes move
+  every tenth of the library measured (`mixes.measured_stamp`, was every 500 songs) and every ~2% of the
+  library (`mixes.library_stamp`, which used to be about 50 for any library over 2,500 songs). Web and
+  Android draw Home first and fill "Made for you" in when the mixes come (three pulsing blank tapes meanwhile).
   Generator and benchmark scripts were throwaway (scratchpad), not in the repo. 1.0.0 (2026-11-12) shipped Your Episodes, episode downloads, Request music on Home, tabs going back to their first page and a Back button that never goes missing.

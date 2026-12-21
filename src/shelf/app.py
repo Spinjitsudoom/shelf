@@ -87,6 +87,7 @@ class ScanManager:
         self.state = {"running": False, "measuring": False, "processed": 0, "last": None, "error": None}
         self.on_scanned = None  # (result, started): after a scan that changed something (webhooks)
         self.after_scan = None  # after every scan (MusicBrainz's pass over missing details)
+        self.after_measuring = None  # after the measuring that follows a scan (mixes made ahead)
 
     def start(self) -> None:
         threading.Thread(target=self._loop, name="shelf-scanner", daemon=True).start()
@@ -176,6 +177,11 @@ class ScanManager:
                 # How each song sounds, for "sounds like" in recommendations, radio and mixes.
                 if not turn.is_set():
                     sound.analyze_pending(self.cfg.db_path, stop=turn)
+            if self.after_measuring:
+                try:
+                    self.after_measuring()
+                except Exception:
+                    log.exception("After-measuring work failed")
         except Exception as e:  # keep the scanner thread alive
             log.exception("Scan failed")
             self.state["error"] = str(e)
@@ -1139,7 +1145,13 @@ def create_app(cfg: Config, start_scanner: bool = True) -> FastAPI:
     tag_job = app.state.tag_job = tagedit.TagJob(cfg, scanner.hold)
     # Missing details filled from MusicBrainz after scans (mbfill.py), when online lookups are on.
     mb_filler = app.state.mb_filler = mbfill.Filler(cfg, tag_job)
-    scanner.after_scan = lambda: cfg.artist_info and mb_filler.start()
+
+    def _after_scan():
+        warm_wake.set()  # mixes and Home, made again before anyone opens them
+        if cfg.artist_info:
+            mb_filler.start()
+    scanner.after_scan = _after_scan
+    scanner.after_measuring = lambda: warm_wake.set()  # new sounds can change mixes too
     _TAG_KEYS = {"album": "album", "albumArtist": "album_artist", "year": "year", "genre": "genre", "title": "title",
                  "artist": "artist", "trackNo": "track_no", "discNo": "disc_no"}
 
@@ -4327,13 +4339,17 @@ def create_app(cfg: Config, start_scanner: bool = True) -> FastAPI:
     mix_lock = threading.Lock()
     mix_making: dict[int, threading.Lock] = {}
 
-    def _made_for_you(me_id: int) -> dict[str, dict]:
+    def _made_for_you(me_id: int, wait: bool = False) -> dict[str, dict]:
         """Every mix for this person, by key, with its songs. Made once a day (they're daily
         mixes), again sooner if the library changes by a few percent (mixes.library_stamp), or
-        your likes or what you've turned down change. Songs removed since never come back."""
+        your likes or what you've turned down change. Songs removed since never come back.
+        When only the day or the library moved on, the mixes you had are served at once and
+        new ones are made behind them (making them took 37 s on the owner's server); your own
+        likes, turned-down songs and genre picks still remake them before answering. `wait`:
+        always the up-to-date ones (the maker that runs ahead of time)."""
         now = time.time()
         snap = catalog.get(cfg.db_path)
-        count, measured = len(snap.songs), len(snap.sound_ids) // 500
+        count, measured = len(snap.songs), mixes.measured_stamp(len(snap.sound_ids), len(snap.songs))
         with db() as conn:
             mine = conn.execute("SELECT (SELECT COUNT(*) FROM likes WHERE user_id = ?), (SELECT COUNT(*) FROM feedback WHERE user_id = ? AND kind != 'skip')",
                                 (me_id, me_id)).fetchone()
@@ -4342,6 +4358,21 @@ def create_app(cfg: Config, start_scanner: bool = True) -> FastAPI:
         with mix_lock:
             got = _mix_cache.get(key)
             making = mix_making.setdefault(me_id, threading.Lock())
+            # The last ones made for the same likes, turned-down songs and picks.
+            older = None if got is not None or wait else next(
+                (v for k, v in _mix_cache.items() if k[0] == me_id and k[5:] == key[5:]), None)
+        if older is not None:
+            person = CURRENT.get()
+
+            def remake():
+                CURRENT.set(person)  # their skips and turned-down songs count
+                try:
+                    _made_for_you(me_id, wait=True)
+                except Exception:
+                    log.exception("Making mixes failed")
+            if not making.locked():  # already being made: those will do
+                threading.Thread(target=remake, name="shelf-mixes-remake", daemon=True).start()
+            got = older
         if got is None:
             # Phone, desktop and the background maker can all ask at once: one makes them, the
             # others wait for those.
@@ -4361,14 +4392,18 @@ def create_app(cfg: Config, start_scanner: bool = True) -> FastAPI:
         return {k: m | {"tracks": [t for t in m["tracks"] if t["id"] in have]} for k, m in got.items()}
 
     warm_stop = threading.Event()
+    warm_wake = app.state.warm_wake = threading.Event()  # a scan or measuring finished: go now
 
     def _warm_mixes() -> None:
-        """Makes each day's mixes ahead of time for everyone who's used Shelf this month, so
-        nobody waits for them on a big library: soon after starting, then every half hour
-        (which is nothing unless the day has turned over or something changed)."""
+        """Makes each day's mixes and Home ahead of time for everyone who's used Shelf this
+        month, so nobody waits for them on a big library: soon after starting, after every
+        scan and measuring run, and every half hour (which is nothing unless the day has turned
+        over or something changed)."""
         if warm_stop.wait(90):
             return
         while not warm_stop.is_set():
+            warm_wake.clear()
+            started = time.perf_counter()
             with db() as conn:
                 ids = [r[0] for r in conn.execute("SELECT id FROM users WHERE last_seen > ?", (time.time() - 30 * 86400,))]
             for i in ids:
@@ -4377,10 +4412,16 @@ def create_app(cfg: Config, start_scanner: bool = True) -> FastAPI:
                     continue
                 CURRENT.set(person)  # their skips and turned-down songs count, as when they open it
                 try:
-                    _made_for_you(i)
+                    _made_for_you(i, wait=True)
+                    home()  # its rows, and the crowd numbers a scan made stale
                 except Exception:
                     log.exception("Making mixes ahead of time failed")
-            warm_stop.wait(1800)
+            took = time.perf_counter() - started
+            if took > 2:
+                log.info("Made mixes and Home ahead of time for %d people in %.1fs", len(ids), took)
+            for _ in range(1800):  # half an hour, or sooner when a scan or measuring finishes
+                if warm_stop.wait(1) or warm_wake.is_set():
+                    break
 
     def _make_mixes(me_id: int, now: float) -> dict[str, dict]:
         with db() as conn:

@@ -166,3 +166,69 @@ def test_new_listener_more_picks_build_mixes():
     lean = {t["id"]: 1.5 for t in rows if t["genre"] == "Pop"}
     m = mixes.daily_mixes(rows, {}, fake_recommend, "1:2026-300", lean=lean)
     assert [x["artists"] for x in m] == [["Ranieri"]]
+
+
+def test_library_stamp_moves_every_two_percent():
+    # It used to be about 50 for any library over 2,500 songs, so it never moved.
+    assert mixes.library_stamp(200) == mixes.library_stamp(240)
+    assert mixes.library_stamp(200) != mixes.library_stamp(260)  # 50 songs in a small library
+    assert mixes.library_stamp(65811) == mixes.library_stamp(65811 + 40)
+    assert mixes.library_stamp(65811) != mixes.library_stamp(int(65811 * 1.03))
+    assert mixes.library_stamp(0) == mixes.library_stamp(10)
+
+
+def test_measured_stamp_moves_every_tenth_of_the_library():
+    # The owner's server measures ~470 songs a batch, and every 500 remade everyone's mixes.
+    assert mixes.measured_stamp(8042, 65811) == mixes.measured_stamp(8542, 65811)
+    assert mixes.measured_stamp(8042, 65811) != mixes.measured_stamp(8042 + 6600, 65811)
+    assert mixes.measured_stamp(0, 0) == 0
+
+
+def test_yesterdays_mixes_show_while_todays_are_made(client, monkeypatch):
+    import threading
+    made = _counting_mixes(monkeypatch)
+    login(client)
+    before = [m["key"] for m in client.get("/api/mixes").json()]
+    assert len(made) == 1
+    gate = threading.Event()
+    counting = mixes.daily_mixes
+
+    def slow(*a, **k):
+        gate.wait(10)
+        return counting(*a, **k)
+    monkeypatch.setattr(mixes, "daily_mixes", slow)
+    monkeypatch.setattr(mixes, "day_seed", lambda uid, now: f"{uid}:tomorrow")
+    t = time.perf_counter()
+    r = client.get("/api/mixes")
+    assert r.status_code == 200 and time.perf_counter() - t < 2  # didn't wait for the new ones
+    assert [m["key"] for m in r.json()] == before
+    gate.set()
+    for _ in range(100):
+        if made[-1:] == ["1:tomorrow"]:
+            break
+        time.sleep(0.05)
+    assert made[-1:] == ["1:tomorrow"]  # made behind it
+    time.sleep(0.2)
+    client.get("/api/mixes")
+    assert len(made) == 2  # and kept
+
+
+def test_your_own_changes_remake_mixes_before_answering(client, monkeypatch):
+    made = _counting_mixes(monkeypatch)
+    login(client)
+    client.get("/api/mixes")
+    tid = client.get("/api/tracks/random?limit=1").json()[0]["id"]
+    assert client.put(f"/api/likes/{tid}").status_code in (200, 204)
+    client.get("/api/mixes")
+    assert len(made) == 2  # a new heart: new mixes now, not next time
+
+
+def test_scans_and_measuring_wake_the_maker_that_runs_ahead(client):
+    # So mixes and Home are made before anyone opens them, not by the first person to.
+    wake = client.app.state.warm_wake
+    wake.clear()
+    scanner = client.app.state.scanner
+    calls = []
+    scanner.after_measuring = lambda: calls.append("measured")
+    scanner.run_once()
+    assert wake.is_set() and calls == ["measured"]

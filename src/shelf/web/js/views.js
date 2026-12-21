@@ -104,7 +104,11 @@ function rowShelf(title, albums, { href, showArtist = true, row } = {}) {
 
 export async function homeView(el, player) {
   const stale = drawTicket();
-  const [home, made, rel] = await Promise.all([api.home(), api.mixes().catch(() => []), api.releases().catch(() => null)]);
+  // Home doesn't wait for the mixes: when they're being made it draws without them, and
+  // "Made for you" fills in when they come (they took 37 s on the owner's server).
+  let made = null;
+  const madeP = api.mixes().catch(() => []).then((m) => (made = m));
+  const [home, rel] = await Promise.all([api.home(), api.releases().catch(() => null)]);
   if (stale()) return; // another page opened while this one loaded
   const yearAgo = new Date(Date.now() - 365 * 86400_000).toISOString().slice(0, 10);
   const fresh = (rel?.releases ?? []).filter((r) => r.date >= yearAgo);
@@ -122,7 +126,7 @@ export async function homeView(el, player) {
   const rows = (home.rows ?? []).map((r) => {
     if (r.key === "mixes") return `<section class="row-section" data-row="mixes">
         <div class="row-head"><h2 class="section-title">Made for you</h2></div>
-        <div class="row-shelf">${features.dj ? djCard() : ""}${made.map(mixCard).join("")}</div>
+        <div class="row-shelf" data-made>${features.dj ? djCard() : ""}${made ? made.map(mixCard).join("") : mixWaiting()}</div>
       </section>`;
     if (r.key === "releases") return fresh.length ? `<section class="row-section" data-row="releases">
         <div class="row-head"><h2 class="section-title">New from your artists</h2><a class="see-all" href="#/releases">See all</a></div>
@@ -166,6 +170,10 @@ export async function homeView(el, player) {
     }
   });
   wireRadio(el, player, home.radio ?? [], cur);
+  if (!made) madeP.then((m) => {
+    const shelf = el.querySelector("[data-made]");
+    if (!stale() && shelf) shelf.innerHTML = (features.dj ? djCard() : "") + m.map(mixCard).join("");
+  });
 }
 
 // ---------- Home B2 (docs/superpowers/specs/2026-12-21-home-b2-design.md) ----------
@@ -1648,6 +1656,13 @@ export function mixCover(m, { cls = "", size = 160, href = m.key ? `#/mix/${m.ke
     <span class="tape-card">${c.map(img).join("")}</span>
     <span class="tape">${TAPE_SHELL}<span class="tape-title${fit}"><span>${esc(m.name)}</span></span></span>
   </span>`;
+}
+
+// "Made for you" while the mixes are still being made: three blank tapes.
+function mixWaiting() {
+  return `<div class="mix-waiting" role="status" aria-label="Making your mixes">${`
+    <div class="album-card mix-card" aria-hidden="true"><div class="card-art"></div>
+      <div class="card-title">&nbsp;</div><div class="card-sub">&nbsp;</div></div>`.repeat(3)}</div>`;
 }
 
 function mixCard(m) {

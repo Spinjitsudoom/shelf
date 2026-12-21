@@ -13,6 +13,7 @@ back to back.
 
 from __future__ import annotations
 
+import math
 import random
 import time
 from collections import Counter, defaultdict
@@ -57,8 +58,18 @@ def _names(artists: list[str]) -> str:
 def library_stamp(count: int) -> int:
     """The library's size, coarsely: it moves once about 2% of songs (at least 50) come or go,
     so daily mixes and Home's rows aren't made again for every few songs a scan finds (the
-    owner's server found ~15 every 15 minutes, all day)."""
-    return count // max(50, count // 50)
+    owner's server found ~15 every 15 minutes, all day). Every 50 songs up to 2,500, then
+    every 2%."""
+    if count < 2500:
+        return count // 50
+    return 50 + int(math.log(count / 2500) / math.log(1.02))
+
+
+def measured_stamp(measured: int, count: int) -> int:
+    """How much of the library's sound is measured, in tenths: mixes lean on it (moods,
+    "sounds like"), but a server measuring a big backlog finishes ~500 songs every half hour,
+    and remaking everyone's mixes for each batch kept Home waiting."""
+    return measured * 10 // count if count else 0
 
 
 def daily_mixes(tracks: list, score: dict[int, float], recommend: Recommend, seed: str,

@@ -2240,6 +2240,11 @@ body.offline .toast { bottom: calc(var(--player-h) + 70px); }
 .tape-title.longer { font-size: 8.4cqw; line-height: .92; right: 17%; } /* clear of the printed "C90" */
 .tape-title.longer > span { white-space: normal; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
 .mix-card .card-sub { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; white-space: normal; }
+.mix-waiting { display: contents; }
+.mix-waiting .card-art { aspect-ratio: 1; border-radius: 8px; background: var(--hover); animation: mix-waiting 1.6s ease-in-out infinite; }
+@keyframes mix-waiting { 50% { opacity: .45; } }
+.mix-waiting .card-title, .mix-waiting .card-sub { border-radius: 4px; background: var(--hover); width: 70%; margin-top: 6px; }
+@media (prefers-reduced-motion: reduce) { .mix-waiting .card-art { animation: none; } }
 
 /* ---------- people: friend activity, blends, sharing ---------- */
 
