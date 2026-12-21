@@ -147,6 +147,23 @@ function storagePart(o) {
 }
 
 /** Library health: the report, or the button that asks for it. */
+/** Crowd picks: songs ListenBrainz's listeners play together, from a list this server downloads. */
+function crowdHtml(c) {
+  const head = `<h2 class="settings-section">Crowd picks</h2>`;
+  if (!c) return head;
+  const foot = `<p class="cd-note">Your listens count toward the next list when you connect ListenBrainz in Settings.</p>`;
+  if (!c.enabled) {
+    return `${head}<div class="setting"><div><h3>Off</h3><p>Recommendations use only this server’s own information.</p></div>
+      <div class="setting-control"><button class="btn" type="button" data-crowd-enable="1">Turn on</button></div></div>${foot}`;
+  }
+  const n = (x) => Number(x).toLocaleString();
+  const what = c.file
+    ? `It knows ${n(c.known)} of your ${n(c.songs)} songs (list from ${esc(c.file.source)}).`
+    : c.status === "failed" ? "It couldn’t download the list yet; it tries again every day." : "The list hasn’t been downloaded yet.";
+  return `${head}<div class="setting"><div><h3>On</h3><p>Songs that ListenBrainz listeners play together help pick what comes next. This server only downloads the list; nothing about your music or listening is sent. ${what}</p></div>
+    <div class="setting-control"><button class="btn" type="button" data-crowd-enable="0">Turn off</button></div></div>${foot}`;
+}
+
 function healthHtml(r) {
   const intro = "Albums without covers, gaps in track numbers, the same song twice (by name or by its sound), lossless files made from an MP3 and files Shelf can’t read. Looking changes nothing.";
   if (!r) {
@@ -395,6 +412,7 @@ function page(o, dirs, me) {
         ? "On: people here can make links to a song, album or playlist that anyone can listen to without an account. Turning it off stops every link."
         : "Let people here make links to a song, album or playlist that anyone can listen to without an account. Each link opens only what was shared, and can run out or be stopped.",
         `<button class="switch" type="button" role="switch" data-admin="shares" aria-checked="${!!o.shares}" aria-label="Share links"></button>`)}
+      <div id="crowd-slot"></div>
       <div id="dj-slot"></div>
       <div id="hooks-slot"></div>`)}
 
@@ -427,6 +445,18 @@ export async function adminView(el, session, { dialog }) {
   cdBox.className = "cd-box";
   const djBox = document.createElement("section");
   djBox.className = "dj-box";
+  // Crowd picks: loaded once and kept across redraws.
+  const crowdBox = document.createElement("section");
+  crowdBox.className = "crowd-box";
+  const drawCrowd = (c) => { crowdBox.innerHTML = crowdHtml(c); };
+  drawCrowd(null);
+  api.adminCrowd().then(drawCrowd).catch(() => { crowdBox.innerHTML = ""; });
+  crowdBox.addEventListener("click", async (e) => {
+    const b = e.target.closest("[data-crowd-enable]");
+    if (!b) return;
+    e.preventDefault();
+    try { drawCrowd(await api.editAdminCrowd({ enabled: b.dataset.crowdEnable === "1" })); } catch (err) { toast(err.message); }
+  });
   // Library health lives on across redraws too: it's only worked out when asked for.
   const healthBox = document.createElement("section");
   healthBox.className = "health-box";
@@ -473,6 +503,7 @@ export async function adminView(el, session, { dialog }) {
     const top = el.scrollTop;
     nav.body.innerHTML = html;
     el.querySelector("#cd-slot")?.replaceWith(cdBox);
+    el.querySelector("#crowd-slot")?.replaceWith(crowdBox);
     el.querySelector("#dj-slot")?.replaceWith(djBox);
     el.querySelector("#health-slot")?.replaceWith(healthBox);
     el.querySelector("#tags-slot")?.replaceWith(tagsBox);
@@ -622,6 +653,7 @@ export async function adminView(el, session, { dialog }) {
 
   drawDj(djSettings);
   if (djSettings?.builtin?.installing || djSettings?.natural?.installing) followInstall();
+  el.querySelector("#crowd-slot")?.replaceWith(crowdBox);
   el.querySelector("#dj-slot")?.replaceWith(djBox);
   const djForm = () => djBox.querySelector("form");
   const djValues = () => {

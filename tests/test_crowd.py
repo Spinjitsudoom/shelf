@@ -209,3 +209,70 @@ def test_keeps_one_previous_file(tmp_path):
         srv.publish(name)
         assert crowd.ensure(data, fetch=srv.fetch) == "updated"
     assert sorted(p.name for p in crowd.folder(data).glob("crowd-*.bin")) == ["crowd-20261220.bin", "crowd-20270120.bin"]
+
+
+import pytest  # noqa: E402
+from fastapi.testclient import TestClient  # noqa: E402
+
+from conftest import make_track  # noqa: E402
+from shelf.app import create_app  # noqa: E402
+from shelf.config import Config  # noqa: E402
+
+
+@pytest.fixture()
+def crowd_client(tmp_path):
+    """Three artists: Seed by Alpha, Close by Beta, Far by Gamma, otherwise alike."""
+    root = tmp_path / "music"
+    for title, artist in (("Seed", "Alpha"), ("Close", "Beta"), ("Far", "Gamma")):
+        make_track(root / artist / "Album" / f"01 {title}.mp3", title=title, artist=artist, album="Album", track=1)
+    data = tmp_path / "data"
+    _library_file(data, {("Alpha", "Seed"): [100, 0, 0, 0], ("Beta", "Close"): [100, 5, 0, 0],
+                         ("Gamma", "Far"): [0, 0, 100, 0]})
+    cfg = Config(music_dirs=[root], data_dir=data, password="hunter2", online_lyrics=False, music_videos=False,
+                 artist_info=False, analyze_tempo=False)
+    app = create_app(cfg, start_scanner=False)
+    app.state.scanner.run_once()
+    with TestClient(app) as c:
+        assert c.post("/api/login", json={"password": "hunter2"}).status_code == 200
+        yield c, data
+
+
+def _radio_titles(c, data):
+    seed = _ids(data)["Seed"]
+    return [t["title"] for t in c.get(f"/api/radio?track={seed}").json()["tracks"]]
+
+
+def test_crowd_lifts_the_song_listeners_pair(crowd_client):
+    c, data = crowd_client
+    for _ in range(10):  # radio shuffles near-ties; the crowd's pair is never a near-tie
+        titles = _radio_titles(c, data)
+        assert titles.index("Close") < titles.index("Far")
+
+
+def test_off_means_no_crowd_score(crowd_client, monkeypatch):
+    c, data = crowd_client
+    asked = []
+    real = crowd.library_vectors
+    monkeypatch.setattr(crowd, "library_vectors", lambda *a: asked.append(1) or real(*a))
+    _radio_titles(c, data)
+    assert asked
+    assert c.patch("/api/admin/crowd", json={"enabled": False}).json()["enabled"] is False
+    asked.clear()
+    _radio_titles(c, data)
+    assert not asked
+    assert c.patch("/api/admin/crowd", json={"enabled": True}).json()["enabled"] is True
+
+
+def test_admin_crowd_reports_known(crowd_client):
+    c, _data = crowd_client
+    r = c.get("/api/admin/crowd").json()
+    assert r["enabled"] is True
+    assert r["known"] == 3 and r["songs"] == 3
+    assert r["file"]["name"] == "crowd-20261220.bin" and r["file"]["source"] == "test"
+
+
+def test_admin_crowd_is_admin_only(crowd_client):
+    c, _data = crowd_client
+    c.post("/api/logout")
+    assert c.get("/api/admin/crowd").status_code in (401, 403)
+    assert c.patch("/api/admin/crowd", json={"enabled": False}).status_code in (401, 403)

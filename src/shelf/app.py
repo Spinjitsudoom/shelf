@@ -33,6 +33,7 @@ from .pauses import Pauses
 from .shell import Shell
 from . import shell as shell_files
 from . import tagedit
+from . import crowd
 from . import browse, mbfill, mbtags
 from . import picks as genre_picks
 from . import words as word_index
@@ -303,6 +304,9 @@ SEARCH_FETCH = 1500
 # How much lower Autoplay ranks a song with no telling genre (none known, or only common ones)
 # when the music it follows has some: it may still come, after the songs that clearly fit.
 UNKNOWN_GENRE_DOWN = 2.0
+# Crowd picks (crowd.py): how much being close among what ListenBrainz's listeners play counts,
+# a little less than sounding alike (3) and the same as this server's own listening together (2.5).
+CROWD_WEIGHT = 2.5
 TRACK_ORDER = "ORDER BY COALESCE(t.disc_no, 1), COALESCE(t.track_no, 9999), t.path"
 
 ALBUM_SORTS = {
@@ -548,6 +552,10 @@ class UserPatch(BaseModel):
     username: str | None = Field(None, max_length=64)
     password: str | None = Field(None, max_length=256)
     admin: bool | None = None
+
+
+class CrowdSettings(BaseModel):
+    enabled: bool
 
 
 class DJSettings(BaseModel):
@@ -1909,6 +1917,48 @@ def create_app(cfg: Config, start_scanner: bool = True) -> FastAPI:
                 "voice": get("voice") or dj.DEFAULT_VOICE, "speed": float(get("speed") or 1.0),
                 "geminiKey": get("key_gemini") or os.environ.get("GEMINI_API_KEY"), "say": get("say") or "",
                 "expressive": float(get("expressive") or 0.6), "cohost": get("cohost") or ""}
+
+    def _crowd_on() -> bool:
+        """Crowd picks are on unless an admin turned them off."""
+        with db() as conn:
+            return get_meta(conn, "crowd_enabled") != "0"
+
+    app.state.crowd_status = None
+
+    def _crowd_update() -> None:
+        app.state.crowd_status = crowd.ensure(cfg.data_dir)
+
+    def _crowd_loop() -> None:
+        """A minute after starting, then daily: get a newer crowd list if there is one."""
+        time.sleep(60)
+        while True:
+            if _crowd_on():
+                try:
+                    _crowd_update()
+                except Exception:  # never let a bad download stop the checks for good
+                    log.exception("Crowd picks check failed")
+            time.sleep(24 * 3600)
+
+    def _crowd_json() -> dict:
+        path = crowd.current(cfg.data_dir)
+        f = crowd.open_file(path) if path else None
+        known, songs = crowd.known(cfg.db_path, cfg.data_dir) if f else (0, len(catalog.get(cfg.db_path).songs))
+        return {"enabled": _crowd_on(), "status": app.state.crowd_status, "known": known, "songs": songs,
+                "file": {"name": path.name, "source": f.header.get("source", ""), "songs": f.header["songs"]} if f else None}
+
+    @app.get("/api/admin/crowd")
+    def crowd_settings():
+        admin_only()
+        return _crowd_json()
+
+    @app.patch("/api/admin/crowd")
+    def edit_crowd_settings(body: CrowdSettings):
+        admin_only()
+        with db() as conn:
+            set_meta(conn, "crowd_enabled", "1" if body.enabled else "0")
+        if body.enabled and crowd.current(cfg.data_dir) is None and start_scanner and cfg.check_updates:
+            threading.Thread(target=_crowd_update, name="shelf-crowd", daemon=True).start()
+        return _crowd_json()
 
     def _dj_on() -> bool:
         """The DJ is on the shelf (experimental): off until an admin turns it on."""
@@ -3868,6 +3918,9 @@ def create_app(cfg: Config, start_scanner: bool = True) -> FastAPI:
         # Sounds like: how close each song is to the songs of `mine` it's nearest to.
         vectors = sound.library_vectors(cfg.db_path)
         near = sound.nearest(vectors, mine_ids, [t["id"] for t in pool])
+        # Crowd picks: how close each song sits to them among what ListenBrainz's listeners play.
+        crowd_near = (crowd.nearest(crowd.library_vectors(cfg.db_path, cfg.data_dir), mine_ids, [t["id"] for t in pool])
+                      if _crowd_on() else {})
         # Belongs together: shares playlists or listening sessions with them.
         with_them = together.scores(*together.load(cfg.db_path), set(mine_ids))
         keys = {analysis.camelot(t["musical_key"]) for t in mine} - {None}
@@ -3935,6 +3988,7 @@ def create_app(cfg: Config, start_scanner: bool = True) -> FastAPI:
             if t["album_id"] in album_ids:
                 s += 0.4
             s += 3 * max(0.0, near.get(t["id"], 0.0))
+            s += CROWD_WEIGHT * max(0.0, crowd_near.get(t["id"], 0.0))
             s += 2.5 * with_them.get(t["id"], 0.0)
             s -= song_down.get(t["id"], 0.0) + artist_down.get(fold(t["album_artist_name"] or t["artist"] or ""), 0.0)
             if my_picks:
@@ -5340,6 +5394,7 @@ def create_app(cfg: Config, start_scanner: bool = True) -> FastAPI:
     plugin_store = app.state.plugin_store = PluginStore(cfg.data_dir, plugin_host, cfg.plugin_store_url, _meta_get, _meta_set)
     if start_scanner and cfg.check_updates:
         plugin_store.start()
+        threading.Thread(target=_crowd_loop, name="shelf-crowd", daemon=True).start()
 
     def _plugin_for(pid: str, user_id: int, personal: bool):
         """The loaded plugin, if this person may use it: 404 when it isn't on, 403 when they haven't turned it on."""
