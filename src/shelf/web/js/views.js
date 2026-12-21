@@ -154,7 +154,7 @@ export async function homeView(el, player) {
       <header class="page-head">
         <div><h1 class="page-title">Home</h1><p class="page-sub not-console"><a class="home-stats" href="#/stats" title="Your listening">${week}</a></p></div>
       </header>
-      ${radioHtml(home.radio ?? [], cur, player.playing, home.added)}
+      ${radioHtml(home.stations, cur, player.playing, player.context?.href)}
       ${onShelf ? shelfHtml(home.shelf) : ""}
       ${rows}
     </div>`;
@@ -169,7 +169,7 @@ export async function homeView(el, player) {
       player.playList([t], 0, { context: { label: t.album, href: `#/podcast/${t.podcastId}` } });
     }
   });
-  wireRadio(el, player, home.radio ?? [], cur);
+  wireDial(el, player, home.stations);
   if (!made) madeP.then((m) => {
     const shelf = el.querySelector("[data-made]");
     if (!stale() && shelf) shelf.innerHTML = (features.dj ? djCard() : "") + m.map(mixCard).join("");
@@ -182,41 +182,226 @@ const WHY = { crowd: "Listeners pair them", sound: "Sounds alike", era: "Same er
 
 /** Shelf Radio: a dial of the songs you played last; one press plays that song's radio. Something
  * loaded already? The dial is tuned to it and the knob plays or pauses it (the old hero's job). */
-function radioHtml(seeds, cur, playing, added) {
-  const dial = cur && !seeds.some((t) => t.id === cur.id) ? [cur, ...seeds].slice(0, 5) : seeds;
-  const on = cur ? cur.id : dial[0]?.id;
-  const tuned = dial.find((t) => t.id === on);
-  const line = features.crowd
-    ? "Plays on from your own shelf, steered by what you play and what other listeners pair together."
-    : "Plays on from your own shelf, steered by what you play.";
-  const knob = cur
+// ---------- Shelf Radio's dial (docs/superpowers/specs/2026-12-21-radio-dial-design.md) ----------
+// A band switch (Genres, Decades) over a dial that turns: drag it, scroll it sideways, use the arrow
+// keys or tap a station. Resting on a station for a moment plays it; passing one plays nothing.
+
+const DIAL_KEY = "shelf.radioDial"; // { band, genres: station key, decades: station key } on this device
+const DIAL_REST = 550;
+const dialStep = () => (innerWidth < 700 ? 124 : 160);
+
+/** The bands with a station besides Your station (or Your station alone, when that's all there is). */
+function dialBands(stations) {
+  const out = {};
+  for (const b of ["genres", "decades"]) if ((stations?.[b] ?? []).some((s) => s.key !== "you")) out[b] = stations[b];
+  if (!Object.keys(out).length && stations?.genres?.length) out.genres = stations.genres;
+  return out;
+}
+
+function dialSaved() {
+  try { return JSON.parse(localStorage.getItem(DIAL_KEY)) || {}; } catch { return {}; }
+}
+
+/** Where the dial stands: the remembered band and station, else the first band's first stop. */
+function dialPlace(bands) {
+  const names = Object.keys(bands), saved = dialSaved();
+  const band = names.includes(saved.band) ? saved.band : names[0];
+  const where = Object.fromEntries(names.map((b) => [b, Math.max(0, bands[b].findIndex((s) => s.key === saved[b]))]));
+  return { names, band, where };
+}
+
+function stationRadio(s) {
+  return s.key === "you" ? ["track", s.track] : s.genre ? ["genre", s.genre] : ["decade", s.decade];
+}
+
+function stationHref(s) {
+  const [kind, value] = stationRadio(s);
+  return `#/radio/${kind}/${encodeURIComponent(value)}`;
+}
+
+function stationTitle(s, live, playing) {
+  const name = s.key === "you" ? "your station" : s.name;
+  return `${live && !playing ? "Paused on" : "Tuned to"} ${name}`;
+}
+
+function stationLine(s) {
+  if (s.key === "you") return features.crowd
+    ? "Picks up from what you played last, steered by what you play and what other listeners pair together."
+    : "Picks up from what you played last, steered by what you play.";
+  const who = s.artists?.length ? `: ${s.artists.join(", ")},` : "";
+  return `${s.name} from your shelf${who} and ${features.crowd ? "what other listeners play with them" : "what sits well beside them"}.`;
+}
+
+function radioHtml(stations, cur, playing, playingHref) {
+  const bands = dialBands(stations);
+  const { names, band, where } = dialPlace(bands);
+  if (!names.length) return `
+    <section class="home-radio" data-row="radio" aria-label="Shelf Radio">
+      <div class="radio-top">
+        <div class="radio-text"><p class="radio-kind">Shelf Radio</p><h2 class="radio-title">Your whole shelf</h2>
+          <p class="radio-line">Plays your whole shelf, one song leading to the next.</p></div>
+        <button class="radio-knob" type="button" data-action="shuffle-all" aria-label="Shuffle everything"><svg><use href="#i-play"/></svg></button>
+      </div>
+    </section>`;
+  const s = bands[band][where[band]];
+  const live = playingHref === stationHref(s);
+  const knob = live
     ? `<button class="radio-knob" type="button" data-action="toggle" aria-label="${playing ? "Pause" : "Play"}"><svg><use href="#${playing ? "i-pause" : "i-play"}"/></svg></button>`
-    : tuned ? `<button class="radio-knob" type="button" data-radio-play="${tuned.id}" aria-label="Play ${esc(tuned.title)} radio"><svg><use href="#i-play"/></svg></button>`
-    : `<button class="radio-knob" type="button" data-action="shuffle-all" aria-label="Shuffle everything"><svg><use href="#i-play"/></svg></button>`;
+    : `<button class="radio-knob" type="button" data-dial-play aria-label="Play ${esc(s.name)}"><svg><use href="#i-play"/></svg></button>`;
   return `
     <section class="home-radio" data-row="radio" aria-label="Shelf Radio">
       <div class="radio-top">
         <div class="radio-text">
           <p class="radio-kind">Shelf Radio</p>
-          <h2 class="radio-title">${tuned ? `${cur && !playing ? "Paused on" : "Tuned to"} ${esc(tuned.title)}` : "Your whole shelf"}</h2>
-          <p class="radio-line">${tuned ? line : "Plays your whole shelf, one song leading to the next."}${tuned ? " Turn the dial to start somewhere else." : ""}</p>
+          <h2 class="radio-title">${esc(stationTitle(s, live, playing))}</h2>
+          <p class="radio-line">${esc(stationLine(s))}</p>
+          <p class="radio-now">${live && cur ? `Now playing <b>${esc(cur.title)}</b> · ${esc(cur.artist ?? "")}` : ""}</p>
         </div>
         ${knob}
       </div>
-      ${dial.length ? `<div class="radio-dial" role="group" aria-label="Start from">
-        ${dial.map((t) => `<button type="button" class="dial-song${t.id === on ? " on" : ""}" data-radio-play="${t.id}"${t.id === on ? ' aria-current="true"' : ""} title="${esc(t.title)} by ${esc(t.artist)}">${esc(t.title)}</button>`).join("")}
+      ${names.length > 1 ? `<div class="radio-bands" role="radiogroup" aria-label="Band">${names.map((b) => `
+        <button type="button" role="radio" data-band="${b}" aria-checked="${b === band}">${b === "genres" ? "Genres" : "Decades"}</button>`).join("")}
       </div>` : ""}
+      <div class="radio-dial" data-dial tabindex="0" role="slider" aria-label="Tuning dial" aria-valuetext="${esc(s.name)}">
+        <div class="dial-track"></div><div class="dial-needle" aria-hidden="true"></div>
+      </div>
     </section>`;
 }
 
-function wireRadio(el, player, seeds, cur) {
-  el.querySelectorAll("[data-radio-play]").forEach((b) => b.addEventListener("click", async () => {
-    const id = Number(b.dataset.radioPlay);
-    if (cur && id === cur.id) { player.toggle(); return; }
-    el.querySelectorAll(".dial-song").forEach((d) => { d.classList.toggle("on", d === b); d.toggleAttribute("aria-current", d === b); });
-    const m = await api.radio("track", id).catch((e) => { toast(e.message); return null; });
-    if (m) player.playList(m.tracks, 0, { context: { label: m.name, href: `#/radio/track/${id}` } });
+/** Play and pause, on Shelf Radio's card while it plays the tuned station (main.js, on the player's state). */
+export function syncRadio(view, playing) {
+  const knob = view.querySelector('.home-radio [data-action="toggle"]');
+  if (!knob) return;
+  knob.setAttribute("aria-label", playing ? "Pause" : "Play");
+  knob.innerHTML = `<svg><use href="#${playing ? "i-pause" : "i-play"}"/></svg>`;
+  const title = view.querySelector(".radio-title");
+  if (title && !title.classList.contains("static"))
+    title.textContent = title.textContent.replace(/^(Paused on|Tuned to) /, playing ? "Tuned to " : "Paused on ");
+}
+
+function wireDial(el, player, stations) {
+  const root = el.querySelector("[data-dial]");
+  if (!root) return;
+  const bands = dialBands(stations);
+  let { band, where } = dialPlace(bands);
+  let pos = where[band], timer = 0, wheelT = 0, drag = null, dragged = false;
+  const track = root.querySelector(".dial-track"), title = el.querySelector(".radio-title");
+  const list = () => bands[band];
+  const nearest = () => Math.round(Math.max(0, Math.min(list().length - 1, pos)));
+
+  function draw() {
+    const w = dialStep(), st = list();
+    track.innerHTML = `<div class="dial-ticks" style="left:${-w * 2}px;width:${(st.length + 3) * w}px;--maj:${w / 2}px;--min:${w / 10}px"></div>`
+      + st.map((s, i) => `<button type="button" tabindex="-1" class="dial-station${s.key === "you" ? " home" : ""}" style="left:${i * w}px" data-i="${i}">${esc(s.name)}</button>`).join("");
+    el.querySelectorAll("[data-band]").forEach((b) => b.setAttribute("aria-checked", String(b.dataset.band === band)));
+    move(pos, false, true);
+  }
+
+  function move(p, ease = false, quiet = false) {
+    const st = list();
+    pos = Math.max(-0.4, Math.min(st.length - 0.6, p));
+    track.classList.toggle("ease", ease);
+    track.style.transform = `translateX(${root.clientWidth / 2 - pos * dialStep()}px)`;
+    const n = nearest(), off = Math.abs(pos - n);
+    track.querySelectorAll(".dial-station").forEach((e) => e.classList.toggle("on", Number(e.dataset.i) === n && off < 0.2));
+    root.setAttribute("aria-valuetext", st[n].name);
+    if (quiet) return;
+    clearTimeout(timer);
+    title.classList.add("static");
+    title.textContent = off > 0.2 ? "Between stations" : `Tuning to ${st[n].name}…`;
+  }
+
+  function remember() {
+    const saved = dialSaved();
+    saved.band = band;
+    saved[band] = list()[where[band]].key;
+    try { localStorage.setItem(DIAL_KEY, JSON.stringify(saved)); } catch { /* private mode: not remembered */ }
+  }
+
+  function settle() {
+    const n = nearest();
+    move(n, true);
+    where[band] = n;
+    remember();
+    timer = setTimeout(() => tune(list()[n]), DIAL_REST);
+  }
+
+  async function tune(s, again = false) {
+    const href = stationHref(s);
+    title.classList.remove("static");
+    el.querySelector(".radio-line").textContent = stationLine(s);
+    if (!again && player.context?.href === href) { // already on: carry on
+      title.textContent = stationTitle(s, true, player.playing);
+      return;
+    }
+    title.textContent = stationTitle(s, false, true);
+    const [kind, value] = stationRadio(s);
+    const m = await api.radio(kind, value).catch((e) => { toast(e.message); return null; });
+    if (m?.tracks?.length && list()[nearest()] === s) player.playList(m.tracks, 0, { context: { label: m.name, href } });
+  }
+
+  // Dragging: it only takes hold once it has moved, so a tap on a station still taps it.
+  root.addEventListener("pointerdown", (e) => {
+    if (e.button) return;
+    drag = { x: e.clientX, p: pos, t: performance.now(), v: 0, moved: false, id: e.pointerId };
+  });
+  root.addEventListener("pointermove", (e) => {
+    if (!drag) return;
+    const dx = e.clientX - drag.x;
+    if (!drag.moved) {
+      if (Math.abs(dx) < 6) return;
+      drag.moved = true;
+      root.setPointerCapture(drag.id);
+      root.classList.add("grab");
+    }
+    const now = performance.now(), p = drag.p - dx / dialStep();
+    drag.v = (p - pos) / Math.max(1, now - drag.t) * 1000;
+    drag.t = now;
+    move(p);
+  });
+  const letGo = () => {
+    if (drag?.moved) {
+      root.classList.remove("grab");
+      move(pos + Math.max(-3, Math.min(3, drag.v * 0.12)));
+      settle();
+      dragged = true;
+      setTimeout(() => { dragged = false; });
+    }
+    drag = null;
+  };
+  root.addEventListener("pointerup", letGo);
+  root.addEventListener("pointercancel", letGo);
+  root.addEventListener("click", (e) => {
+    const b = e.target.closest(".dial-station");
+    if (b && !dragged) { move(Number(b.dataset.i), true); settle(); }
+  });
+  // Sideways scrolling or Shift+wheel turns it; a plain wheel scrolls the page as usual.
+  root.addEventListener("wheel", (e) => {
+    const d = Math.abs(e.deltaX) > Math.abs(e.deltaY) ? e.deltaX : e.shiftKey ? e.deltaY : 0;
+    if (!d) return;
+    e.preventDefault();
+    move(pos + d / dialStep());
+    clearTimeout(wheelT);
+    wheelT = setTimeout(settle, 140);
+  }, { passive: false });
+  root.addEventListener("keydown", (e) => {
+    const to = { ArrowLeft: nearest() - 1, ArrowRight: nearest() + 1, Home: 0, End: list().length - 1 }[e.key];
+    if (to === undefined) return;
+    e.preventDefault();
+    move(Math.max(0, Math.min(list().length - 1, to)), true);
+    settle();
+  });
+  el.querySelectorAll("[data-band]").forEach((b) => b.addEventListener("click", () => {
+    if (b.dataset.band === band) return;
+    band = b.dataset.band;
+    pos = where[band];
+    draw();
+    settle();
   }));
+  el.querySelector("[data-dial-play]")?.addEventListener("click", () => tune(list()[nearest()], true));
+  const sized = new ResizeObserver(() => { if (root.isConnected) move(pos, false, true); else sized.disconnect(); });
+  sized.observe(root);
+  draw();
 }
 
 /** On your shelf: covers standing on a plank, what you play most first. */

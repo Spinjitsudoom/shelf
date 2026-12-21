@@ -38,6 +38,7 @@ import {
   partyView, playlistView, playlistsView, queueView, statsView, wrappedView, wrappedStep, refreshRecommendations, refreshSettings, searchView, settingsView, skeleton, profileView,
   videoCard, youTubeOnly, youTubeOnlyList, likedView, downloadsView, refreshDownloads, mixView, browseView, madeView, genreView, peopleView, releasesView, personDisc,
   features,
+  syncRadio,
 } from "./views.js";
 import { requestsView } from "./requests.js";
 import { podcastsView, podcastView, yourEpisodesView } from "./podcasts.js";
@@ -139,7 +140,7 @@ function parseRoute() {
     case "wrapped": return { name: "wrapped", year: Number(parts[1]) || new Date().getFullYear(), nav: "stats" };
     case "releases": return { name: "releases", nav: "home" };
     case "requests": return { name: "requests", artist: params.get("artist") || "", nav: "requests" };
-    case "radio": return { name: "mix", radio: parts[1] === "artist" ? "artist" : "track", value: decodeURIComponent(parts.slice(2).join("/")), nav: "home" };
+    case "radio": return { name: "mix", radio: ["artist", "genre", "decade"].includes(parts[1]) ? parts[1] : "track", value: decodeURIComponent(parts.slice(2).join("/")), nav: "home" };
     case "playlist": return { name: "playlist", id: Number(parts[1]), nav: "playlists" };
     default: return { name: "home", nav: "home" };
   }
@@ -1543,6 +1544,7 @@ function syncPlayer() {
   } else if (route === "home") {
     const btn = view.querySelector('.hero [data-action="toggle"]');
     if (btn) btn.innerHTML = `<svg><use href="#${playing ? "i-pause" : "i-play"}"/></svg>${playing ? "Pause" : "Resume"}`;
+    syncRadio(view, playing);
   }
 }
 

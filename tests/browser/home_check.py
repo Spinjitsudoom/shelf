@@ -1,5 +1,6 @@
-"""Home's B2 layout in a real browser: Shelf Radio's dial plays a song's radio, On your shelf
-stands albums face out on a plank, and "Because you played" shows a feature and reasons.
+"""Home's B2 layout in a real browser: Shelf Radio's dial tunes between Your station and genre and
+decade stations, On your shelf stands albums face out on a plank, and "Because you played" shows a
+feature and reasons.
 
 Run: uv run pytest tests/browser/home_check.py. Set SHELF_SHOTS=<folder> to keep screenshots."""
 
@@ -96,8 +97,9 @@ def test_home_has_radio_shelf_and_picks(shelf):
     size(b, 1280, 1800)
     go(b, server, "#/")
     b.wait("Home", lambda: b.eval("!!document.querySelector('.home-radio')"))
-    assert b.eval("document.querySelectorAll('.dial-song').length") == 4  # one per artist played
-    assert b.eval("document.querySelector('.dial-song.on').textContent") == "Copper 2"
+    # Every song here is 80s Rock: Your station, then the one genre and the one decade.
+    assert b.eval("[...document.querySelectorAll('.dial-station')].map((e) => e.textContent)") == ["Your station", "Rock"]
+    assert b.eval("document.querySelector('[data-dial]').getAttribute('aria-valuetext')") == "Your station"
     assert b.eval("document.querySelectorAll('.shelf-face').length") == 4  # covers only, no spines
     b.wait("Because you played", lambda: b.eval("!!document.querySelector('.home-played')"))
     assert "Iron Album" in b.eval("document.querySelector('.home-played .section-title').textContent")
@@ -108,25 +110,71 @@ def test_home_has_radio_shelf_and_picks(shelf):
     assert b.eval("window.__errors") == []
 
 
-def test_dial_song_plays_its_radio(shelf):
+RADIO_CALLS = """(() => { window.__radio = 0; const f = window.fetch;
+  window.fetch = (u, ...a) => { if (String(u).includes('api/radio')) window.__radio++; return f(u, ...a); }; })()"""
+
+
+def tuned(b):
+    return b.eval("document.querySelector('.radio-title').textContent")
+
+
+def test_resting_on_a_station_plays_its_radio(shelf):
     server, b = shelf
     size(b, 1280, 900)
-    go(b, server, "#/")
-    b.wait("the dial", lambda: b.eval("document.querySelectorAll('.dial-song').length === 4"))
-    b.eval("document.querySelectorAll('.dial-song')[2].click()")
-    b.wait("radio playing", lambda: b.eval("document.querySelector('.dial-song.on') === document.querySelectorAll('.dial-song')[2]"
-                                           " && document.getElementById('player').dataset.empty === 'false'"))
+    go(b, server, "?debug#/")
+    b.wait("the dial", lambda: b.eval("!!document.querySelector('[data-dial]')"))
+    assert b.eval("window.shelfDebug.player.current") is None  # opening Home plays nothing
+    b.eval(RADIO_CALLS)
+    b.eval("document.querySelector('[data-dial]').focus()")
+    b.eval("document.querySelector('[data-dial]').dispatchEvent(new KeyboardEvent('keydown', {key: 'ArrowRight', bubbles: true}))")
+    b.wait("Rock Radio playing", lambda: b.eval("window.shelfDebug.player.context?.label === 'Rock Radio'"))
+    calls = b.eval("window.__radio")
+    assert tuned(b) == "Tuned to Rock" and calls == 1, (calls, tuned(b))
+    # Turning away and straight back doesn't start it again.
+    for key in ("ArrowLeft", "ArrowRight"):
+        b.eval(f"document.querySelector('[data-dial]').dispatchEvent(new KeyboardEvent('keydown', {{key: '{key}', bubbles: true}}))")
+    time.sleep(1.5)
+    playing = b.eval("window.shelfDebug.player.playing")  # the test songs are two-second tones
+    assert b.eval("window.__radio") == 1 and tuned(b) == ("Tuned to Rock" if playing else "Paused on Rock")
     b.eval("document.querySelector('audio')?.pause()")
     assert b.eval("window.__errors") == []
 
 
-def test_phone_width_shows_three_dial_songs(shelf):
+def test_band_switch_keeps_each_bands_place(shelf):
+    server, b = shelf
+    size(b, 1280, 900)
+    go(b, server, "#/")  # remembered from the last check: Rock
+    b.wait("the dial", lambda: b.eval("!!document.querySelector('[data-dial]')"))
+    assert b.eval("document.querySelector('[data-dial]').getAttribute('aria-valuetext')") == "Rock"
+    b.eval("document.querySelector('[data-band=decades]').click()")
+    assert b.eval("[...document.querySelectorAll('.dial-station')].map((e) => e.textContent)") == ["Your station", "80s"]
+    assert b.eval("document.querySelector('[data-dial]').getAttribute('aria-valuetext')") == "Your station"
+    b.eval("document.querySelector('[data-band=genres]').click()")
+    assert b.eval("document.querySelector('[data-dial]').getAttribute('aria-valuetext')") == "Rock"
+    assert b.eval("window.__errors") == []
+
+
+def test_vertical_wheel_scrolls_the_page_not_the_dial(shelf):
+    server, b = shelf
+    size(b, 1280, 900)
+    go(b, server, "#/")
+    b.wait("the dial", lambda: b.eval("!!document.querySelector('[data-dial]')"))
+    before = b.eval("document.querySelector('[data-dial]').getAttribute('aria-valuetext')")
+    b.eval("document.querySelector('[data-dial]').dispatchEvent(new WheelEvent('wheel', {deltaY: 300, bubbles: true, cancelable: true}))")
+    time.sleep(0.4)
+    assert b.eval("document.querySelector('[data-dial]').getAttribute('aria-valuetext')") == before
+    b.eval("document.querySelector('[data-dial]').dispatchEvent(new WheelEvent('wheel', {deltaY: -300, shiftKey: true, bubbles: true, cancelable: true}))")
+    b.wait("Shift+wheel turns it", lambda: b.eval("document.querySelector('[data-dial]').getAttribute('aria-valuetext')") != before)
+    assert b.eval("window.__errors") == []
+
+
+def test_phone_width_fits_the_dial(shelf):
     server, b = shelf
     size(b, 390, 1600, mobile=True)
     go(b, server, "#/")
-    b.wait("the dial", lambda: b.eval("document.querySelectorAll('.dial-song').length >= 3"))
-    shown = b.eval("[...document.querySelectorAll('.dial-song')].filter((d) => getComputedStyle(d).display !== 'none').length")
-    assert shown == 3
+    b.wait("the dial", lambda: b.eval("!!document.querySelector('[data-dial]')"))
+    assert b.eval("document.scrollingElement.scrollWidth") <= 390
+    assert b.eval("document.querySelector('.radio-bands').getBoundingClientRect().right") <= 390
     shot(b, "home-phone.png")
     assert b.eval("window.__errors") == []
 

@@ -200,6 +200,12 @@ function move(dir) {
     if (along) { nudge(grabbed, dir === "up" || dir === "right" ? 1 : -1); return; }
     letGo();
   }
+  // Shelf Radio's dial: left and right turn it (up and down leave it).
+  const dial = document.activeElement?.closest?.("[data-dial]");
+  if (dial && (dir === "left" || dir === "right")) {
+    dial.dispatchEvent(new KeyboardEvent("keydown", { key: dir === "left" ? "ArrowLeft" : "ArrowRight", bubbles: true }));
+    return;
+  }
   const items = candidates(topLayer());
   let from = current(items);
   if (!from) { const first = firstOf(items); if (first) focusItem(first, items); return; }

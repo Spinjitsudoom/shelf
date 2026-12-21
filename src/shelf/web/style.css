@@ -1125,29 +1125,51 @@ input[type="range"]:hover::-moz-range-thumb, input[type="range"]:focus-visible::
 }
 .radio-knob svg { width: 34px; height: 34px; fill: currentColor; }
 .radio-knob:hover { filter: brightness(1.08); }
+.radio-now { margin: 6px 0 0; font-size: 14px; color: var(--ink-2); min-height: 1.4em; }
+.radio-now b { color: var(--ink); }
+.radio-title.static { opacity: .5; animation: radio-static .18s steps(2) infinite; }
+@keyframes radio-static { 50% { opacity: .3; } }
+/* The band switch: Genres / Decades, a sliding switch on the dial's face. */
+.radio-bands { display: inline-flex; gap: 4px; margin-top: 20px; padding: 4px; border-radius: 10px; background: var(--tray); box-shadow: inset 0 1px 3px rgb(0 0 0 / .18); }
+.radio-bands button {
+  font: inherit; font-size: 13px; font-weight: 800; letter-spacing: .06em; text-transform: uppercase;
+  min-height: 40px; padding: 8px 16px; border: 0; border-radius: 7px; background: none; color: var(--ink-2); cursor: pointer;
+}
+.radio-bands button[aria-checked="true"] { background: var(--cobalt); color: var(--cobalt-ink); }
+.radio-bands button:focus-visible { outline: 2px solid var(--cobalt); outline-offset: 2px; }
+/* The dial: a scale that slides under a fixed needle. */
 .radio-dial {
-  position: relative; margin-top: 22px; padding: 46px 12px 6px; border-radius: 8px;
-  background-color: var(--tray);
-  /* the tuning scale: a tall tick every fifth */
-  background-image:
-    repeating-linear-gradient(90deg, var(--rule) 0 2px, transparent 2px 100px),
-    repeating-linear-gradient(90deg, color-mix(in srgb, var(--rule) 70%, transparent) 0 2px, transparent 2px 20px);
-  background-size: 100% 30px, 100% 16px; background-position: 12px 10px, 12px 10px; background-repeat: no-repeat;
-  display: flex; justify-content: space-between; gap: 8px; overflow-x: auto; scrollbar-width: none;
+  position: relative; margin-top: 12px; height: 92px; border-radius: 8px; background: var(--tray);
+  overflow: hidden; cursor: grab; touch-action: pan-y; user-select: none; -webkit-user-select: none;
+  -webkit-mask-image: linear-gradient(90deg, transparent, #000 12%, #000 88%, transparent);
+  mask-image: linear-gradient(90deg, transparent, #000 12%, #000 88%, transparent);
 }
-.dial-song {
-  position: relative; flex: 0 1 auto; min-width: 0; max-width: 24ch;
+.radio-dial.grab { cursor: grabbing; }
+.radio-dial:focus-visible { outline: 2px solid var(--cobalt); outline-offset: 2px; }
+.dial-track { position: absolute; inset: 0 auto 0 0; will-change: transform; }
+.dial-track.ease { transition: transform .35s cubic-bezier(.2, .9, .25, 1); }
+.dial-ticks {
+  position: absolute; top: 10px; height: 30px; opacity: .8;
+  background:
+    repeating-linear-gradient(90deg, var(--rule) 0 1px, transparent 1px var(--min)) -0.5px 6px / 100% 18px no-repeat,
+    repeating-linear-gradient(90deg, var(--rule) 0 2px, transparent 2px var(--maj)) -1px 0 / 100% 30px no-repeat;
+}
+.dial-station {
+  position: absolute; top: 48px; transform: translateX(-50%); white-space: nowrap;
   font: inherit; font-size: 14px; font-weight: 700; color: var(--ink-2);
-  background: none; border: 0; padding: 10px 8px; border-radius: 6px; cursor: pointer;
-  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  background: none; border: 0; padding: 6px 8px; border-radius: 6px; cursor: pointer;
 }
-.dial-song:hover { color: var(--ink); background: var(--hover); }
-.dial-song.on { color: var(--ink); }
-.dial-song.on::before {  /* the needle */
-  content: ""; position: absolute; left: 50%; bottom: 100%; width: 3px; height: 40px; margin-left: -1.5px;
-  border-radius: 2px; background: var(--cobalt);
+.dial-station:hover { color: var(--ink); }
+.dial-station.on { color: var(--ink); }
+.dial-station.home { color: var(--cobalt); }
+.dial-needle {
+  position: absolute; left: 50%; top: 4px; height: 50px; width: 3px; margin-left: -1.5px; border-radius: 2px;
+  background: var(--cobalt); pointer-events: none;
 }
-.dial-song:focus-visible { outline: 2px solid var(--cobalt); outline-offset: -2px; }
+@media (prefers-reduced-motion: reduce) {
+  .dial-track.ease { transition: none; }
+  .radio-title.static { animation: none; }
+}
 
 .row-sub { margin: -8px 0 14px; color: var(--ink-2); font-size: 14px; }
 .shelf-stand {
@@ -1182,7 +1204,7 @@ input[type="range"]:hover::-moz-range-thumb, input[type="range"]:focus-visible::
 @media (max-width: 760px) {
   .home-radio { padding: 20px 18px 14px; }
   .radio-knob { width: 72px; height: 72px; }
-  .radio-dial .dial-song:nth-child(n + 4) { display: none; }
+  .dial-station { font-size: 13px; }
   .shelf-face { flex-basis: 128px; width: 128px; }
   .played-feature { flex-direction: column; align-items: flex-start; }
   .played-why { display: none; }
