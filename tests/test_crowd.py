@@ -276,3 +276,16 @@ def test_admin_crowd_is_admin_only(crowd_client):
     c.post("/api/logout")
     assert c.get("/api/admin/crowd").status_code in (401, 403)
     assert c.patch("/api/admin/crowd", json={"enabled": False}).status_code in (401, 403)
+
+
+def test_a_library_change_only_works_out_the_changed_songs(client, tmp_path, monkeypatch, library):
+    data = tmp_path / "data"
+    _library_file(data, {("Band", "Opening"): [100, 0, 0, 0], ("Band", "Closer"): [0, 50, 50, 0]})
+    assert len(crowd.library_vectors(data / "library.db", data)) == 2
+    calls = []
+    real = crowd.key_hash
+    monkeypatch.setattr(crowd, "key_hash", lambda row: calls.append(row["title"]) or real(row))
+    make_track(library / "New" / "Album" / "01 Fresh.mp3", title="Fresh", artist="New", album="Album", track=1)
+    client.app.state.scanner.run_once()
+    crowd.library_vectors(data / "library.db", data)
+    assert calls == ["Fresh"]

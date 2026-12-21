@@ -97,6 +97,9 @@ def current(data_dir: Path) -> Path | None:
 
 _lock = threading.Lock()
 _cache: dict = {"key": None, "vectors": {}, "hashes_rev": None, "hashes": None}
+# Each song's key hash with the title and artist it was worked out from, so a library change
+# works out only the songs that are new or renamed (a whole library takes about a second).
+_known: dict[int, tuple[tuple, int | None]] = {}
 
 
 def _song_hashes(snap):
@@ -106,14 +109,20 @@ def _song_hashes(snap):
     with _lock:
         if _cache["hashes_rev"] == (id(snap), snap.songs_rev):
             return _cache["hashes"]
-    ids, hashes = [], []
+        known = dict(_known)
+    ids, hashes, now = [], [], {}
     for song in snap.songs:
-        h = key_hash(song)
+        src = (song["title"], song["artist"])
+        hit = known.get(song.id)
+        h = hit[1] if hit is not None and hit[0] == src else key_hash(song)
+        now[song.id] = (src, h)
         if h is not None:
             ids.append(song.id)
             hashes.append(h)
     out = (ids, np.array(hashes, dtype=np.int64))
     with _lock:
+        _known.clear()
+        _known.update(now)
         _cache["hashes_rev"], _cache["hashes"] = (id(snap), snap.songs_rev), out
     return out
 
