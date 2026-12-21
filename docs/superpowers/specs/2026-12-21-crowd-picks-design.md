@@ -1,6 +1,6 @@
 # Crowd picks: "listeners who play this also play", for every Shelf server
 
-Date: 2026-12-21. Status: waiting for the owner's approval.
+Date: 2026-12-21. Status: approved by the owner 2026-12-21 (with the ~145 MB file).
 
 ## Why
 
@@ -73,8 +73,9 @@ changes, and a server ignores a file whose `key_version` differs (until the next
 
 - `extract.py`: stream the full listens export plus later daily dumps; per listen, the song
   key hash; write distinct (listener, song, plays) pairs in chunks.
-- `train.py`: keep songs with at least `MIN_LISTENERS` (20) distinct listeners, cap the
-  vocabulary at the most-heard `MAX_SONGS` (sized so the file stays under ~60 MB), BM25-weight
+- `vocab.py`: distinct listeners per song. `build.py`: keep the `MAX_SONGS` (2,000,000) most
+  heard songs (46+ listeners in the 2026-12-15 export) and each listener's 500 most played.
+- `train.py`: BM25-weight
   the listener×song matrix, implicit ALS, unit-normalise the song vectors, quantise to int8.
   Reports the held-out test (hidden song in top 50 vs most-played) and examples; refuses to
   write a file worse than the last published one on the same test.
@@ -129,10 +130,20 @@ say crowd picks are a trained table by the owner's choice), Admin help, README c
 ListenBrainz (CC0). Android: nothing to change (server-side); the native app shows the same
 mixes. Docker, Windows, Linux, Mac server builds: same code.
 
+## Full training (2026-12-21)
+
+3.55B listens, 70M distinct songs (4.0M with 20+ listeners). Top 2M songs, 116k listeners,
+38M pairs; ALS 64 factors, 15 iterations, CPU, ~4 min, peak 5.6 GB. Held-out (hidden song in
+top 50 of all 2M): 64 dims 8.3% (7.1% after int8, song-to-song as servers use it), 48 dims
+6.4%, 32 dims 4.7%, most played 0.9%. Pop songs lean to generic hits (Britney: Billie Jean,
+Eminem); rock/metal/classic lists are strong. The other signals in `_recommend` are expected
+to keep pop on track.
+
 ## Calls made without the owner (check these)
 
 - On by default, with an Admin switch.
-- `CROWD_WEIGHT` 2.5, `MIN_LISTENERS` 20, 64 dims int8, file target under ~60 MB.
+- `CROWD_WEIGHT` 2.5, 2,000,000 songs, 64 dims int8: about 145 MB (approved by the owner;
+  the owner's library: 87% of tracks known).
 - The file is hosted as a GitHub release asset in the Shelf repo, rolling tag `crowd-data`.
 - Retraining is by hand on the owner's PC; no scheduled job.
 - Daily dumps after the full export are added in, so a file is at most a few weeks stale.
@@ -140,7 +151,6 @@ mixes. Docker, Windows, Linux, Mac server builds: same code.
 ## Left to the builder
 
 - The exact Admin placement, near the AI DJ section.
-- `MAX_SONGS`, after seeing how many songs pass `MIN_LISTENERS` in the full export.
 - Whether `train.py`'s ALS runs on the GPU (if the implicit build has CUDA) or CPU.
 - Tests: file reader round-trip, key hashing matches the trainer's, `_recommend` with and
   without a file, Admin toggle, download failure leaves recommendations as they are.
