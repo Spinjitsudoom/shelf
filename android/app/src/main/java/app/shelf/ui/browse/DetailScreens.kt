@@ -191,8 +191,9 @@ fun BlendScreen(otherId: Int, api: app.shelf.data.ShelfApi, onPlay: OnPlay, onBa
 
 /** Song or artist radio: the same page as a mix. */
 @Composable
-fun RadioScreen(track: Int?, artist: String?, api: app.shelf.data.ShelfApi, onPlay: OnPlay, onBack: () -> Unit, signedOut: SignedOutHandler) {
-    val (state, retry) = rememberLoad(track, artist) { api.radio(track = track, artist = artist) }
+fun RadioScreen(track: Int?, artist: String?, api: app.shelf.data.ShelfApi, onPlay: OnPlay, onBack: () -> Unit, signedOut: SignedOutHandler,
+                genre: String? = null, decade: Int? = null) {
+    val (state, retry) = rememberLoad(track, artist, genre, decade) { api.radio(track = track, artist = artist, genre = genre, decade = decade) }
     LoadContent(state, retry, signedOut, onBack) { m ->
         val color = albumColor(m.color, m.name)
         val ctx = PlayContext(m.name, if (track != null) "radio/track/$track" else "radio/artist/${android.net.Uri.encode(artist)}")

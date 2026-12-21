@@ -146,7 +146,21 @@ data class MixDetail(
                               val rows: List<HomeRow> = emptyList(),
                               val radio: List<Track> = emptyList(),  // Shelf Radio's dial: the songs you played last
                               val shelf: List<Album> = emptyList(),  // On your shelf
-                              val crowd: Boolean = false)  // crowd picks are on (Shelf Radio says so)
+                              val crowd: Boolean = false,  // crowd picks are on (Shelf Radio says so)
+                              val stations: Stations = Stations())  // Shelf Radio's dial (an older server: none)
+
+/** One stop on Shelf Radio's dial: "you" (radio from [track], what you played last), a genre or a decade. */
+@Serializable data class Station(val key: String, val name: String, val genre: String? = null, val decade: Int? = null,
+                                 val track: Int? = null, val artists: List<String> = emptyList()) {
+    /** The radio's route, as its PlayContext carries it. */
+    val route: String get() = when {
+        track != null -> "radio/track/$track"
+        genre != null -> "radio/genre/${android.net.Uri.encode(genre)}"
+        else -> "radio/decade/$decade"
+    }
+}
+
+@Serializable data class Stations(val genres: List<Station> = emptyList(), val decades: List<Station> = emptyList())
 
 /** One row of Home, in the order the server put them (taste and use). "mixes" and "releases" carry no albums.
  * A plugin's row (kind "plugin") holds one of songs, albums, artists, playlists or cards. */

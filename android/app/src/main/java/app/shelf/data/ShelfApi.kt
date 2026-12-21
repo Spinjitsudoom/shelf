@@ -278,9 +278,11 @@ class ShelfApi(private val base: HttpUrl, private val tokenProvider: () -> Strin
     }.build(), BrowsePage.serializer())
 
     /** Song or artist radio: the seed, then songs from across the library that fit it. */
-    suspend fun radio(track: Int? = null, artist: String? = null): MixDetail = call(url("api/radio").newBuilder().apply {
-        track?.let { addQueryParameter("track", it.toString()) }; artist?.let { addQueryParameter("artist", it) }
-    }.build(), MixDetail.serializer())
+    suspend fun radio(track: Int? = null, artist: String? = null, genre: String? = null, decade: Int? = null): MixDetail =
+        call(url("api/radio").newBuilder().apply {
+            track?.let { addQueryParameter("track", it.toString()) }; artist?.let { addQueryParameter("artist", it) }
+            genre?.let { addQueryParameter("genre", it) }; decade?.let { addQueryParameter("decade", it.toString()) }
+        }.build(), MixDetail.serializer())
 
     private fun body(build: kotlinx.serialization.json.JsonObjectBuilder.() -> Unit) = buildJsonObject(build).toString().toRequestBody(JSON)
 

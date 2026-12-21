@@ -450,7 +450,17 @@ fun AppNav(container: AppContainer, signedOut: SignedOutHandler, player: PlayerC
                         runCatching { a.radio(track = t.id) }.onSuccess { m ->
                             onPlay(m.tracks, 0, app.shelf.playback.PlayContext(m.name, "radio/track/${t.id}"))
                         }
-                    }; Unit } })
+                    }; Unit } },
+                    // Shelf Radio's dial: a station, unless it's already the one playing (`again`: the knob).
+                    onStation = api?.let { a -> { s: app.shelf.data.Station, again: Boolean ->
+                        if (again || playing.context?.route != s.route) scope.launch {
+                            runCatching { a.radio(track = s.track, genre = s.genre, decade = s.decade) }
+                                .onSuccess { m -> if (m.tracks.isNotEmpty()) onPlay(m.tracks, 0, app.shelf.playback.PlayContext(m.name, s.route)) }
+                                .onFailure { e -> say(e.message ?: "Couldn’t start that station") }
+                        }
+                        Unit
+                    } },
+                    radioRoute = playing.context?.route, radioPlaying = playing.playing, onRadioToggle = { player?.toggle() })
             }
             composable(Routes.SEARCH) {
                 app.shelf.ui.search.SearchScreen(container.api!!, onPlay, openAlbum, openArtist, onShow = { nav.navigate(Routes.podcast(it)) }, say = say,
@@ -532,6 +542,12 @@ fun AppNav(container: AppContainer, signedOut: SignedOutHandler, player: PlayerC
                 }
                 composable("radio/artist/{name}") {
                     app.shelf.ui.browse.RadioScreen(null, it.arguments!!.getString("name")!!, api, onPlay, back, signedOut)
+                }
+                composable("radio/genre/{genre}") {  // Shelf Radio's genre stations
+                    app.shelf.ui.browse.RadioScreen(null, null, api, onPlay, back, signedOut, genre = it.arguments!!.getString("genre")!!)
+                }
+                composable("radio/decade/{decade}", listOf(navArgument("decade") { type = NavType.IntType })) {
+                    app.shelf.ui.browse.RadioScreen(null, null, api, onPlay, back, signedOut, decade = it.arguments!!.getInt("decade"))
                 }
             }
             composable("mix/{key}") { MixScreen(it.arguments!!.getString("key")!!, source, onPlay, back, signedOut) }

@@ -66,7 +66,9 @@ fun HomeScreen(source: LibrarySource, username: String?, onAlbum: (Int) -> Unit,
                onRowUsed: ((String) -> Unit)? = null, onPlayEpisode: ((app.shelf.data.Episode) -> Unit)? = null,
                onPodcast: ((Int) -> Unit)? = null, onRequest: (() -> Unit)? = null,
                pluginRow: (@Composable (HomeRow, () -> Unit) -> Unit)? = null,
-               onRadio: ((app.shelf.data.Track) -> Unit)? = null) {
+               onRadio: ((app.shelf.data.Track) -> Unit)? = null,
+               onStation: ((app.shelf.data.Station, Boolean) -> Unit)? = null,
+               radioRoute: String? = null, radioPlaying: Boolean = false, onRadioToggle: () -> Unit = {}) {
     // Home and the mixes load side by side: Home draws as soon as it's here, and "Made for you"
     // fills in when the mixes are (making them took 37 s on the owner's server).
     val (state, retry) = rememberLoad("home") { source.home() }
@@ -99,10 +101,13 @@ fun HomeScreen(source: LibrarySource, username: String?, onAlbum: (Int) -> Unit,
             }
             // Home B2: Shelf Radio in place of "Jump back in" (offline, or an older server, keeps that).
             val radio = d.home.radio.isNotEmpty() && onRadio != null
-            if (radio) item(key = "radio") { ShelfRadio(d.home.radio, d.home.crowd) { t -> onRowUsed?.invoke("radio"); onRadio!!(t) } }
+            val dial = onStation != null && (d.home.stations.genres.isNotEmpty() || d.home.stations.decades.isNotEmpty())
+            if (dial) item(key = "radio") {
+                RadioDial(d.home.stations, d.home.crowd, radioRoute, radioPlaying, onRadioToggle) { s, again -> onRowUsed?.invoke("radio"); onStation!!(s, again) }
+            } else if (radio) item(key = "radio") { ShelfRadio(d.home.radio, d.home.crowd) { t -> onRowUsed?.invoke("radio"); onRadio!!(t) } }
             val onShelf = d.home.shelf.size >= 3
             if (onShelf) item(key = "shelf") { ShelfStand(source, d.home.shelf) { onRowUsed?.invoke("shelf"); onAlbum(it) } }
-            if (!radio) d.home.recent.firstOrNull()?.let { a ->
+            if (!radio && !dial) d.home.recent.firstOrNull()?.let { a ->
                 item {
                     SectionTitle("Jump back in")
                     Surface(onClick = { onAlbum(a.id) }, color = Theme.colors.sleeve, shape = RoundedCornerShape(12.dp),
