@@ -28,6 +28,10 @@ import unicodedata
 from functools import lru_cache
 from typing import NamedTuple
 
+# Which song a key names (info().key): bump this whenever base() or _main_artist() change what
+# they give, so crowd files (crowd.py) made with the old keys are set aside, not misread.
+KEY_VERSION = 1
+
 # A title's extra parts: bracketed groups (not at the very start) and what follows a spaced dash.
 _BRACKETS = re.compile(r"(?<=\S)\s*[(\[]([^()\[\]]*)[)\]]")
 _DASH = re.compile(r"\s+[-–—]\s+")
