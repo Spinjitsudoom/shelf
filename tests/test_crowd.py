@@ -107,3 +107,105 @@ def test_known_counts(client, tmp_path):
     data = tmp_path / "data"
     _library_file(data, {("Band", "Opening"): [1, 0, 0, 0]})
     assert crowd.known(data / "library.db", data) == (1, 4)
+
+
+class _Server:
+    """A stand-in for the crowd-data release: latest.json and the files it names."""
+
+    def __init__(self, tmp_path):
+        self.files, self.calls, self.down = {}, [], False
+        self.src = tmp_path / "release"
+        self.src.mkdir()
+
+    def publish(self, name, songs=2, key_version=None, sha=None):
+        p = self.src / name
+        crowd.write(p, np.arange(songs, dtype=np.int64), np.ones((songs, 2), dtype=np.int8), source="test")
+        raw = p.read_bytes()
+        self.files[name] = raw
+        meta = {"name": name, "size": len(raw), "sha256": sha or hashlib.sha256(raw).hexdigest(),
+                "key_version": versions.KEY_VERSION if key_version is None else key_version,
+                "songs": songs, "source": "test"}
+        self.files["crowd-latest.json"] = json.dumps(meta).encode()
+
+    def fetch(self, url, dest=None):
+        import urllib.error
+        self.calls.append(url)
+        if self.down:
+            raise urllib.error.URLError("offline")
+        raw = self.files[url.rsplit("/", 1)[-1]]
+        if dest is None:
+            return raw
+        dest.write_bytes(raw)
+        return None
+
+
+def test_downloads_a_newer_file(tmp_path):
+    srv = _Server(tmp_path)
+    srv.publish("crowd-20261220.bin")
+    data = tmp_path / "data"
+    assert crowd.ensure(data, fetch=srv.fetch) == "updated"
+    assert crowd.current(data).name == "crowd-20261220.bin"
+    assert crowd.open_file(crowd.current(data)) is not None
+    assert all(u.startswith(crowd.BASE_URL) for u in srv.calls)
+
+
+def test_same_file_is_current(tmp_path):
+    srv = _Server(tmp_path)
+    srv.publish("crowd-20261220.bin")
+    data = tmp_path / "data"
+    crowd.ensure(data, fetch=srv.fetch)
+    srv.calls.clear()
+    assert crowd.ensure(data, fetch=srv.fetch) == "current"
+    assert srv.calls == [crowd.BASE_URL + "crowd-latest.json"]
+
+
+def test_bad_download_keeps_the_old_file(tmp_path):
+    srv = _Server(tmp_path)
+    srv.publish("crowd-20261220.bin")
+    data = tmp_path / "data"
+    crowd.ensure(data, fetch=srv.fetch)
+    srv.publish("crowd-20270120.bin", sha="0" * 64)
+    assert crowd.ensure(data, fetch=srv.fetch) == "failed"
+    assert crowd.current(data).name == "crowd-20261220.bin"
+    assert not list(crowd.folder(data).glob("*.part"))
+
+
+def test_offline_keeps_what_is_there(tmp_path, caplog):
+    srv = _Server(tmp_path)
+    srv.publish("crowd-20261220.bin")
+    data = tmp_path / "data"
+    crowd.ensure(data, fetch=srv.fetch)
+    srv.down = True
+    caplog.clear()
+    assert crowd.ensure(data, fetch=srv.fetch) == "failed"
+    assert crowd.ensure(data, fetch=srv.fetch) == "failed"
+    assert crowd.current(data).name == "crowd-20261220.bin"
+    assert len([r for r in caplog.records if r.name == "shelf.crowd"]) == 1
+
+
+def test_wrong_key_version_not_downloaded(tmp_path):
+    srv = _Server(tmp_path)
+    srv.publish("crowd-20261220.bin", key_version=99)
+    data = tmp_path / "data"
+    assert crowd.ensure(data, fetch=srv.fetch) == "current"
+    assert crowd.current(data) is None
+
+
+def test_a_name_that_leaves_the_folder_is_refused(tmp_path):
+    srv = _Server(tmp_path)
+    srv.publish("crowd-20261220.bin")
+    meta = json.loads(srv.files["crowd-latest.json"])
+    meta["name"] = "../library.db"
+    srv.files["crowd-latest.json"] = json.dumps(meta).encode()
+    data = tmp_path / "data"
+    assert crowd.ensure(data, fetch=srv.fetch) == "failed"
+    assert not (data / "library.db").exists()
+
+
+def test_keeps_one_previous_file(tmp_path):
+    srv = _Server(tmp_path)
+    data = tmp_path / "data"
+    for name in ("crowd-20261120.bin", "crowd-20261220.bin", "crowd-20270120.bin"):
+        srv.publish(name)
+        assert crowd.ensure(data, fetch=srv.fetch) == "updated"
+    assert sorted(p.name for p in crowd.folder(data).glob("crowd-*.bin")) == ["crowd-20261220.bin", "crowd-20270120.bin"]

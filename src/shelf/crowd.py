@@ -18,15 +18,22 @@ from __future__ import annotations
 import hashlib
 import json
 import logging
+import os
+import re
 import threading
 import time
+import urllib.error
+import urllib.request
 from pathlib import Path
 
-from . import versions
+from . import __version__, versions
 
 log = logging.getLogger("shelf.crowd")
 
 FORMAT = 1
+BASE_URL = "https://github.com/Spinjitsudoom/shelf/releases/download/crowd-data/"
+_NAME = re.compile(r"crowd-\d{8}\.bin")
+_warned = False
 
 
 def key_hash(row) -> int | None:
@@ -158,3 +165,63 @@ def known(db_path: Path, data_dir: Path) -> tuple[int, int]:
     from . import catalog
 
     return len(library_vectors(db_path, data_dir)), len(catalog.get(db_path).songs)
+
+
+def _fetch(url: str, dest: Path | None = None):
+    """The bytes at `url`, or (with `dest`) written to `dest` as they come."""
+    req = urllib.request.Request(url, headers={"User-Agent": f"Shelf/{__version__} (crowd picks)"})
+    with urllib.request.urlopen(req, timeout=30) as r:
+        if dest is None:
+            return r.read()
+        with open(dest, "wb") as f:
+            while chunk := r.read(1 << 20):
+                f.write(chunk)
+    return None
+
+
+def _sha256(path: Path) -> str:
+    h = hashlib.sha256()
+    with open(path, "rb") as f:
+        while chunk := f.read(1 << 20):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def ensure(data_dir: Path, fetch=_fetch) -> str:
+    """Get the newest crowd file if this server doesn't have it: "current", "updated" or
+    "failed". A failed or damaged download leaves the file in use as it was."""
+    global _warned
+    here = folder(data_dir)
+    try:
+        meta = json.loads(fetch(BASE_URL + "crowd-latest.json"))
+        name, size, sha = str(meta["name"]), int(meta["size"]), str(meta["sha256"])
+        key_version = meta.get("key_version")
+    except (OSError, ValueError, KeyError, TypeError, urllib.error.URLError) as e:
+        if not _warned:
+            log.warning("Couldn't check for a new crowd picks list: %s", e)
+            _warned = True
+        return "failed"
+    if not _NAME.fullmatch(name):
+        log.warning("The crowd picks list has an unexpected name: %r", name)
+        return "failed"
+    if key_version != versions.KEY_VERSION:  # made for another Shelf's song keys: wait for ours
+        return "current"
+    target = here / name
+    if target.exists() and target.stat().st_size == size:
+        return "current"
+    here.mkdir(parents=True, exist_ok=True)
+    part = here / (name + ".part")
+    try:
+        fetch(BASE_URL + name, part)
+        if part.stat().st_size != size or _sha256(part) != sha or open_file(part) is None:
+            raise ValueError("the download doesn't match the list it was published with")
+        os.replace(part, target)
+    except (OSError, ValueError, urllib.error.URLError) as e:
+        part.unlink(missing_ok=True)
+        log.warning("Couldn't download the crowd picks list %s: %s", name, e)
+        return "failed"
+    _warned = False
+    for old in sorted(here.glob("crowd-*.bin"))[:-2]:  # this one and the one before it
+        old.unlink(missing_ok=True)
+    log.info("Crowd picks: now using %s (%s songs)", name, meta.get("songs"))
+    return "updated"
