@@ -144,6 +144,20 @@ Last updated: 2026-11-12, after v0.7.8 shipped.
 
 - **Made for you** (`mixes.py`): Shelf Mixes, On Repeat, Rediscover, Discover; song and artist
   radio. Matched on sound fingerprint, artist, genre, tempo, key.
+- **Home B2 (2026-12-21, 2.1.7; specs 2026-12-21-home-b2-design.md, -radio-dial-design.md):** Shelf
+  Radio at the top is a dial that turns (views.js `radioHtml`/`wireDial`, Android `RadioDial` in
+  HomeB2.kt): a Genres / Decades switch over a scale sliding under a needle; drag, swipe, sideways
+  scroll or Shift+wheel (a plain wheel scrolls the page), arrow keys, or tap a station; resting ~550 ms
+  plays it, passing plays nothing, and the station already playing isn't restarted. Stations come from
+  `/api/home` → `stations` (`browse.dial_stations`: Browse's genre and decade tiles, genres in
+  `browse.DIAL_GENRES` order around the sound, decades oldest first, three top artists each), Your
+  station (song radio from the last song you played) first when you have plays. `/api/radio?genre=` /
+  `?decade=` plays a slice's songs you play most and its songs that sit beside them ("Metal Radio",
+  "80s Radio"). The band and station are kept per device (localStorage / SharedPreferences
+  `shelf.radioDial`). In console mode left/right on the focused dial turn it; LB/RB still skip songs.
+  Below it: On your shelf (covers on a plank: most played these 3 months, then recent), Made for
+  you, "Because you played <album>" (a feature plus a list, each with its reason from
+  `_recommend(why=True)`), New on the shelf, then the taste rows.
 - **Home shaped by taste** (`home.py`, `/api/home` → `rows`): "More like <artist>" rows for two
   of your top four artists (plays with a 30-day half-life, likes, +3 for a followed artist; a
   different pair each day), filled by `_recommend` and cached per person per day; "From artists you
