@@ -133,7 +133,8 @@ Last updated: 2026-11-12, after v0.7.8 shipped.
   `crowd-latest.json` on the rolling **pre-release** `crowd-data` (never "latest": the update check and
   install.sh read that). File: JSON header line, sorted int64 song-key hashes (`crowd.key_hash`: blake2b-8 of
   `versions.info().key`, none for "#" keys or no artist), int8 vectors; `versions.KEY_VERSION` must match.
-  Servers download it a minute after start and daily (`crowd.ensure`: sha256 + size checked, `.part` then
+  Servers download it a minute after start and daily, whatever `check_updates` says (containers turn that
+  off and still get the list) (`crowd.ensure`: sha256 + size checked, `.part` then
   rename, one previous kept, a name must be `crowd-<8 digits>.bin`), keep only the library's songs
   (`library_vectors`, cached per file and `songs_rev`), and `_recommend` adds `CROWD_WEIGHT` 2.5 × closeness
   (`sound.nearest`'s rule) beside sound (3) and together (2.5). On unless meta `crowd_enabled` = "0"; Admin →

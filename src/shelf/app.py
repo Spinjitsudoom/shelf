@@ -307,6 +307,8 @@ UNKNOWN_GENRE_DOWN = 2.0
 # Crowd picks (crowd.py): how much being close among what ListenBrainz's listeners play counts,
 # a little less than sounding alike (3) and the same as this server's own listening together (2.5).
 CROWD_WEIGHT = 2.5
+# Seconds after starting before the first look for a new crowd list (let the server settle).
+CROWD_FIRST_WAIT = 60
 TRACK_ORDER = "ORDER BY COALESCE(t.disc_no, 1), COALESCE(t.track_no, 9999), t.path"
 
 ALBUM_SORTS = {
@@ -1929,8 +1931,9 @@ def create_app(cfg: Config, start_scanner: bool = True) -> FastAPI:
         app.state.crowd_status = crowd.ensure(cfg.data_dir)
 
     def _crowd_loop() -> None:
-        """A minute after starting, then daily: get a newer crowd list if there is one."""
-        time.sleep(60)
+        """A minute after starting, then daily: get a newer crowd list if there is one. Its own
+        switch, not check_updates: containers turn update checks off and still want the list."""
+        time.sleep(CROWD_FIRST_WAIT)
         while True:
             if _crowd_on():
                 try:
@@ -1956,7 +1959,7 @@ def create_app(cfg: Config, start_scanner: bool = True) -> FastAPI:
         admin_only()
         with db() as conn:
             set_meta(conn, "crowd_enabled", "1" if body.enabled else "0")
-        if body.enabled and crowd.current(cfg.data_dir) is None and start_scanner and cfg.check_updates:
+        if body.enabled and crowd.current(cfg.data_dir) is None and start_scanner:
             threading.Thread(target=_crowd_update, name="shelf-crowd", daemon=True).start()
         return _crowd_json()
 
@@ -5394,6 +5397,7 @@ def create_app(cfg: Config, start_scanner: bool = True) -> FastAPI:
     plugin_store = app.state.plugin_store = PluginStore(cfg.data_dir, plugin_host, cfg.plugin_store_url, _meta_get, _meta_set)
     if start_scanner and cfg.check_updates:
         plugin_store.start()
+    if start_scanner:
         threading.Thread(target=_crowd_loop, name="shelf-crowd", daemon=True).start()
 
     def _plugin_for(pid: str, user_id: int, personal: bool):

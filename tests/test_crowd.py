@@ -289,3 +289,21 @@ def test_a_library_change_only_works_out_the_changed_songs(client, tmp_path, mon
     client.app.state.scanner.run_once()
     crowd.library_vectors(data / "library.db", data)
     assert calls == ["Fresh"]
+
+
+def test_servers_that_dont_check_for_updates_still_get_the_list(tmp_path, library, monkeypatch):
+    """Docker installs turn update checks off (they update by pulling an image): the crowd list
+    is its own switch, so they still get it."""
+    import threading
+
+    from shelf import app as app_module
+    got = threading.Event()
+    monkeypatch.setattr(app_module, "CROWD_FIRST_WAIT", 0)
+    monkeypatch.setattr(crowd, "ensure", lambda data_dir, **kw: got.set() or "current")
+    cfg = Config(music_dirs=[library], data_dir=tmp_path / "data", password="hunter2", online_lyrics=False,
+                 music_videos=False, artist_info=False, analyze_tempo=False, check_updates=False)
+    app = create_app(cfg, start_scanner=True)
+    try:
+        assert got.wait(10)
+    finally:
+        app.state.scanner.stop()
