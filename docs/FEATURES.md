@@ -124,7 +124,22 @@ Last updated: 2026-11-12, after v0.7.8 shipped.
 - **Offline** (web `offline.js`, Android `downloads/`): download albums, playlists, Favourites;
   plays with no connection.
 
-## Recommendations (classic algorithms only — a standing decision: no AI models)
+## Recommendations (classic algorithms, plus one trained table by the owner's choice: no AI models on servers)
+
+- **Crowd picks** (`crowd.py`, 2026-12-21; spec `docs/superpowers/specs/2026-12-21-crowd-picks-design.md`,
+  plan `docs/superpowers/plans/2026-12-21-crowd-picks.md`): "listeners who play this also play", from
+  ListenBrainz's public listens (CC0). Trained on the owner's PC by `tools/crowd/` (implicit ALS, 64 dims,
+  the 2,000,000 most heard songs, each listener's 500 most played), published as `crowd-<date>.bin` +
+  `crowd-latest.json` on the rolling **pre-release** `crowd-data` (never "latest": the update check and
+  install.sh read that). File: JSON header line, sorted int64 song-key hashes (`crowd.key_hash`: blake2b-8 of
+  `versions.info().key`, none for "#" keys or no artist), int8 vectors; `versions.KEY_VERSION` must match.
+  Servers download it a minute after start and daily (`crowd.ensure`: sha256 + size checked, `.part` then
+  rename, one previous kept, a name must be `crowd-<8 digits>.bin`), keep only the library's songs
+  (`library_vectors`, cached per file and `songs_rev`), and `_recommend` adds `CROWD_WEIGHT` 2.5 × closeness
+  (`sound.nearest`'s rule) beside sound (3) and together (2.5). On unless meta `crowd_enabled` = "0"; Admin →
+  Crowd picks (`GET/PATCH /api/admin/crowd`: enabled, status, known/songs, file). Nothing is uploaded; people
+  who connect ListenBrainz feed the next list. First list: 3.55B listens to 2026-12-20, 116k listeners; the
+  owner's library 87% known; held-out hidden song in the top 50 of 2M: 7.1% (most played: 0.9%).
 
 - **Made for you** (`mixes.py`): Shelf Mixes, On Repeat, Rediscover, Discover; song and artist
   radio. Matched on sound fingerprint, artist, genre, tempo, key.

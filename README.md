@@ -69,6 +69,9 @@ The details:
   Lyrics (LRCLIB), music videos (YouTube), artist pages and new releases (Wikipedia,
   MusicBrainz, Cover Art Archive) send only artist, title and album names, and each has a
   switch in config.toml. ListenBrainz gets your listens only if you connect it.
+  Crowd picks download a list of songs that ListenBrainz listeners play together from
+  Shelf's GitHub releases (made from ListenBrainz's public listens, CC0); nothing is sent, and
+  Admin → Crowd picks turns it off.
 
 ## Install
 

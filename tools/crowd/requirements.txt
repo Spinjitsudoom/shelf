@@ -1,0 +1,5 @@
+implicit>=0.7
+scipy
+numpy
+zstandard
+orjson
