@@ -257,9 +257,9 @@ if (!app.requestSingleInstanceLock()) {
 } else {
   app.on("second-instance", () => showWindow());
   app.whenReady().then(() => {
-    // Microphone (voice requests) and notifications; nothing else the page asks for.
+    // Notifications, full screen, copying and protected media; nothing else the page asks for.
     session.defaultSession.setPermissionRequestHandler((_wc, permission, done) => {
-      done(["media", "notifications", "fullscreen", "clipboard-sanitized-write", "mediaKeySystem"].includes(permission));
+      done(["notifications", "fullscreen", "clipboard-sanitized-write", "mediaKeySystem"].includes(permission));
     });
     buildMenu();
     tray = trayMod.create({

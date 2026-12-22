@@ -26,7 +26,6 @@ import { clearNative, mountNative } from "./native.js";
 import { mountSearchDrop } from "./searchdrop.js";
 import { applyPluginTheme, clearPluginEntries, fillSidebars, mountScreenPanels, pluginMenuItems, pluginPageView, pluginScreenOpened, refreshPluginActions, startPluginTheme, storeView } from "./plugins.js";
 import { mountSleep } from "./sleep.js";
-import { mountDJ } from "./dj.js";
 import { follow as followHost } from "./party.js";
 import { startRing } from "./visualizer.js";
 import { editRules } from "./smart.js";
@@ -258,7 +257,6 @@ async function drawRoute(route, key, stale) {
   }
   refreshDownloads(view);
   addMeButton(route);
-  if (route.name === "home" && !isOffline) djShow?.prepare();
   if (route.name !== "lyrics") view.scrollTop = scrollMemory.get(key) ?? 0;
   document.querySelectorAll(".route-toggle").forEach((a) => a.classList.toggle("on", a.dataset.route === route.name));
   markPlayingRow();
@@ -2189,7 +2187,6 @@ function mountShell() {
 
 let loginMode = "signin";
 let sleepMounted = false;
-let djShow = null; // or "setup": the server has no accounts yet
 
 function showLogin({ setup = false, editServer = false } = {}) {
   closeMenu();
@@ -2276,10 +2273,8 @@ async function showApp() {
   startPluginTheme();
   if (!sleepMounted) {
     if (!session.features) session.features = (await api.session().catch(() => ({}))).features ?? {};
-    features.dj = !!session.features.dj; // the DJ is on the shelf unless an admin turns it on
     features.crowd = !!session.features.crowd; // crowd picks on, with a list: Shelf Radio says so
     mountSleep(player, local);
-    if (features.dj) djShow = mountDJ(player, local);
     sleepMounted = true;
   }
   await render();

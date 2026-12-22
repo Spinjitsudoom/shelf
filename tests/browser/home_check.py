@@ -128,8 +128,9 @@ def test_resting_on_a_station_plays_its_radio(shelf):
     b.eval("document.querySelector('[data-dial]').focus()")
     b.eval("document.querySelector('[data-dial]').dispatchEvent(new KeyboardEvent('keydown', {key: 'ArrowRight', bubbles: true}))")
     b.wait("Rock Radio playing", lambda: b.eval("window.shelfDebug.player.context?.label === 'Rock Radio'"))
-    calls = b.eval("window.__radio")
-    assert tuned(b) == "Tuned to Rock" and calls == 1, (calls, tuned(b))
+    # The station's songs are in; the title follows once the first one starts.
+    b.wait("Tuned to Rock", lambda: tuned(b) == "Tuned to Rock")
+    assert b.eval("window.__radio") == 1
     # Turning away and straight back doesn't start it again.
     for key in ("ArrowLeft", "ArrowRight"):
         b.eval(f"document.querySelector('[data-dial]').dispatchEvent(new KeyboardEvent('keydown', {{key: '{key}', bubbles: true}}))")

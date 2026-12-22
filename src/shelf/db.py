@@ -163,7 +163,6 @@ CREATE TABLE IF NOT EXISTS scrobbles (
     played_at REAL NOT NULL
 );
 
--- What people do with the DJ: skips, "switch it up", thumbs on what the host said.
 -- What suggestions learn from: skips, and suggestions taken back out of a playlist (feedback.py).
 CREATE TABLE IF NOT EXISTS feedback (
     id          INTEGER PRIMARY KEY,
@@ -182,16 +181,6 @@ CREATE TABLE IF NOT EXISTS genre_picks (
     at      REAL NOT NULL,
     PRIMARY KEY (user_id, genre)
 );
-CREATE TABLE IF NOT EXISTS dj_feedback (
-    id        INTEGER PRIMARY KEY,
-    user_id   INTEGER NOT NULL,
-    track_id  INTEGER,
-    theme     TEXT,
-    kind      TEXT NOT NULL,   -- skip, switch, up, down
-    text      TEXT,            -- for up/down: the line
-    at        REAL NOT NULL
-);
-CREATE INDEX IF NOT EXISTS dj_feedback_user ON dj_feedback(user_id, at);
 
 -- Someone else's shared playlist, saved to your library.
 -- Plugins (plugins/): whether each is on for the server and its server settings; each
@@ -589,6 +578,12 @@ def init_db(db_path: Path) -> None:
         cols = {r["name"] for r in conn.execute("PRAGMA table_info(playlist_missing)")}
         _add_column(conn, "playlist_missing", cols, "transition", "TEXT")
         _add_column(conn, "playlist_missing", cols, "suggested", "INTEGER NOT NULL DEFAULT 0")
+        # The AI DJ was taken out in 2.1.7: what it kept goes with it.
+        conn.executescript("""
+            DROP TABLE IF EXISTS dj_feedback;
+            DELETE FROM meta WHERE key LIKE 'dj!_%' ESCAPE '!';
+            DELETE FROM artist_cache WHERE kind = 'dj_notes';
+        """)
 
 
 def _move_fingerprints(conn) -> None:

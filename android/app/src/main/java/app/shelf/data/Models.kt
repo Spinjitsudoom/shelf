@@ -31,7 +31,7 @@ import kotlinx.serialization.Serializable
 
 /** What this server can do that an older one can't. [privatePlays]: it keeps a private session's
  * listens to their listener (an older one would store them as ordinary, shared, scrobbled plays). */
-@Serializable data class ServerFeatures(val dj: Boolean = false, val privatePlays: Boolean = false)
+@Serializable data class ServerFeatures(val privatePlays: Boolean = false)
 
 @Serializable data class LoginResult(val token: String, val user: User)
 

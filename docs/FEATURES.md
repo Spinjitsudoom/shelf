@@ -237,11 +237,6 @@ Last updated: 2026-11-12, after v0.7.8 shipped.
 - **What's new** (`whatsnew.json`, web `whatsnew.js`, Android `whatsnew/`): shown once after an
   update; every release needs a top entry matching `__version__` (a test enforces it).
 
-## DJ (experimental, OFF by default — a standing decision: don't extend unless revived)
-
-`dj.py` + `dj.js`: a radio host between songs. Voices: Kokoro (`tts_worker.py`) or Chatterbox
-on GPU (`chatterbox_worker.py`); lines written by a small local LLM (`local_llm.py`). Shelved.
-
 ## Android specifics
 
 Lock-screen controls, home-screen widget (`NowPlayingWidget.kt`), swipe-to-skip, tape/CD cover
@@ -259,7 +254,11 @@ Redmi 9.
   notes, docstrings ("the same recording under another name", not "audio-fingerprint dedup").
 - **Workflow:** commit and push every change; work autonomously; **ask before releases and
   anything irreversible** — a tag push needs the owner's explicit "publish".
-- **Shelved:** AI DJ (off by default), Discord activity (spec in
+- **Removed:** the AI DJ (2.1.7, owner's call 2026-12-22: even the best voice an old server can run
+  sounded robotic, and Shelf is for old computers). `leftovers.py` deletes its downloads (tts,
+  tts-chatterbox, llm, dj-voice in the data folder) at startup; `init_db` drops `dj_feedback`,
+  the `dj_*` settings and cached artist notes. Don't bring it back without a new decision.
+- **Shelved:** Discord activity (spec in
   `docs/superpowers/specs/2026-11-10-discord-activity-design.md`, nothing built).
 - **Specs:** `docs/superpowers/specs/` holds the native-Android design and the Discord design.
 - **Release steps:** bump the six version spots (`src/shelf/__init__.py`, `pyproject.toml`,
@@ -665,7 +664,7 @@ one lock per thumbnail, unique temp names): the server's log had 1,090 "WinError
   the fence (album versions first) (controller ruling, 2026-12-03: a fitting live song beats a jump
   to another genre); versions keep to the same per-album/per-artist/own-artist caps. Which kinds
   are fair game: `fair=` the songs the person chose (Autoplay: the anchor, else the seed; song
-  radio: the seed, not its padding; the DJ's favourites set: its two favourites), else `versions.common_kinds(mine)`, a kind more than half of
+  radio: the seed, not its padding;), else `versions.common_kinds(mine)`, a kind more than half of
   `mine` is (a playlist of live songs; an artist's one live album doesn't count). One version per
   song, none of a song in `mine` or `taken` (Autoplay passes the whole queue and trail). Artist
   radio's own third: album versions first (unless most of theirs are another kind), each song

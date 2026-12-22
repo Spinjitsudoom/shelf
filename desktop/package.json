@@ -50,10 +50,7 @@
       "identity": "-",
       "hardenedRuntime": false,
       "gatekeeperAssess": false,
-      "artifactName": "Shelf-${version}-mac.${ext}",
-      "extendInfo": {
-        "NSMicrophoneUsageDescription": "Shelf uses the microphone only when you ask the DJ for a song by voice."
-      }
+      "artifactName": "Shelf-${version}-mac.${ext}"
     },
     "dmg": {
       "title": "Shelf ${version}",

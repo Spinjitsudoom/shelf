@@ -413,7 +413,6 @@ function page(o, dirs, me) {
         : "Let people here make links to a song, album or playlist that anyone can listen to without an account. Each link opens only what was shared, and can run out or be stopped.",
         `<button class="switch" type="button" role="switch" data-admin="shares" aria-checked="${!!o.shares}" aria-label="Share links"></button>`)}
       <div id="crowd-slot"></div>
-      <div id="dj-slot"></div>
       <div id="hooks-slot"></div>`)}
 
     ${group("storage", "Storage and backups", storagePart(o))}
@@ -443,8 +442,6 @@ export async function adminView(el, session, { dialog }) {
   // The CD drive's section lives on across redraws, so a half-edited track list isn't lost.
   const cdBox = document.createElement("section");
   cdBox.className = "cd-box";
-  const djBox = document.createElement("section");
-  djBox.className = "dj-box";
   // Crowd picks: loaded once and kept across redraws.
   const crowdBox = document.createElement("section");
   crowdBox.className = "crowd-box";
@@ -504,7 +501,6 @@ export async function adminView(el, session, { dialog }) {
     nav.body.innerHTML = html;
     el.querySelector("#cd-slot")?.replaceWith(cdBox);
     el.querySelector("#crowd-slot")?.replaceWith(crowdBox);
-    el.querySelector("#dj-slot")?.replaceWith(djBox);
     el.querySelector("#health-slot")?.replaceWith(healthBox);
     el.querySelector("#tags-slot")?.replaceWith(tagsBox);
     el.querySelector("#secure-slot")?.replaceWith(secureBox);
@@ -535,158 +531,6 @@ export async function adminView(el, session, { dialog }) {
   }, REFRESH_MS);
 
   const userById = (id) => o.users.find((u) => u.id === Number(id));
-
-  // ---- AI DJ ----
-  const djSettings = await api.djSettings().catch(() => null);
-  let djNow = null;
-  const drawDj = (s) => {
-    if (!s) return;
-    djNow = s;
-    if (!s.enabled) {
-      djBox.innerHTML = `
-        <h2 class="settings-section">AI DJ</h2>
-        <div class="setting">
-          <div><h3>Off (experimental)</h3><p>A radio host that talks between songs, written by a language model and spoken by a voice model. It’s on the shelf for now: turning it on adds a DJ card to everyone’s Home. Downloaded voices and models are kept either way.</p></div>
-          <div class="setting-control"><button class="btn" type="button" data-dj-enable="1">Turn on the DJ</button></div>
-        </div>`;
-      return;
-    }
-    const opt = (map, cur) => Object.entries(map).map(([k, v]) => `<option value="${k}"${k === cur ? " selected" : ""}>${esc(v)}</option>`).join("");
-    const needsKey = s.provider === "gemini" || s.provider === "anthropic";
-    djBox.innerHTML = `
-      <h2 class="settings-section">AI DJ</h2>
-      <form class="dj-form" data-dj-form>
-        <p class="cd-note">The DJ on Home talks between songs. A language model writes what it says and Kokoro, an open voice model on this server, says it. Sent to the model: each person’s first name and the songs’ titles, artists, albums and play counts.</p>
-        ${s.voiceReady ? "" : `<p class="dialog-error">The DJ’s voice (Kokoro) isn’t installed on this server, so the DJ can’t talk yet. See “AI DJ” in the README.</p>`}
-        <div class="dj-grid">
-          <label class="field"><span>Writer</span><select class="select" name="provider">${opt(s.providers, s.provider)}</select></label>
-          ${needsKey ? `<label class="field"><span>${s.provider === "gemini" ? "Gemini" : "Claude"} API key</span>
-            <input name="key" type="password" autocomplete="off" placeholder="${s.hasKey ? "Saved (type to replace)" : "Paste your key"}"></label>` : ""}
-          ${s.provider === "ollama" ? `<label class="field"><span>Ollama address</span><input name="key" placeholder="http://localhost:11434"></label>` : ""}
-          ${!["none", "builtin"].includes(s.provider) ? `<label class="field"><span>Model</span><input name="model" value="${esc(s.model)}" placeholder="${esc(s.defaultModel)}"></label>` : ""}
-          <label class="field"><span>Voice</span><select class="select" name="voice">
-            ${s.natural.installed ? `<optgroup label="Natural (Chatterbox, on the graphics card)">${opt(s.naturalVoices, s.voice)}</optgroup>` : ""}
-            <optgroup label="Light (Kokoro, on this server)">${opt(s.voices, s.voice)}</optgroup>
-            <optgroup label="Gemini (cloud, uses the Gemini key)">${opt(s.geminiVoices, s.voice)}</optgroup></select></label>
-          ${s.voice.startsWith("natural:") ? `<label class="field"><span>Expressiveness</span><select class="select" name="expressive">${opt({ "0.4": "Calm", "0.6": "Lively", "0.85": "Animated" }, String(s.expressive))}</select></label>` : ""}
-          <label class="field"><span>Co-host</span><select class="select" name="cohost">
-            <option value="">None</option>
-            ${s.natural.installed ? `<optgroup label="Natural">${opt(s.naturalVoices, s.cohost)}</optgroup>` : ""}
-            <optgroup label="Light">${opt(s.voices, s.cohost)}</optgroup></select></label>
-          <label class="field"><span>Speaking speed</span><select class="select" name="speed">${opt({ "0.9": "Relaxed", "1": "Normal", "1.1": "Lively" }, String(s.speed))}</select></label>
-        </div>
-        ${s.provider === "builtin" ? builtinPart(s) : ""}
-        ${s.provider === "gemini" ? `<p class="cd-note">Get a key at aistudio.google.com/apikey (Google’s free tier covers a DJ easily).</p>` : ""}
-        ${naturalPart(s)}
-        ${s.voice.startsWith("gemini:") && !s.hasGeminiKey ? `<p class="cd-note">Gemini voices need a Gemini key (choose Gemini as the writer to add one). Until then Kokoro speaks.</p>` : ""}
-        <label class="field"><span>Pronunciation</span>
-          <textarea name="say" rows="3" placeholder="Name = how to say it, one per line, e.g. Slipknot = Slip-not">${esc(s.say)}</textarea>
-          <small class="field-hint">For names the voice gets wrong. Built in already: ${esc(["Yungblud", "Måneskin", "Ranieri"].join(", "))}.</small></label>
-        ${needsKey && !s.hasKey ? `<p class="cd-note">Without a key the DJ uses built-in lines.</p>` : ""}
-        <div class="cd-actions">
-          <button class="btn btn-primary" type="submit">Save</button>
-          <button class="btn" type="button" data-dj-sample ${s.voiceReady ? "" : "disabled"}><svg><use href="#i-play"/></svg>Hear a sample</button>
-          <button class="btn" type="button" data-dj-enable="0">Turn off the DJ</button>
-        </div>
-        <p class="cd-note dj-sample-text"></p>
-      </form>`;
-  };
-  /** The natural voice: set it up (or see how setting it up is going). */
-  function naturalPart(s) {
-    const n = s.natural;
-    if (n.installing) return `<p class="cd-note"><b>Setting up natural voices:</b> ${esc(n.step)}…</p>`;
-    if (n.error) return `<p class="dialog-error">${esc(n.error)}</p>`;
-    if (n.installed) return n.device === "cpu" ? `<p class="cd-note">Natural voices are set up, but there’s no graphics card here they can use, so Kokoro speaks.</p>` : "";
-    return `<div class="llm-model"><span><b>Natural voices</b> (Chatterbox)<br><small>Close to a real person, male voices included. Needs a graphics card with 4 GB or more (yours is used if there is one); about 3 GB to download. Without one, the light voices keep working.</small></span>
-      <button class="btn btn-small" type="button" data-natural-install>Set up</button></div>`;
-  }
-
-  /** The built-in writer: pick a model, download it, see how it's going. */
-  function builtinPart(s) {
-    const b = s.builtin;
-    const pct = b.total ? Math.round((b.done / b.total) * 100) : 0;
-    return `<div class="llm-models">
-      <p class="cd-note">Shelf runs a small language model itself, on the processor: no account or key, and nothing leaves this server. It starts when the DJ needs a line and stops when it’s been idle a while.</p>
-      ${Object.entries(b.models).map(([k, m]) => `
-        <label class="llm-model">
-          <input type="radio" name="model" value="${k}" ${(s.model || "standard") === k ? "checked" : ""}>
-          <span><b>${esc(m.name)}</b>${k === "standard" ? " (recommended)" : ""}<br><small>${esc(m.note)}</small></span>
-          ${b.installing === k ? `<span class="llm-progress"><span style="width:${pct}%"></span></span><small>${pct}%</small>`
-            : m.installed ? `<span class="tag">Downloaded</span><button class="text-btn" type="button" data-llm-remove="${k}">Remove</button>`
-            : `<button class="btn btn-small" type="button" data-llm-install="${k}" ${b.installing ? "disabled" : ""}>Download</button>`}
-        </label>`).join("")}
-      ${b.error ? `<p class="dialog-error">${esc(b.error)}</p>` : ""}
-    </div>`;
-  }
-  let llmPoll = 0;
-  const followInstall = async () => {
-    clearTimeout(llmPoll);
-    const s = await api.djSettings().catch(() => null);
-    if (!s) return;
-    drawDj(s);
-    if (s.builtin?.installing || s.natural?.installing) llmPoll = setTimeout(followInstall, 2000);
-  };
-  djBox.addEventListener("click", async (e) => {
-    const toggle = e.target.closest("[data-dj-enable]");
-    if (toggle) {
-      e.preventDefault();
-      try {
-        await api.editDjSettings({ enabled: toggle.dataset.djEnable === "1" });
-        location.reload(); // the DJ card and buttons come and go with it
-      } catch (err) { toast(err.message); }
-      return;
-    }
-    if (e.target.closest("[data-natural-install]")) {
-      e.preventDefault();
-      try { drawDj(await api.djNatural()); followInstall(); } catch (err) { toast(err.message); }
-      return;
-    }
-    const inst = e.target.closest("[data-llm-install]");
-    const rem = e.target.closest("[data-llm-remove]");
-    if (!inst && !rem) return;
-    e.preventDefault();
-    try {
-      if (inst) { drawDj(await api.djInstall(inst.dataset.llmInstall)); followInstall(); }
-      else drawDj(await api.djRemove(rem.dataset.llmRemove));
-    } catch (err) { toast(err.message); }
-  });
-
-  drawDj(djSettings);
-  if (djSettings?.builtin?.installing || djSettings?.natural?.installing) followInstall();
-  el.querySelector("#crowd-slot")?.replaceWith(crowdBox);
-  el.querySelector("#dj-slot")?.replaceWith(djBox);
-  const djForm = () => djBox.querySelector("form");
-  const djValues = () => {
-    const f = new FormData(djForm());
-    const body = { provider: f.get("provider"), voice: f.get("voice"), speed: Number(f.get("speed")), say: f.get("say") ?? undefined };
-    if (f.get("expressive")) body.expressive = Number(f.get("expressive"));
-    if (f.get("cohost") != null) body.cohost = f.get("cohost");
-    if (f.get("model") != null) body.model = f.get("model");
-    if (f.get("key")) body.key = f.get("key");
-    return body;
-  };
-  djBox.addEventListener("change", async (e) => {
-    if (e.target.name === "provider") drawDj(await api.editDjSettings({ provider: e.target.value }));
-    if (e.target.name === "voice" && djNow) drawDj({ ...djNow, voice: e.target.value });
-  });
-  djBox.addEventListener("submit", async (e) => {
-    e.preventDefault();
-    try { drawDj(await api.editDjSettings(djValues())); toast("DJ settings saved"); } catch (err) { toast(err.message); }
-  });
-  djBox.addEventListener("click", async (e) => {
-    const b = e.target.closest("[data-dj-sample]");
-    if (!b) return;
-    b.disabled = true;
-    b.lastChild.textContent = "Thinking…";
-    try {
-      await api.editDjSettings(djValues());
-      const r = await api.djSample();
-      djBox.querySelector(".dj-sample-text").textContent = `“${r.text}”`;
-      new Audio(r.voice.url).play().catch(() => {});
-    } catch (err) { toast(err.message); }
-    b.disabled = false;
-    b.lastChild.textContent = "Hear a sample";
-  });
 
   // ---- CD drive ----
   let cd = await api.cd().catch(() => null);

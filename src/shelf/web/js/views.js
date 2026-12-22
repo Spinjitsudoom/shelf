@@ -19,8 +19,8 @@ import {
 import { LIBRARY_TILES, genreHref, sliceLabel, tileColor } from "./tiles.js";
 
 export const ctx = { tracks: [], context: null };
-/** What's switched on for this server (set at sign-in): the DJ is experimental. */
-export const features = { dj: false, crowd: false };
+/** What's switched on for this server (set at sign-in). */
+export const features = { crowd: false };
 
 export const artistHref = (name) => `#/artist/${encodeURIComponent(name)}`;
 
@@ -126,7 +126,7 @@ export async function homeView(el, player) {
   const rows = (home.rows ?? []).map((r) => {
     if (r.key === "mixes") return `<section class="row-section" data-row="mixes">
         <div class="row-head"><h2 class="section-title">Made for you</h2></div>
-        <div class="row-shelf" data-made>${features.dj ? djCard() : ""}${made ? made.map(mixCard).join("") : mixWaiting()}</div>
+        <div class="row-shelf" data-made>${made ? made.map(mixCard).join("") : mixWaiting()}</div>
       </section>`;
     if (r.key === "releases") return fresh.length ? `<section class="row-section" data-row="releases">
         <div class="row-head"><h2 class="section-title">New from your artists</h2><a class="see-all" href="#/releases">See all</a></div>
@@ -172,7 +172,7 @@ export async function homeView(el, player) {
   wireDial(el, player, home.stations);
   if (!made) madeP.then((m) => {
     const shelf = el.querySelector("[data-made]");
-    if (!stale() && shelf) shelf.innerHTML = (features.dj ? djCard() : "") + m.map(mixCard).join("");
+    if (!stale() && shelf) shelf.innerHTML = m.map(mixCard).join("");
   });
 }
 
@@ -2194,22 +2194,6 @@ export async function releasesView(el, { admin = false } = {}) {
           <div class="row-head"><h2 class="section-title"><a href="${artistHref(artist)}">${esc(artist)}</a></h2><span class="page-sub">${plural(list.length, "release")}</span></div>
           <div class="row-shelf">${list.map((x) => releaseCard(x, asked.has(x.mbid))).join("")}</div>
         </section>`).join("") || (when ? `<div class="empty"><strong>You have it all</strong>Every album and EP your artists have out is on your shelf.</div>` : "")}
-    </div>`;
-}
-
-
-/** The DJ: first in Made for you. */
-function djCard() {
-  return `
-    <div class="album-card mix-card dj-card">
-      <div class="card-art">
-        <button class="dj-cover" type="button" data-dj="start" aria-label="Start your DJ">
-          <span class="dj-word">DJ</span><span class="dj-waves" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></span>
-        </button>
-        <button class="card-play" type="button" data-dj="start" aria-label="Start your DJ"><svg><use href="#i-play"/></svg></button>
-      </div>
-      <div class="card-title"><button class="text-btn" type="button" data-dj="start">DJ</button></div>
-      <div class="card-sub">Shelf Radio: your music, with a host who knows what you like</div>
     </div>`;
 }
 

@@ -2391,86 +2391,12 @@ body.offline .toast { bottom: calc(var(--player-h) + 70px); }
 }
 
 
-/* ---------- DJ ---------- */
-
-.dj-cover {
-  position: relative; display: grid; place-items: center; width: 100%; aspect-ratio: 1; padding: 0; border: 0;
-  border-radius: 6px; overflow: hidden; cursor: pointer; container-type: inline-size;
-  background:
-    radial-gradient(120% 90% at 20% 15%, #4fd1c5 0%, transparent 55%),
-    radial-gradient(110% 100% at 85% 90%, #7c3aed 0%, transparent 60%),
-    #101626;
-  box-shadow: var(--shadow);
-}
-.dj-word { color: #fff; font-weight: 900; font-stretch: 125%; letter-spacing: -.03em; font-size: 64px; font-size: 38cqw; line-height: 1; }
-.dj-waves { position: absolute; left: 0; right: 0; bottom: 12%; display: flex; justify-content: center; gap: 5%; height: 12%; align-items: flex-end; }
-.dj-waves i { width: 5%; border-radius: 3px; background: rgba(255, 255, 255, .75); height: 40%; }
-.dj-waves i:nth-child(2) { height: 85%; } .dj-waves i:nth-child(3) { height: 60%; } .dj-waves i:nth-child(4) { height: 100%; }
-body.dj-talking .dj-waves i { animation: eq-bar .9s ease-in-out infinite; }
-body.dj-talking .dj-waves i:nth-child(2n) { animation-delay: -.3s; }
-.dj-card .card-title .text-btn { padding: 0; font: inherit; color: inherit; }
-
-/* "switch it up": only while the DJ is on */
-.dj-skip { display: none; }
-body.dj-on .dj-skip {
-  display: inline-grid; place-items: center; height: 30px; padding: 0 11px; border: 0; border-radius: 999px; cursor: pointer;
-  font-weight: 900; font-stretch: 120%; font-size: 13px; color: #fff;
-  background: linear-gradient(120deg, #2bb3a8, #7c3aed);
-}
-body.dj-talking .dj-skip { box-shadow: 0 0 0 3px color-mix(in srgb, #7c3aed 35%, transparent); }
-@media (prefers-reduced-motion: reduce) { body.dj-talking .dj-waves i { animation: none; } }
-.dj-form { padding: 14px 0 6px; border-bottom: 1px solid var(--rule); display: flex; flex-direction: column; gap: 12px; }
-.dj-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 12px; }
-.dj-grid .select { width: 100%; }
-.dj-sample-text:empty { display: none; }
-.dj-sample-text { font-style: italic; }
-
-/* what the DJ is saying, above the player */
-.dj-caption {
-  position: fixed; z-index: 56; left: 50%; transform: translateX(-50%);
-  bottom: calc(var(--player-h) + 14px); width: min(560px, calc(100vw - 32px));
-  display: flex; align-items: flex-start; gap: 12px; padding: 12px 16px; border-radius: 16px;
-  background: linear-gradient(120deg, #123a44, #2a1752); color: #fff;
-  box-shadow: 0 16px 40px -14px rgba(0, 0, 0, .6); font-size: 15px; line-height: 1.4; font-weight: 550;
-  animation: dj-in .3s ease-out;
-}
-.dj-caption[hidden] { display: none; }
-.dj-caption-badge { flex: none; display: inline-flex; align-items: flex-end; gap: 2px; height: 14px; margin-top: 3px; color: #7ee8dd; }
-.dj-caption-badge i { width: 3px; border-radius: 1px; background: currentColor; animation: eq-bar 1s ease-in-out infinite; }
-.dj-caption-badge i:nth-child(2) { animation-delay: -.35s; }
-.dj-caption-badge i:nth-child(3) { animation-delay: -.7s; }
-@keyframes dj-in { from { opacity: 0; transform: translate(-50%, 8px); } to { opacity: 1; transform: translate(-50%, 0); } }
-@media (prefers-reduced-motion: reduce) { .dj-caption, .dj-caption-badge i { animation: none; } }
-@media (max-width: 760px) { .dj-caption { bottom: calc(var(--player-h) + var(--tab-h) + var(--safe-b) + 10px); } }
-.llm-models { display: flex; flex-direction: column; gap: 8px; }
-.llm-model { display: flex; align-items: center; gap: 12px; padding: 10px 12px; border-radius: 10px; background: var(--sleeve); box-shadow: inset 0 0 0 1px var(--rule); }
-.llm-model > span:first-of-type { flex: 1; min-width: 0; }
-.llm-model small { color: var(--ink-2); }
-.llm-model input { accent-color: var(--cobalt); }
-.llm-progress { width: 120px; height: 6px; border-radius: 3px; background: var(--rule); overflow: hidden; }
-.llm-progress span { display: block; height: 100%; background: var(--cobalt); transition: width .4s; }
 /* admin: sign-in lockouts */
 .signin-head { margin-top: 30px; }
 .signin-icon { flex: none; display: grid; place-items: center; width: 52px; height: 52px; border-radius: 50%; background: var(--sleeve); box-shadow: inset 0 0 0 1px var(--rule); color: var(--ink-2); }
 .signin-icon svg { width: 22px; height: 22px; }
 .signin-icon.locked { color: #c0392b; background: color-mix(in srgb, #c0392b 10%, var(--sleeve)); }
 .presence.locked { color: #c0392b; font-weight: 650; }
-
-/* DJ: request, thumbs */
-.dj-req { display: none; }
-body.dj-on .dj-req { display: inline-grid; }
-.dj-caption { align-items: center; }
-.dj-caption-text { flex: 1; }
-.dj-caption-rate { display: flex; gap: 2px; flex: none; }
-.dj-caption-rate .icon-btn { width: 32px; height: 32px; color: rgba(255, 255, 255, .7); }
-.dj-caption-rate .icon-btn svg { width: 18px; height: 18px; }
-.dj-caption-rate .icon-btn:hover, .dj-caption-rate [aria-pressed="true"] { color: #7ee8dd; background: rgba(255, 255, 255, .08); }
-.dj-request-row { display: flex; gap: 8px; }
-.dj-request-row input { flex: 1; min-width: 0; padding: 10px 12px; border: 0; border-radius: 8px; font: 500 16px var(--font);
-  color: var(--ink); background: var(--tray); box-shadow: inset 0 0 0 1px var(--rule); }
-.dj-request-row input:focus { outline: 2px solid var(--cobalt); }
-.dj-request [data-listen].listening { color: #fff; background: #c0392b; }
-.dj-caption-text { white-space: pre-line; }
 
 /* ---------- vinyl: record sleeves and an LP instead of jewel cases and a CD ---------- */
 
@@ -3003,7 +2929,7 @@ body.console .app {
   column-gap: var(--gap); padding-top: var(--gap);
 }
 body.console .topbar, body.console #library, body.console .resizer, body.console #npv,
-body.console #btn-npv, body.console #btn-queue, body.console .dj-skip, body.console .dj-req,
+body.console #btn-npv, body.console #btn-queue,
 body.console .player-extra a[data-route="mixer"], body.console #btn-fullscreen { display: none !important; }
 body.console .view { grid-column: 2; grid-row: 1; }
 body.console .player { grid-column: 1 / -1; grid-row: 2; }

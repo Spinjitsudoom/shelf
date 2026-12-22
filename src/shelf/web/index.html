@@ -87,8 +87,6 @@
     <symbol id="i-moon" viewBox="0 0 24 24"><path d="M20 14.5A8 8 0 0 1 9.5 4a8 8 0 1 0 10.5 10.5Z" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/></symbol>
     <symbol id="i-upload" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 15.5V4m-4.5 4.5L12 4l4.5 4.5"/><path d="M4 15v3.5A1.5 1.5 0 0 0 5.5 20h13a1.5 1.5 0 0 0 1.5-1.5V15"/></g></symbol>
     <symbol id="i-disc" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="2.5"/></g><path d="M12 5.5a6.5 6.5 0 0 1 6.5 6.5" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" opacity=".6"/></symbol>
-    <symbol id="i-thumb-up" viewBox="0 0 24 24"><path d="M7 10.5V20H4.5a1 1 0 0 1-1-1v-7.5a1 1 0 0 1 1-1Zm0 0 4.2-6.3a1.8 1.8 0 0 1 3.2 1.5L13.6 9.5h5a2 2 0 0 1 2 2.4l-1.3 6.4a2 2 0 0 1-2 1.7H7" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/></symbol>
-    <symbol id="i-thumb-down" viewBox="0 0 24 24"><path d="M17 13.5V4h2.5a1 1 0 0 1 1 1v7.5a1 1 0 0 1-1 1Zm0 0-4.2 6.3a1.8 1.8 0 0 1-3.2-1.5l.8-3.8h-5a2 2 0 0 1-2-2.4l1.3-6.4a2 2 0 0 1 2-1.7H17" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/></symbol>
     <symbol id="i-server" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"><rect x="3.5" y="4" width="17" height="7" rx="1.5"/><rect x="3.5" y="13" width="17" height="7" rx="1.5"/></g><circle cx="7.5" cy="7.5" r="1.1" fill="currentColor"/><circle cx="7.5" cy="16.5" r="1.1" fill="currentColor"/></symbol>
     <symbol id="i-admin" viewBox="0 0 24 24"><path d="M12 3 4.5 6v5.5c0 4.6 3.2 8.3 7.5 9.5 4.3-1.2 7.5-4.9 7.5-9.5V6Z" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/><path d="m8.8 12 2.2 2.2 4.4-4.4" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></symbol>
     <symbol id="i-person-add" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><circle cx="10" cy="8" r="3.6"/><path d="M3.5 19.5c.8-3.4 3.4-5.3 6.5-5.3 1.5 0 2.9.4 4 1.3M18.5 13v6M15.5 16h6"/></g></symbol>
@@ -191,8 +189,6 @@
         <button class="icon-btn panel-btn" id="btn-npv" type="button" aria-label="Now playing view" title="Now playing view" aria-pressed="false"><svg><use href="#i-npv"/></svg></button>
         <a class="icon-btn route-toggle" href="#/lyrics" data-route="lyrics" aria-label="Lyrics" title="Lyrics"><svg><use href="#i-mic"/></svg></a>
         <button class="icon-btn panel-btn" id="btn-queue" type="button" aria-label="Queue" title="Queue" aria-pressed="false"><svg><use href="#i-queue"/></svg></button>
-        <button class="dj-skip" type="button" data-dj="skip" title="Switch it up: the DJ moves on to something different">DJ</button>
-        <button class="icon-btn dj-req" type="button" data-dj-request aria-label="Request something" title="Request something"><svg><use href="#i-mic"/></svg></button>
         <button class="icon-btn sleep-btn" type="button" aria-label="Sleep timer" title="Sleep timer"><svg><use href="#i-moon"/></svg><span class="sleep-left"></span></button>
         <button class="icon-btn devices-btn" id="btn-devices" type="button" aria-label="Play on another device" title="Play on another device"><svg><use href="#i-devices"/></svg></button>
         <a class="icon-btn route-toggle" href="#/mixer" data-route="mixer" aria-label="Mixer" title="Mixer"><svg><use href="#i-eq"/></svg></a>
@@ -264,8 +260,6 @@
         </button>
         <span class="np-foot-end">
           <button class="icon-btn" id="np-video-btn" type="button" aria-label="Switch to video" aria-pressed="false" hidden><svg><use href="#i-video"/></svg></button>
-          <button class="dj-skip" type="button" data-dj="skip" aria-label="Switch it up: the DJ moves on to something different">DJ</button>
-          <button class="icon-btn dj-req" type="button" data-dj-request aria-label="Request something"><svg><use href="#i-mic"/></svg></button>
           <button class="icon-btn sleep-btn" type="button" aria-label="Sleep timer"><svg><use href="#i-moon"/></svg><span class="sleep-left"></span></button>
           <button class="icon-btn" id="np-lyrics-btn" type="button" aria-label="Lyrics" aria-pressed="false"><svg><use href="#i-mic"/></svg></button>
           <a class="icon-btn" href="#/queue" id="np-queue" aria-label="Queue"><svg><use href="#i-queue"/></svg></a>
@@ -307,14 +301,6 @@
     </form>
   </div>
 
-  <div class="dj-caption" id="dj-caption" role="status" aria-live="polite" hidden>
-    <span class="dj-caption-badge" aria-hidden="true"><i></i><i></i><i></i></span>
-    <span class="dj-caption-text"></span>
-    <span class="dj-caption-rate">
-      <button class="icon-btn" type="button" data-dj-rate="up" aria-pressed="false" aria-label="I liked that" title="I liked that"><svg><use href="#i-thumb-up"/></svg></button>
-      <button class="icon-btn" type="button" data-dj-rate="down" aria-pressed="false" aria-label="Not for me" title="Not for me"><svg><use href="#i-thumb-down"/></svg></button>
-    </span>
-  </div>
   <div class="toast" id="toast" role="status" aria-live="polite"></div>
   <div class="menu-layer" id="menu-layer" hidden></div>
   <!-- Two players take turns so the next track is already loaded when this one ends (gapless). -->

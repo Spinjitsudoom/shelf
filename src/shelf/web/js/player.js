@@ -93,7 +93,7 @@ export class Player extends EventTarget {
   get nextTrack() { const i = this._nextIndex(); return i >= 0 ? this.queue[i] : null; }
   get position() { return this.audio.currentTime || 0; }
   get volume() { return this.audio.volume; }
-  /** The volume as set (not ducked under the DJ). */
+  /** The volume as set (not lowered by duck()). */
   get userVolume() { return store.get("volume", 1); }
 
   // ---- starting playback ----
@@ -253,7 +253,7 @@ export class Player extends EventTarget {
     store.set("volume", v);
   }
 
-  /** Lower the music for a moment (the DJ talking), 1 = as set. Leaves the volume setting alone. */
+  /** Lower the music for a moment (the sleep timer fading out), 1 = as set. Leaves the volume setting alone. */
   duck(level) {
     const v = store.get("volume", 1);
     for (const el of this.els) el.volume = Math.max(0, Math.min(1, v * level));

@@ -93,7 +93,6 @@ and **players** on the devices you listen on. Everything is on the
 - **Windows:** run `Shelf-Server-Setup-….exe`. Shelf Server sits in the notification area
   (Open Shelf, Start with Windows, Quit) and has ffmpeg and cd-paranoia (for ripping CDs) built
   in. Windows asks once whether to let it on the network: allow it, so your phone can reach it.
-  The DJ isn't available on Windows.
 - **Docker** (PCs, servers, Raspberry Pi and other ARM boards): `ghcr.io/spinjitsudoom/shelf`.
   There are two Compose files: [compose.yaml](compose.yaml) for Docker anywhere, and
   [compose.zimaos.yaml](compose.zimaos.yaml) to paste into the ZimaOS or CasaOS App Store.
@@ -332,79 +331,6 @@ blue), with lines for what the transition does to the volume, bass and filters. 
 waveforms to move where it starts (a bar at a time), set its length under them, pick a
 preset, or change Volume, EQ and Filter one at a time. The play button previews it on
 this device; Save keeps it for that pair of songs.
-
-## DJ (Shelf Radio): experimental, off by default
-
-On the shelf for now: it works, but it's off until an admin turns it on in the admin dashboard
-→ AI DJ → **Turn on the DJ** (and off again the same way; downloaded voices and models are kept).
-While it's off there's no DJ card or buttons, and none of its AI helpers run.
-
-The **DJ** card at the start of *Made for you* turns your music into a radio show. It plays short
-sets (recent favourites, something you've never played, a throwback, an artist spotlight, deeper
-cuts), and a host talks between them the way a radio DJ does:
-
-- **Breaks** between sets, after a short jingle: back-announcing what just played ("That was War
-  Pigs…"), setting up the next set, now and then a time check, a tease of what's coming, the
-  station name, or a shout-out from Friend activity ("Sam's been on a Slipknot run this week").
-- **Quick links** every third song inside a set.
-- **Talking up to the post:** each line is written to fit the next song's intro and timed to
-  finish as the vocals come in (from the beat analysis). With more to say than the intro allows,
-  the host starts over the end of the song before. The music is ducked underneath, and what's
-  said shows as a caption.
-- **DJ** in the player (while it's on) switches to a new set; pausing pauses the host too.
-- **Requests:** the microphone button next to it: type (or, where the browser can listen, say)
-  "something chill", "more Slipknot" or "something I've never heard". The next set follows it,
-  and the host takes the request.
-- **Shaped sets:** each song gets an energy score from how it sounds; sets aim for an energy that
-  suits the time of day and build up (or, late at night, wind down) with no big jumps in tempo.
-  Songs inside a set blend into each other with Mix; there's a clean ending where the host talks.
-- **The weekly countdown:** once a show, when there's enough history, your top five of the week,
-  counted down with each number announced.
-- **It learns:** songs you skip sit out for a month, themes you skip or switch away from come up
-  less, and thumbs up or down on the caption tell it what you like (liked lines guide its style).
-- **Two hosts:** pick a **Co-host** voice and the breaks become a quick back-and-forth.
-
-- **The words** come from a language model, set in the admin dashboard → AI DJ. Its answers are
-  held to an exact format, and any line claiming something the facts given don't back up (a year,
-  "their latest album", chart talk) is replaced with a safe one:
-  - **Built in:** Shelf runs a small model itself on the processor (llama.cpp with Llama 3.2
-    3B, or 1B for slow machines; **Download** in the dashboard). No account, key or outside
-    service; it starts when the DJ needs a line and stops after ten idle minutes. Fine on a
-    four-core processor with 8 GB of memory or more; a line takes a few seconds, written ahead.
-  - **Gemini** (a key from aistudio.google.com/apikey), **Claude**, or an **Ollama** server
-    (this machine or another one on your network).
-  - Without any, simple built-in lines are used. Sent to an outside model: each person's first
-    name and the songs' titles, artists, albums and play counts.
-- **Starts at once:** the opening is made while you're on Home, so the DJ talks straight away
-  even when writing a line takes a while.
-- **Cheap to run:** a set's break and links are written in one request (as JSON), so an hour
-  of radio is about five requests. The host keeps two or three short notes per artist, written
-  once from Wikipedia and reused; remembers its last few lines so it doesn't repeat itself; and
-  gets the exact time spelled out ("twenty past nine in the evening") rather than working it
-  out. The fixed start of every request (the host's style, with example lines) is the same each
-  time, so the built-in model keeps it loaded; with Gemini, "thinking" is turned off.
-- **Broadcast sound:** each line is processed like a radio voice (rumble cut, a little warmth and
-  presence, compression) and evened out in loudness.
-- **The voice:**
-  - **Natural** (Chatterbox, on a graphics card with 4 GB or more): close to a real person, male
-    voices included, with an **Expressiveness** setting. "Fenrir, natural" and the like take on a
-    Kokoro voice's sound with Chatterbox's delivery. Set up from the dashboard (about 3 GB); where
-    there's no suitable graphics card, Kokoro speaks instead, automatically.
-  - **Light** (Kokoro, on the processor): runs anywhere. Lines are spoken sentence by sentence
-    with natural pacing; Heart and Bella are its most natural voices.
-  - Gemini's voices, with the Gemini key. A **Pronunciation** list fixes names it gets
-  wrong ("Slipknot = Slip-not"); Yungblud, Måneskin and Ranieri are built in.
-- Setting up Kokoro (once; about 350 MB):
-
-  ```bash
-  T=~/.local/share/shelf/tts && mkdir -p $T && cd $T
-  uv venv --python 3.12 venv && VIRTUAL_ENV=$T/venv uv pip install kokoro-onnx soundfile
-  for f in kokoro-v1.0.onnx voices-v1.0.bin; do
-    curl -LO https://github.com/thewh1teagle/kokoro-onnx/releases/download/model-files-v1.0/$f
-  done
-  ```
-
-  It lives in the data folder's `tts/` (or `SHELF_TTS_DIR`) and runs on the processor.
 
 ## Made for you
 
