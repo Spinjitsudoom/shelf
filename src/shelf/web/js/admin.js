@@ -965,7 +965,7 @@ export async function adminView(el, session, { dialog }) {
   // is drawn and its scroll put back.
   const g = new URLSearchParams(location.hash.split("?")[1] || "").get("g");
   if (g) setTimeout(() => el.querySelector(`.set-link[data-goto="${CSS.escape(g)}"]`)?.click());
-  return () => { nav.stop(); clearTimeout(healthPoll); clearInterval(timer); clearTimeout(cdTimer); clearTimeout(llmPoll); el.removeEventListener("click", onClick); el.removeEventListener("change", onChange); };
+  return () => { nav.stop(); clearTimeout(healthPoll); clearInterval(timer); clearTimeout(cdTimer); el.removeEventListener("click", onClick); el.removeEventListener("change", onChange); };
 }
 
 

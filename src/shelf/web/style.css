@@ -2989,7 +2989,8 @@ body.console .tabbar :is(a, button):focus-visible { outline-offset: -6px; box-sh
 body.console :is(.tabbar a, .tabbar button, .card-sub, .see-all, .artist-count, .back-link, .chip, .track-row .t-sub, .track-head,
   .disc-label, .album-facts, .album-quality, .album-foot, .artist-listened, .about-more, .segmented button,
   .badge, .key-badge, .hero-kind, .top-card-sub, .top-kind, .text-btn, .btn-small, .pl-album, .pl-added, .pl-bpm,
-  .setting p, .set-scope, .time, .player-artist, .np-from, .np-times, .np-upnext, .np-device) { font-size: 15px; }
+  .setting p, .set-scope, .time, .player-artist, .np-from, .np-times, .np-upnext, .np-device,
+  .radio-kind, .dial-station, .row-sub, .played-why, .played-sub, .radio-bands button) { font-size: 15px; }
 
 /* the heavy pages (Your listening, Requests, Admin, the plugin store) and playlist editing are a mouse
    away: not linked here (views.js marks them .not-console) */

@@ -495,24 +495,21 @@ def test_a_opens_album(shelf):
     b.wait("the same card focused", lambda: b.eval(ACTIVE_IS.format(json.dumps(CARD))), 3)
 
 
-def test_redraw_keeps_focus(shelf):
-    """Home is drawn anew when the song changes: the focus stays on the same item."""
+def test_new_song_keeps_home_and_focus(shelf):
+    """A new song doesn't draw Home again (Shelf Radio's card follows it in place): the focus stays put."""
     b = open_app(shelf, "#/album/1")
     b.eval("document.querySelectorAll('#view .track-row')[0].click()")  # Opening, then RB to Closer
     b.wait("the first song current", lambda: b.eval("document.getElementById('player-title').textContent === 'Opening'"))
     go(b, "#/")
     set_console(b, True)
-    title = "#view .card-title a[href='#/album/1']"  # inside the card: the card is the one stop
     push(b, LEFT_Y, 1)  # the controller in use
-    focus(b, title)  # (as the mouse might)
+    focus(b, CARD)
     renders = b.eval("window.__renders")
     tap(b, RB)
-    b.wait("Home drawn again", lambda: b.eval(f"window.__renders > {renders} && window.__rendered === '#/'"), 5)
-    b.pump(0.2)
-    assert b.eval("document.getElementById('player-title').textContent") == "Closer"
-    # The same card, by its cover (Home's hero links to the album too: the card is the second such stop).
+    b.wait("the next song", lambda: b.eval("document.getElementById('player-title').textContent === 'Closer'"), 5)
+    b.pump(0.5)
+    assert b.eval("window.__renders") == renders
     assert b.eval(ACTIVE_IS.format(json.dumps(CARD))), b.eval("document.activeElement.outerHTML.slice(0, 100)")
-    assert b.eval("!document.activeElement.closest('.hero')")
     quiet(b)
 
 
@@ -753,9 +750,10 @@ def test_album_card_is_one_stop(shelf):
         b.eval(DESCRIBE)
     assert b.eval("document.activeElement.getBoundingClientRect().left") > start
     b.eval(f"{first}.focus()")
-    push(b, LEFT_Y, 1)  # Down: one press to a card in the row below
-    assert b.eval(f"document.activeElement.matches({json.dumps(COVERS)}) && {SHELVES}[1].contains(document.activeElement)"), \
-        b.eval(DESCRIBE)
+    top = b.eval(f"{first}.getBoundingClientRect().top")
+    push(b, LEFT_Y, 1)  # Down: one press to the next row's cover (a card, or Because you played's pick)
+    assert b.eval("document.activeElement.matches('.album-card[data-album] .card-art > a, .played-art, .shelf-item')"), b.eval(DESCRIBE)
+    assert b.eval("document.activeElement.getBoundingClientRect().top") > top
 
 
 def test_song_row_is_one_stop(shelf):

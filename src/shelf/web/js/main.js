@@ -38,6 +38,7 @@ import {
   videoCard, youTubeOnly, youTubeOnlyList, likedView, downloadsView, refreshDownloads, mixView, browseView, madeView, genreView, peopleView, releasesView, personDisc,
   features,
   syncRadio,
+  radioTrack,
 } from "./views.js";
 import { requestsView } from "./requests.js";
 import { podcastsView, podcastView, yourEpisodesView } from "./podcasts.js";
@@ -1540,8 +1541,6 @@ function syncPlayer() {
     queueView(view, player);
     view.scrollTop = top;
   } else if (route === "home") {
-    const btn = view.querySelector('.hero [data-action="toggle"]');
-    if (btn) btn.innerHTML = `<svg><use href="#${playing ? "i-pause" : "i-play"}"/></svg>${playing ? "Pause" : "Resume"}`;
     syncRadio(view, playing);
   }
 }
@@ -1651,7 +1650,7 @@ for (const [a, b, fn] of [
 
 player.addEventListener("track", () => {
   syncTrack();
-  if (parseRoute().name === "home" && !firstRender) render();
+  if (parseRoute().name === "home" && !firstRender) radioTrack(view);
 });
 player.addEventListener("state", syncPlayer);
 player.addEventListener("time", syncTime);

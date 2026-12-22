@@ -100,6 +100,15 @@ function rowShelf(title, albums, { href, showArtist = true, row } = {}) {
     </section>`;
 }
 
+/** "today", "yesterday", "3 days ago", else the date: when something last happened (the artist page). */
+function ago(ts) {
+  const days = Math.floor((Date.now() / 1000 - ts) / 86400);
+  if (days <= 0) return "today";
+  if (days === 1) return "yesterday";
+  if (days < 7) return `${days} days ago`;
+  return new Date(ts * 1000).toLocaleDateString(undefined, { month: "long", day: "numeric" });
+}
+
 // ---------- home ----------
 
 export async function homeView(el, player) {
@@ -245,9 +254,6 @@ function radioHtml(stations, cur, playing, playingHref) {
     </section>`;
   const s = bands[band][where[band]];
   const live = playingHref === stationHref(s);
-  const knob = live
-    ? `<button class="radio-knob" type="button" data-action="toggle" aria-label="${playing ? "Pause" : "Play"}"><svg><use href="#${playing ? "i-pause" : "i-play"}"/></svg></button>`
-    : `<button class="radio-knob" type="button" data-dial-play aria-label="Play ${esc(s.name)}"><svg><use href="#i-play"/></svg></button>`;
   return `
     <section class="home-radio" data-row="radio" aria-label="Shelf Radio">
       <div class="radio-top">
@@ -255,9 +261,9 @@ function radioHtml(stations, cur, playing, playingHref) {
           <p class="radio-kind">Shelf Radio</p>
           <h2 class="radio-title">${esc(stationTitle(s, live, playing))}</h2>
           <p class="radio-line">${esc(stationLine(s))}</p>
-          <p class="radio-now">${live && cur ? `Now playing <b>${esc(cur.title)}</b> · ${esc(cur.artist ?? "")}` : ""}</p>
+          <p class="radio-now">${nowHtml(live, cur)}</p>
         </div>
-        ${knob}
+        ${knobHtml(s, live, playing)}
       </div>
       ${names.length > 1 ? `<div class="radio-bands" role="radiogroup" aria-label="Band">${names.map((b) => `
         <button type="button" role="radio" data-band="${b}" aria-checked="${b === band}">${b === "genres" ? "Genres" : "Decades"}</button>`).join("")}
@@ -266,6 +272,22 @@ function radioHtml(stations, cur, playing, playingHref) {
         <div class="dial-track"></div><div class="dial-needle" aria-hidden="true"></div>
       </div>
     </section>`;
+}
+
+function knobHtml(s, live, playing) {
+  return live
+    ? `<button class="radio-knob" type="button" data-action="toggle" aria-label="${playing ? "Pause" : "Play"}"><svg><use href="#${playing ? "i-pause" : "i-play"}"/></svg></button>`
+    : `<button class="radio-knob" type="button" data-dial-play aria-label="Play ${esc(s.name)}"><svg><use href="#i-play"/></svg></button>`;
+}
+
+function nowHtml(live, cur) {
+  return live && cur ? `Now playing <b>${esc(cur.title)}</b> · ${esc(cur.artist ?? "")}` : "";
+}
+
+/** A new song started: Shelf Radio's card follows it in place (main.js), so Home isn't drawn again
+ *  and the dial stays where it was turned. */
+export function radioTrack(view) {
+  view.querySelector("[data-dial]")?.shelfTrack?.();
 }
 
 /** Play and pause, on Shelf Radio's card while it plays the tuned station (main.js, on the player's state). */
@@ -398,7 +420,15 @@ function wireDial(el, player, stations) {
     draw();
     settle();
   }));
-  el.querySelector("[data-dial-play]")?.addEventListener("click", () => tune(list()[nearest()], true));
+  const card = el.querySelector(".home-radio");
+  card.addEventListener("click", (e) => { if (e.target.closest("[data-dial-play]")) tune(list()[nearest()], true); });
+  root.shelfTrack = () => {
+    const s = list()[where[band]], live = player.context?.href === stationHref(s);
+    const cur = player.current?.kind === "episode" ? null : player.current;
+    card.querySelector(".radio-knob").outerHTML = knobHtml(s, live, player.playing);
+    card.querySelector(".radio-now").innerHTML = nowHtml(live, cur);
+    if (!title.classList.contains("static")) title.textContent = stationTitle(s, live, player.playing);
+  };
   const sized = new ResizeObserver(() => { if (root.isConnected) move(pos, false, true); else sized.disconnect(); });
   sized.observe(root);
   draw();

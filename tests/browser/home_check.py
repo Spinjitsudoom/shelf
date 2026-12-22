@@ -125,12 +125,18 @@ def test_resting_on_a_station_plays_its_radio(shelf):
     b.wait("the dial", lambda: b.eval("!!document.querySelector('[data-dial]')"))
     assert b.eval("window.shelfDebug.player.current") is None  # opening Home plays nothing
     b.eval(RADIO_CALLS)
+    b.eval("document.querySelector('[data-dial]').__same = true")  # gone if Home is drawn again
     b.eval("document.querySelector('[data-dial]').focus()")
     b.eval("document.querySelector('[data-dial]').dispatchEvent(new KeyboardEvent('keydown', {key: 'ArrowRight', bubbles: true}))")
     b.wait("Rock Radio playing", lambda: b.eval("window.shelfDebug.player.context?.label === 'Rock Radio'"))
-    # The station's songs are in; the title follows once the first one starts.
-    b.wait("Tuned to Rock", lambda: tuned(b) == "Tuned to Rock")
+    # The station's songs are in; the title says whether they play (a headless browser may not
+    # let a song start without a real click).
+    b.wait("the title", lambda: tuned(b) == ("Tuned to Rock" if b.eval("window.shelfDebug.player.playing") else "Paused on Rock"))
     assert b.eval("window.__radio") == 1
+    # The station's song started without Home being drawn again: the dial is the one that was turned.
+    assert b.eval("document.querySelector('[data-dial]').__same === true")
+    assert b.eval("document.querySelector('.radio-now').textContent").startswith("Now playing")
+    assert b.eval("document.querySelector('.home-radio [data-action=\"toggle\"]') !== null")
     # Turning away and straight back doesn't start it again.
     for key in ("ArrowLeft", "ArrowRight"):
         b.eval(f"document.querySelector('[data-dial]').dispatchEvent(new KeyboardEvent('keydown', {{key: '{key}', bubbles: true}}))")
@@ -193,4 +199,14 @@ def test_home_shows_before_the_mixes_are_made(shelf):
                                            " && document.querySelectorAll('[data-made] .mix-card').length > 0"), seconds=10)
     finally:
         server.slow_mixes.clear()
+    assert b.eval("window.__errors") == []
+
+
+def test_a_played_artists_page_opens(shelf):
+    # Its "Last played" line used a helper Home B2 took away: the page said "ago is not defined".
+    server, b = shelf
+    size(b, 1280, 900)
+    go(b, server, "#/artist/Iron")
+    b.wait("the artist page", lambda: b.eval("!!document.querySelector('#artist-hero') || !!document.querySelector('.view h2')"))
+    assert "Last played" in b.eval("document.querySelector('.view').textContent")
     assert b.eval("window.__errors") == []

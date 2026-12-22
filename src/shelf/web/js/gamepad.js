@@ -326,18 +326,28 @@ function ident(el) {
   return attrs.length ? el.localName + attrs.map(([n, v]) => `[${n}="${CSS.escape(v)}"]`).join("") : null;
 }
 
-/** Where a page item is, to find it again after the page is drawn anew: { sel, nth }, or null.
- *  `items`: the candidates it's among, when the caller has them (the page's, or a layer's around it). */
+/** Where a page item is, to find it again after the page is drawn anew: { sel, nth, row, rowNth },
+ *  or null. `row`: the Home row it's in (rows move as they're used, so the same album can be the
+ *  first link to it on the page one time and the third the next). `items`: the candidates it's
+ *  among, when the caller has them (the page's, or a layer's around it). */
 function placeOf(el, items = candidates($("view"))) {
   const view = $("view");
   const item = itemFor(el, items);
   const sel = item && view.contains(item) && ident(item);
-  return sel ? { sel, nth: items.filter((i) => view.contains(i) && i.matches(sel)).indexOf(item) } : null;
+  if (!sel) return null;
+  const same = items.filter((i) => view.contains(i) && i.matches(sel));
+  const section = item.closest("[data-row]");
+  const row = section && view.contains(section) ? section.dataset.row : null;
+  return { sel, nth: same.indexOf(item), row, rowNth: row ? same.filter((i) => section.contains(i)).indexOf(item) : -1 };
 }
 
-/** That item on the page now, if it's there. */
+/** That item on the page now, if it's there: in the same row first, when it was in one. */
 function findPlace(items, place) {
   const matches = place ? items.filter((el) => el.matches(place.sel)) : [];
+  if (place?.row) {
+    const inRow = matches.filter((el) => el.closest("[data-row]")?.dataset.row === place.row);
+    if (inRow.length) return inRow[place.rowNth] ?? inRow[0];
+  }
   return matches[place?.nth] ?? matches[0] ?? null;
 }
 
