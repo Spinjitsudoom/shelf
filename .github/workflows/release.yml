@@ -186,7 +186,10 @@ jobs:
         run: |
           uv export --frozen --no-dev --no-hashes --no-emit-project -o "$env:RUNNER_TEMP\requirements.txt"
           python -m pip install -r "$env:RUNNER_TEMP\requirements.txt" pyinstaller pystray
-          python -m pip install --no-deps .
+          # Shelf itself with uv: pip 26 on the runners stops part-way through installing it
+          # ("Blocked import of 'encodings.cp437' after pip install started", 2.1.7).
+          uv pip install --system --python python --no-deps .
+          python -c "import shelf; print('Shelf', shelf.__version__)"
       - name: Package with PyInstaller
         run: pyinstaller --noconfirm packaging/windows/shelf-server.spec
       - name: Add ffmpeg
