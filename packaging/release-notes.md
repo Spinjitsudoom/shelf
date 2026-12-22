@@ -1,3 +1,23 @@
+## Shelf 2.1.7: a new Home with Shelf Radio, and crowd picks
+
+**Shelf Radio, at the top of Home.** Switch between Genres and Decades and turn the dial: drag it, swipe it, scroll sideways, use the arrow keys or tap a station. Rest on a station for a moment and it plays, endless music from your shelf in that genre or decade; turning past stations plays nothing. Your station, the first stop, picks up from what you played last. Home opens on the station you last tuned to, paused: opening Home never starts music by itself. On a controller, left and right turn the dial. Android too.
+
+**On your shelf, and Because you played.** Under Shelf Radio, the albums you keep coming back to stand face out on a shelf. Because you played picks albums that go with the one you played most this week, each with its reason (Listeners pair them, Sounds alike, Same era…), and puts the best one you've never played first. Recently added is now New on the shelf.
+
+**Crowd picks.** Mixes, Autoplay, radio and Home now also know which songs people tend to play together, learned from ListenBrainz's public listening data (millions of listens, CC0). Your server downloads the list (about 145 MB) and checks for a new one once a day; only your own songs' part of it is kept in memory. Nothing about your library or your listening leaves your server. Admin has a switch, and says how many of your songs the list knows.
+
+**Home opens faster.** Home no longer waits for your mixes: it shows straight away and Made for you fills in when they're ready. Mixes and Home are also made ahead of time after every scan, and a new song no longer redraws Home.
+
+**Sign in with a controller.** In console mode the on-screen keyboard now comes up on the sign-in screen; Start after your name goes on to the password, and again signs you in.
+
+**The AI DJ is gone.** The experimental AI DJ has been taken out: even the best voice an older server can run sounded robotic, and Shelf is made to run well on older computers. The first time 2.1.7 starts, it deletes what the DJ downloaded (its voices and language model) and its settings. Shelf Radio stays.
+
+**Fixed**
+- Albums and songs whose names start with dots, like "...Baby One More Time" and ".And Justice for All", were left out of the library. On Windows only files Windows marks hidden are skipped now; on Linux and macOS a dotted name with a space in it counts as a title.
+- Scans that find nothing new no longer work out every album again (that kept a big library's server busy for up to a minute every ten minutes).
+- Adding a lot of music at once now refreshes your mixes.
+- Admin's Server speed now says what the server was doing even when it stopped answering entirely.
+
 ## Shelf 2.1.4: Autoplay stays with your music, search finds the song you typed
 
 **Autoplay stays with your music.** Autoplay now keeps to the kind of music you started from, and the artists of about the same time: after Bob Seger, the likes of Creedence, Elvis, Johnny Cash and Fleetwood Mac; after Snoop Dogg, Dr. Dre and Eminem; after Metallica, Sabaton and Linkin Park. Genres that most of the library shares ("rock") no longer let anything through, and an album credited to several artists now has each artist's genres.

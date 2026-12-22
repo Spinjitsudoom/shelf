@@ -1,5 +1,22 @@
 [
   {
+    "version": "2.1.7",
+    "date": "2026-12-22",
+    "new": [
+      {"title": "A new Home, with Shelf Radio at the top", "text": "Home now opens on Shelf Radio: switch between Genres and Decades and turn the dial (drag it, swipe it, use the arrow keys or tap a station). Rest on a station for a moment and it plays, endless music from your shelf in that genre or decade. Your station, first on the dial, picks up from what you played last. Under it, On your shelf stands the albums you keep coming back to, and Because you played picks albums that go with the one you played most this week, each with its reason, the best one you’ve never played first. Android too."},
+      {"title": "Crowd picks: what other listeners play together", "text": "Mixes, Autoplay, radio and Home now also know which songs people tend to play together, learned from ListenBrainz’s public listening data. Your server downloads the list once and checks for a new one daily; nothing about your library or your listening is sent anywhere. Admin has a switch, and says how many of your songs the list knows.", "admin": true},
+      {"title": "Home opens faster", "text": "Home no longer waits for your mixes: it shows straight away and Made for you fills in when they’re ready. Mixes and Home are also made ahead of time after each scan, so they’re usually ready before you open Shelf."},
+      {"title": "Sign in with a controller", "text": "In console mode, the on-screen keyboard now comes up on the sign-in screen. Start after your name goes on to the password, and again signs you in."},
+      {"title": "The AI DJ is gone", "text": "The experimental AI DJ has been taken out: even the best voice an older server can run sounded robotic. Shelf deletes what it downloaded (its voices and language model) the first time it starts. Shelf Radio stays.", "admin": true}
+    ],
+    "fixed": [
+      "Albums and songs whose names start with dots, like “...Baby One More Time” and “.And Justice for All”, were left out of the library. On Windows only files Windows marks hidden are skipped now; on Linux and macOS a dotted name with a space in it counts as a title.",
+      "Scans that find nothing new no longer work out every album again, which kept a big library’s server busy for up to a minute every ten minutes.",
+      "Adding a lot of music at once now refreshes your mixes.",
+      "Admin’s Server speed now says what the server was doing even when it stopped answering entirely."
+    ]
+  },
+  {
     "version": "2.1.6",
     "date": "2026-12-14",
     "new": [
